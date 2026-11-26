@@ -1,6 +1,6 @@
 # Spec-0017: Save the settings changed in the pager to a file that the config imports
 
-- **Status:** Draft
+- **Status:** Ready
 - **Date:** 2026-11-26
 - **Related:** [Spec-0015](0015-read-options-and-keys-from-a-config-file.md), which this builds
   on, and which left out "Settings saved from the pager" and includes;
@@ -481,3 +481,4 @@ saves a list's zoom as a `tile-width`, so a list in a bigger window next time sh
 ## Changelog
 
 - 2026-11-26 — Draft (spec-new-auto, for review).
+- 2026-11-26 — Codex reviewed it in three rounds; its findings fixed. Ready.
