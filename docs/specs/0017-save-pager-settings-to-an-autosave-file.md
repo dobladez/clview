@@ -190,15 +190,21 @@ saves a list's zoom as a `tile-width`, so a list in a bigger window next time sh
 ### `--print-config`
 
 - `--print-config` prints the options in effect, the imported files' values merged in.
-- It prints `import` and `autosave-to` where the template has them. `import` is set whenever a
-  file is imported, the default's too: an option printed below it must have a line to be below.
-  It is commented out only when nothing is imported (`--no-config`, `autosave-to = false`). It
-  is the last line of the options when the config leaves it out, which is where the default reads
-  the file. `autosave-to` is set as the config has it, or commented out with its default.
-- An option goes above `import` when its value in effect came from the config above the line or
-  from an imported file. It goes below `import` when its value came from the command line or from
-  the config below the line. So the command line's value is not lost to an import when the output
-  is read back.
+- It prints `import` and `autosave-to` among the options, and the options in two groups, the
+  group above `import` and the group below it:
+  - An option goes above `import` when its value in effect came from the config above the line or
+    from an imported file. It goes below `import` when its value came from the command line or
+    from the config below the line. So the command line's value is not lost to an import when the
+    output is read back.
+  - `import` is set when the config sets it, `import = []` too, and when the default imports a
+    file: an option printed below it must have a line to be below. It is commented out only when
+    the config leaves it out and nothing is imported (`--no-config`, or `autosave-to = false`
+    alone), so that the output read back imports nothing too.
+  - `autosave-to` is set as the config has it, or commented out with its default.
+  - Within a group, the options are in the order of the catalog, as today. The one exception is
+    `per-row` and `tile-width` in one group: the one that wins in a list is printed after the
+    other, so that it wins again when the output is read back. That holds for the pair typed on
+    the command line too, where `tile-width` wins.
 - A value that an imported file sets has a comment after it, which names the file and what the
   config gives without it: `theme = "dark"  # from config-autosave.toml; config.toml gives
   "auto"`. The text goes through `printable`, which also keeps a newline out of the comment.
@@ -212,7 +218,8 @@ saves a list's zoom as a `tile-width`, so a list in a bigger window next time sh
   wins over the import's width.
 - What it prints reads back to the same options in effect, with the same files beside it. A test
   checks this with a value typed, a value pinned below `import`, a value from an imported file, the
-  default import, and a width that yields to a typed count while an import sets one.
+  default import, `import = []`, `per-row` and `tile-width` in both orders, and a width that
+  yields to a typed count while an import sets one.
 
 ### The template
 
