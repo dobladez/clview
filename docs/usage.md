@@ -45,7 +45,7 @@ clv --password PW secret.pdf
 | `--width window` | Markdown, HTML, [books](#books) and [Org documents](#org-documents) on pages as wide as the window, or two to a row where it is wide (the default); taken whatever the files, like `--theme`. With documents |
 | `--width 72` | Markdown, HTML, books and Org documents laid out to lines of that many characters of code, 20 to 200, the pages as tall as the window ([Documents](#documents)) |
 | `--font 150` | Markdown, HTML, books and Org documents' text at that share of its size, 50 to 400 percent; at 100, the default, a character of code is a cell ([Documents](#documents)). With documents |
-| `--margin 5` | Markdown, HTML, books and Org documents' side margins of that many characters of code, 0 to 20 (3 by default) ([Documents](#a-page-the-windows-size)). With documents |
+| `--margin 5` | Markdown, HTML, books and Org documents' text kept that many characters of code from the window's edge and from the next column, 0 to 20 (3 by default) ([Documents](#a-page-the-windows-size)). With documents |
 | `--fences drawn` | the [fenced blocks](#documents) of Markdown and HTML, and the source blocks of [Org](#org-documents), that `clv` draws (` ```mermaid `, `#+begin_src mermaid`) shown as pictures of them (the default); taken whatever the files. With documents |
 | `--fences code` | those blocks shown as the code they are |
 | `--compression auto` | on this machine, temporary files when the terminal takes them and `fast` otherwise; `small` over SSH (the default) |
@@ -254,7 +254,7 @@ of a file, or for both.
 | `list-filter` | list | filter the tiles by name |
 | `cycle-theme` | both | documents and diagrams light on dark, or dark on light |
 | `decrease-width`, `increase-width` | both | a document's lines narrower or wider |
-| `decrease-margin`, `increase-margin` | both | a document's side margins narrower or wider |
+| `decrease-margin`, `increase-margin` | both | a document's margins narrower or wider: the least space between its text and the window's edge or the next column |
 | `cycle-fences` | both | a document's fenced blocks drawn, or as code |
 
 The last four rows are the commands of the settings. A command that steps an option is
@@ -321,7 +321,7 @@ In a file's pages:
 | `o` | open the file in the app the desktop opens it with ([Opening in another app](#opening-in-another-app)) |
 | `D` | Markdown, HTML, [books](#books), [Org documents](#org-documents) and Mermaid diagrams light on dark, or dark on light ([Documents](#documents), [Mermaid diagrams](#mermaid-diagrams)); on any other file it says that this format doesn't, and two that do ([The status line](#the-status-line)); with documents or Mermaid diagrams |
 | `[`, `]` | Markdown, HTML, [books](#books) and [Org documents](#org-documents) laid out again, 4 characters a line narrower or wider; a number, then `]` or `[`, to that many, and `0]` back to the window's ([Documents](#documents)); with documents |
-| `{`, `}` | Markdown, HTML, books and Org documents laid out again with side margins a character narrower or wider, 0 to 20; a number, then `}` or `{`, to that many, and `0}` back to 3 ([Documents](#a-page-the-windows-size)); with documents |
+| `{`, `}` | Markdown, HTML, books and Org documents laid out again with margins a character narrower or wider, 0 to 20: the least space between the text and the window's edge or the next column; a number, then `}` or `{`, to that many, and `0}` back to 3 ([Documents](#a-page-the-windows-size)); with documents |
 | `s` | Markdown and HTML's fenced blocks (` ```mermaid `), and Org's source blocks, as the code they are, laid out again, or drawn again ([Documents](#documents)); with documents |
 | `?` | these keys, in place of the pages; any key goes back |
 | `esc`, `backspace` | clear the search, if one is kept; then `backspace` goes back through the links followed, the last first ([Following links](#following-links)); otherwise back to the list, for a file opened from one, or to the document a link led from |
@@ -1213,17 +1213,30 @@ a file disagree, and the width wins, with a warning; with one of the two in
 screen. In a list and with `--pages`, `,` and `.` are the zoom, as on a PDF; printed, `--per-row 3`
 lays the file out in three columns of the terminal's room.
 
-**Margins.** `}` and `{` lay a Markdown or HTML file out again with side margins a character wider or
-narrower, from 0 to 20 characters of code at each side, at the font size: 3, the default, is three
-cells at 100% and six at 200%. A number, then `}` or `{`, goes straight to it (`5}`), `0}` back to 3,
-and `--margin 5` says where to start. At `window` the margins come out of the line, so wider margins
-put fewer characters on it, and a book's halves need their 60 characters between them; at a width of
-your own the line keeps its length and the page grows by the margins, up to the window. `}` stops at
-the most where a line still holds 20 characters at the font size, and says so (`margin 6, the most
-here`); a wider margin, typed or given, is kept and laid out at the most (`margin 12 (6)`), or at a
-column where even none holds 20: the margin yields to the font size, which stays as asked. The status
-line shows the margin while it isn't 3. The top and bottom margins stay a row. In a list and with `--pages` they say why
-they do nothing, as `[` and `]` do.
+**Margins.** A margin is the least space between the text and the edge of its page. The page is the
+window, a column, or one half of a book. So the margin keeps the text away from the window's edge and
+from the next column. `]` and `[` set the length of a line. `}` and `{` set the margin:
+
+- At `window`, the line fills the page between the margins. So a wider margin makes a shorter line.
+  Each half of a book needs 60 characters between its margins.
+- At a width of your own, the line keeps its length. The page grows by the margins, up to the
+  window's width. Past that width, clv makes the line shorter and keeps the margins.
+
+The margin is a count of characters of code at the font size, from 0 to 20. So the default margin of
+3 is three cells at 100%, and six cells at 200%. To change the margin:
+
+- Press `}` or `{` to make it a character wider or narrower.
+- Type a number, then `}` or `{`, to go to that margin (`5}`).
+- Type `0}` to go back to 3.
+- Give `--margin 5` to start at 5.
+
+`}` stops at the widest margin that leaves 20 characters on a line at the font size. Then it says so
+(`margin 6, the most here`). When you type or give a wider margin, clv keeps it, but lays the page out
+at the most (`margin 12 (6)`). The font size stays as you asked, and the margin yields to it. Where no
+margin leaves 20 characters on a line, the margin is 1 at most.
+
+The status line shows the margin while it isn't 3. The top and bottom margins are always one row. In a
+list and with `--pages`, `}` and `{` say why they do nothing, as `[` and `]` do.
 
 **A width of your own.** `]` and `[` lay a Markdown or HTML file out again to lines 4 characters
 wider or narrower, counted in the code face, from 20 up to the longest line the window holds, with

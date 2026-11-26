@@ -46,6 +46,8 @@ works today. A version's section becomes the notes of its
 - `?` and the status line write a key in lower case: `ctrl-v`, `alt-v`, `enter`, `esc`,
   `backspace`, `pageup`, `pagedown`, `home` and `end`. Before this release, they wrote `Ctrl-V`,
   `Enter` and `PageDown`. The arrows stay `↑ ↓ ← →`.
+- `?`, `--help` and the manual say what a margin is: the least space between the text and the
+  window's edge or the next column. Before this release, they said only "side margins".
 
 ## 0.6.0 (2026-11-20)
 
