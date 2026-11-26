@@ -272,7 +272,7 @@ CodeQL's default setup scans the Rust and the workflows.
   with its key bound again; what can't be bound is refused through a pipe, in `tests/it/view.rs`.
   `--help`'s icon is tested here too, since it depends
   on stdout being a terminal. A PDF's search too: its text read in a worker seen with `ps`, gone
-  with the search, the file and the pager, and a page past the worker's heap, written by the test,
+  with the search, the file and the pager, and a page past the worker's heap or its CPU time, written by the test,
   costing the search that page; and its tint, read back from the PNGs sent: on the matches and
   nowhere else, the page before deleted once the new one is placed, gone with `Esc`, absent from
   a copy, and in text cells' colours. Files and lists changed on disk: the warning for a file, a
