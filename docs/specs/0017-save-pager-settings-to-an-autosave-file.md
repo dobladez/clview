@@ -102,7 +102,9 @@ saves a list's zoom as a `tile-width`, so a list in a bigger window next time sh
 - When the pager quits with `quit` (`q`), `ctrl-c`, or `Esc` from the top level, clv writes the
   file. It does not write it when the pager stops on an error, such as a terminal that closed. It
   never writes it when clv prints without the pager. When nothing was saved in the run, clv does
-  not touch the file, so a directory that clv cannot write gives no message at every quit.
+  not touch the file, so a directory that clv cannot write gives no message at every quit. A line
+  to drop or a broken file ([When the file is wrong](#when-the-file-is-wrong)) is not a reason to
+  write it: clv cleans the file only in a run that saves something.
 
 #### What clv saves
 
@@ -115,6 +117,10 @@ saves a list's zoom as a `tile-width`, so a list in a bigger window next time sh
     reader set last, if any.
   - A value put back after a failed layout (`Pager::put_back`) did not hold. clv saves the value
     that the reader set before it, or nothing when there was none.
+  - A setting whose effect is a new layout (`Effect::Relayout`: a width, a font, a margin) holds
+    once its layout is done. When the reader quits before that (`72]` then `q`, or `q` while the
+    document is laid out), the value has not held: clv saves the one that held before it, or
+    nothing. A setting that only redraws (the theme) holds at once.
 - **A list's zoom**, when a key changed it in this run ([`tile-width`](#tile-width)).
 - **Auto-reload**, when the reader turned it with `toggle-auto-reload` (`R`) in this run:
   `auto-reload = true` or `auto-reload = false`, as it was at quit
@@ -134,9 +140,12 @@ saves a list's zoom as a `tile-width`, so a list in a bigger window next time sh
   `clv --theme dark` and `q` writes nothing.
 - clv does not save an option that something read after the autosave file sets: the config below
   the `import` line, or a file later in the array. The saved value could never take effect.
-- A `tile-width` that clv saves is within 8 and 1000, the option's range.
+- A `tile-width` that clv saves is 8 at least, the option's least.
 - clv reads the file again just before it writes it, so that two `clv` processes keep each other's
-  changes: the one that quits last wins on an option that both changed. clv keeps a line that it
+  changes: the one that quits last wins on an option that both changed. Two processes that quit
+  within the same few milliseconds, between one's read and its rename, can still lose the first
+  one's changes. clv takes no lock for this: it is a viewer that a reader quits by hand, and a lock
+  would need code to clean up a lock that a killed process left. clv keeps a line that it
   cannot read (a name that this build does not know, such as `fences` in a build without
   documents) as it is. It drops only the lines of the options that this run saves.
 - clv writes a new file in the same directory, `.<name>-<pid>-<n>` with `create_new`, then renames
@@ -147,6 +156,9 @@ saves a list's zoom as a `tile-width`, so a list in a bigger window next time sh
   order of the catalog.
 - When clv cannot write the file, it says so on stderr after the pager quits, with the path, and
   exits with success.
+- When the text to write is larger than a config may be (1 MiB, `config::MAX_SIZE`), clv does not
+  write it, since the next run would refuse it. It leaves the old file and says so. Only lines kept
+  from a file that something else wrote can make it that large.
 
 #### When the file is wrong
 
@@ -178,9 +190,11 @@ saves a list's zoom as a `tile-width`, so a list in a bigger window next time sh
 ### `--print-config`
 
 - `--print-config` prints the options in effect, the imported files' values merged in.
-- It prints `import` and `autosave-to` where the template has them: set, as the config has them,
-  or commented out with their defaults when the config leaves them out, as any option that the
-  config does not set.
+- It prints `import` and `autosave-to` where the template has them. `import` is set whenever a
+  file is imported, the default's too: an option printed below it must have a line to be below.
+  It is commented out only when nothing is imported (`--no-config`, `autosave-to = false`). It
+  is the last line of the options when the config leaves it out, which is where the default reads
+  the file. `autosave-to` is set as the config has it, or commented out with its default.
 - An option goes above `import` when its value in effect came from the config above the line or
   from an imported file. It goes below `import` when its value came from the command line or from
   the config below the line. So the command line's value is not lost to an import when the output
@@ -191,8 +205,14 @@ saves a list's zoom as a `tile-width`, so a list in a bigger window next time sh
 - A flag that an imported file turns off is printed set, not commented out:
   `auto-reload = false  # from config-autosave.toml; config.toml gives true`. A flag that nothing
   sets is still `# auto-reload = false`.
+- A width that yields to a typed count is printed as not set today (`# width = "window"`). When an
+  imported file sets a width of a number, that line would let the import's width back in, and a
+  width from a config wins over a count from a config on a document. So clv prints
+  `width = "window"` below `import` there: `window` gives way to a count, and below the line it
+  wins over the import's width.
 - What it prints reads back to the same options in effect, with the same files beside it. A test
-  checks this with a value typed, a value pinned below `import`, and a value from an imported file.
+  checks this with a value typed, a value pinned below `import`, a value from an imported file, the
+  default import, and a width that yields to a typed count while an import sets one.
 
 ### The template
 
@@ -207,7 +227,8 @@ saves a list's zoom as a `tile-width`, so a list in a bigger window next time sh
 ### `tile-width`
 
 - The new option `--tile-width` (`tile-width` in the config) takes `auto` or a number of columns,
-  8 to 1000. It sets the width of a list's tiles. It has no effect on a file's pages.
+  8 to 65535, the most columns that a terminal can say it has. It sets the width of a list's
+  tiles. It has no effect on a file's pages.
 - With a number, the list shows as many tiles to a row as fit at that width or more each, at least
   one, and at most 8 (`fit::MAX_PER_ROW`). clv works the count out again at every draw, so after a
   resize the tiles keep their size and the count changes. `auto` is the list's layout of today: up
@@ -342,7 +363,7 @@ saves a list's zoom as a `tile-width`, so a list in a bigger window next time sh
 - The count from a tile width is "as many as fit at that width or more", not a rounding of the
   window's columns by the width. A rounding does not give back the count saved: at 81 columns,
   7 tiles are 9 columns wide, and 83 / 11 rounds to 8. The rule chosen gives back the count for
-  every window from 1 to 1000 columns and every count that it takes (checked by a computation while this
+  every window from 1 to 65535 columns and every count that it takes (checked by a computation while this
   spec was written; the property test keeps it so).
 - `tile-width` is a size in columns, as `width` is, and its named value `auto` lets a saved file
   say "the list's own layout" without `per-row`, which also sets a file's pages.
@@ -360,10 +381,6 @@ saves a list's zoom as a `tile-width`, so a list in a bigger window next time sh
   for the rest of a run, with nothing saved? The owner leaned towards yes in the discussion. It
   changes what [Paging through a document](../usage.md#paging-through-a-document) says, so it is
   out of this spec until the owner decides.
-- 🟡 **A width that yields, in `--print-config`** — a config's width that yields to a typed count
-  is printed as not set today. When an imported file sets the width, the output read back has the
-  import's width, and a width from the config wins over a count from the config on a document. A
-  TOML line cannot say "not set". The test may have to name this case as the one exception.
 - 🟡 **The theme's base on another terminal** — a theme set back to what `auto` gave on a dark
   terminal is removed from the file. On a light terminal next time, `auto` gives light paper. This
   is what `auto` means, but a reader may expect the theme they saw.
@@ -373,7 +390,8 @@ saves a list's zoom as a `tile-width`, so a list in a bigger window next time sh
 - 🟡 **The last list zoom saved** — a zoom set in a list gone into is saved, though the reader went
   back to a list with another zoom before quitting. The rule is simple; the reader may expect the
   zoom on screen at quit.
-- 🟡 **The upper bound of `tile-width`** — 1000 columns is a guess at "wider than any window".
+- 🟡 **Two quits at once** — two `clv` processes that quit within milliseconds of each other can
+  lose the first one's changes ([What clv writes](#what-clv-writes)). A lock would close it.
 
 ## Tasks
 
@@ -385,7 +403,8 @@ saves a list's zoom as a `tile-width`, so a list in a bigger window next time sh
   `src/view/mod.rs`, `src/view/commands.rs`, `tests/it/view.rs`, `tests/it/view_pager.rs`,
   `docs/usage.md`, `docs/architecture.md`, `docs/adr/0045-…`, `docs/adr/README.md`,
   `CHANGELOG.md`. *Verify:* `cargo test -j 2 --bin clv fit::` (the property test that a width
-  saved gives back its count, at every window from 1 to 1000 columns), `cargo test -j 2 --test it
+  saved gives back its count, at every window from 1 to 4000 columns, and at windows drawn from the
+  rest of `u16`), `cargo test -j 2 --test it
   tile_width` (a list resized keeps its tiles' width, on a pseudo-terminal through `stty`); manual:
   in kitty, `clv --tile-width 30` on a directory of pictures, widen the window: more tiles to a
   row, each as wide as before.
@@ -406,10 +425,15 @@ saves a list's zoom as a `tile-width`, so a list in a bigger window next time sh
   written at quit, the guards on its target, and its wrong cases. *Files:* `src/view/autosave.rs`,
   `src/view/pager.rs`, `src/view/mod.rs`, `src/view/config.rs`, `tests/it/view_pager.rs`,
   `docs/usage.md`, `docs/architecture.md`, `CHANGELOG.md`. *Verify:* `cargo test -j 2 --bin clv
-  autosave::` (a property test: the text written reads back to the bases with the run's values on
-  top, and keeps every line it could not read, whatever the old text was);
+  autosave::` (a property test, whatever the old text was: the text written reads back to the old
+  file's options, each option this run saved written or removed by its base, and keeps every line
+  whose name this build does not know; apart from it, unit tests that `import` and a table are
+  dropped, that a file not TOML is written from this run alone, and that a text past 1 MiB is not
+  written);
   `cargo test -j 2 --test it autosave`: `D` then `q` writes `theme`, and the next run starts on it;
-  `D` back to the base removes it; `--theme dark` then `q` writes nothing; `]` then `3.` saves the
+  `D` back to the base removes it; `--theme dark` then `q` writes nothing; `72]` then `q` at once
+  saves no width; a run that saves nothing leaves a file with a line to drop as it was; `]` then
+  `3.` saves the
   width set; `ctrl-c` writes, a terminal that closes does not; an option pinned below `import` is
   not saved; a name this build lacks is kept, and an `import` in the file is left out with a warning and dropped at quit; `autosave-to` naming the config is refused; a file
   without clv's comment is not written over; a list's `.` writes `tile-width`; `R` then `q` writes
