@@ -12,7 +12,7 @@ use ::zip::{CompressionMethod, ZipWriter};
 
 use crate::view::{images, names, png_size, text, tmp, view};
 #[cfg(feature = "word")]
-use crate::view_pager::{PLACED, ids_after, next_image};
+use crate::view_pager::{PLACED, ids_after, next_image, pngs};
 use crate::view_pager::{Session, bar, chosen, pty_works};
 
 /// A `width` × `height` PNG.
@@ -216,7 +216,16 @@ pub(crate) fn a_documents_pictures_are_drawn_from_its_archive(test: &str, name: 
         return;
     }
     let mut view = Session::start(&archive, &["--protocol", "kitty", "-r"], 100, 50);
-    view.wait_until("the list", |t| bar(t).contains(" 1/3 "));
+    // Each tile is drawn once its file is read. Wait for all three, or a tile placed late would be
+    // taken for the document's page below.
+    let tiles = |t: &str| {
+        let sent = pngs(t);
+        let mut placed: Vec<u32> = ids_after(t, PLACED).into_iter().filter(|id| sent.iter().any(|(s, _)| s == id)).collect();
+        placed.sort_unstable();
+        placed.dedup();
+        placed.len()
+    };
+    view.wait_until("the list, its three tiles placed", |t| bar(t).contains(" 1/3 ") && tiles(t) == 3);
     view.press("l");
     view.wait_until("the document chosen", |t| chosen(t).as_deref() == Some("docs/README.md"));
     let shown = ids_after(&view.text(), PLACED).last().copied().unwrap();
