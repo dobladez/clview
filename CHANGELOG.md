@@ -32,6 +32,9 @@ works today. A version's section becomes the notes of its
 - Auto-reload: `R`, or `--auto-reload` (`auto-reload = true` in the config), reloads a file or
   makes a list again by itself when it changes on disk, once the writes pause. The status line says
   `auto` while it is on, and `reloaded` after a reload.
+- `--tile-width 30` (`tile-width = 30` in the config) gives a list's tiles a width in columns: a
+  wider window shows more tiles to a row, up to 8, not bigger ones. After `+`, `-`, `,` or `.` in a
+  list, the list keeps the width of its tiles when the window changes size.
 
 ### Changed
 

@@ -12,7 +12,9 @@ pub(crate) enum Fit {
 }
 
 /// How far in pages are zoomed (`--per-row`, and the pager's `,` `.` and `+` `-`): out, more pages to a row,
-/// in as many rows as fit; in from one page to a row, the page as wide as the window.
+/// in as many rows as fit; in from one page to a row, the page as wide as the window. A list's tiles
+/// may have a width instead (`--tile-width`, and a list's zoom keys), which holds when the window
+/// changes size.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Zoom {
     /// Two pages to a row when each keeps most of its size ([`two_up_fits`]), otherwise one:
@@ -22,9 +24,18 @@ pub(crate) enum Zoom {
     Width,
     /// This many pages to a row, 1 to [`MAX_PER_ROW`].
     PerRow(u16),
+    /// A list's tiles this many columns wide or more: as many to a row as fit ([`tiles_per_row`]),
+    /// worked out again at every draw. A file's pages take it as that count too.
+    Tiles(u16),
 }
 
 impl Zoom {
+    /// The zoom that keeps a list's tiles `cols` wide, as they were drawn: [`MIN_TILE_WIDTH`] at
+    /// the least, which gives back the same count in a window too narrow for tiles that wide.
+    pub(crate) fn tiles(cols: u16) -> Self {
+        Self::Tiles(cols.max(MIN_TILE_WIDTH))
+    }
+
     /// One step in from `per_row` pages to a row (as last drawn): one fewer, and from one, the
     /// width. `None` at the width, as far in as it goes.
     pub(crate) fn zoomed_in(self, per_row: u16) -> Option<Self> {
@@ -158,6 +169,9 @@ pub(crate) const MAX_PER_ROW: u16 = 8;
 /// The fewest columns a page gets in a row: zooming out stops before pages get narrower.
 pub(crate) const MIN_PAGE_COLS: u16 = 8;
 
+/// The narrowest a list's tiles may be asked to be (`--tile-width`): a page's fewest columns in a row.
+pub(crate) const MIN_TILE_WIDTH: u16 = MIN_PAGE_COLS;
+
 /// The most pages on screen at once, however small they are (a strip of wide pages in a tall
 /// window would make many rows).
 pub(crate) const MAX_ON_SCREEN: u16 = 48;
@@ -177,6 +191,14 @@ pub(crate) fn max_per_row(cols: u16) -> u16 {
     // n pages and their gaps fit when n × (MIN_PAGE_COLS + GAP) ≤ cols + GAP.
     let n = (u32::from(cols) + u32::from(GAP)) / u32::from(MIN_PAGE_COLS + GAP);
     u16::try_from(n).unwrap_or(u16::MAX).clamp(1, MAX_PER_ROW)
+}
+
+/// How many tiles `width` columns wide or more go to a row in a window `cols` wide: the most, from 1
+/// to [`max_per_row`], whose share of the window ([`per_row_cols`]) is at least `width`; 1 when no
+/// count gives that much. Not a rounding of `cols` by `width`: at a window's width, the width of
+/// `n` to a row gives back `n` (ADR-0045).
+pub(crate) fn tiles_per_row(cols: u16, width: u16) -> u16 {
+    (1..=max_per_row(cols)).rev().find(|&n| per_row_cols(cols, n) >= width).unwrap_or(1)
 }
 
 /// How many rows of pages `page_rows` tall fit in `area_rows`, [`ROW_GAP`] between them: at
@@ -230,13 +252,14 @@ pub(crate) const TILES_PER_ROW: u16 = 4;
 
 /// How a list of `count` tiles shares `area` at `zoom`: each in a place the same for all, whatever
 /// it shows, square in pixels (but no taller than the area), its name under it. `auto` puts up to
-/// [`TILES_PER_ROW`] to a row, and `width` one. The places never change with what is on screen,
+/// [`TILES_PER_ROW`] to a row, `width` one, and a tile width as many as fit at that width. The places never change with what is on screen,
 /// so moving through the list moves nothing else.
 pub(crate) fn tiles(zoom: Zoom, count: usize, area: Area) -> Grid {
     let Area { cols: max_cols, rows: area_rows, cell, max_rows } = area;
     let most = max_per_row(max_cols);
     let per_row = match zoom {
         Zoom::PerRow(n) => n.clamp(1, most),
+        Zoom::Tiles(width) => tiles_per_row(max_cols, width),
         Zoom::Width => 1,
         Zoom::Auto => u16::try_from(count).unwrap_or(u16::MAX).clamp(1, TILES_PER_ROW).min(most),
     };
@@ -262,6 +285,7 @@ pub(crate) fn grid(zoom: Zoom, count: usize, at: usize, size: impl Fn(usize) -> 
         Zoom::Width => return Grid { fit: Fit::Width, per_row: 1, rows: 1, cols: max_cols, page_rows: area_rows, label: 0, most },
         // `most` is at least 1, so the clamp can't panic.
         Zoom::PerRow(n) => n.clamp(1, most),
+        Zoom::Tiles(width) => tiles_per_row(max_cols, width),
         // Two side by side when there are two and each keeps most of its size alone: the
         // spread's first page decides.
         Zoom::Auto => {
@@ -518,15 +542,51 @@ mod tests {
         assert_eq!(odd.page_rows, 49);
     }
 
+    /// The count that a tile width gives, at the width of `n` to a row in a window `cols` wide, as
+    /// the pager keeps it: `n`, whatever `n` the window takes.
+    fn gives_back(cols: u16) -> Result<(), String> {
+        let area = Area { cols, rows: 50, cell: CELL, max_rows: u16::MAX };
+        for n in 1..=max_per_row(cols) {
+            let drawn = tiles(Zoom::PerRow(n), 40, area);
+            let kept = tiles(Zoom::tiles(drawn.cols), 40, area);
+            if kept.per_row != n {
+                return Err(format!("{cols} columns, {n} to a row: {} columns each give back {}", drawn.cols, kept.per_row));
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn a_tile_width_gives_back_the_count_it_was_drawn_at() {
+        for cols in 1..=4000 {
+            gives_back(cols).unwrap();
+        }
+        // A rounding of the window by the width would not: at 81 columns, seven to a row are 9
+        // wide, and the window and a gap, 83, by a tile and a gap, 11, rounds to 8.
+        assert_eq!((per_row_cols(81, 7), tiles_per_row(81, 9), (81 + GAP + (9 + GAP) / 2) / (9 + GAP)), (9, 7, 8));
+        // A wider window takes more of them, each as wide; up to the most to a row.
+        assert_eq!((tiles_per_row(120, 38), tiles_per_row(240, 38), tiles_per_row(1000, 38)), (3, 6, MAX_PER_ROW));
+        // Wider than the window, or than any share of it: one.
+        assert_eq!((tiles_per_row(40, 60), tiles_per_row(0, 8), tiles_per_row(10, u16::MAX)), (1, 1, 1));
+        // A narrow window's tiles are kept at the least a width may be.
+        assert_eq!((Zoom::tiles(3), Zoom::tiles(30)), (Zoom::Tiles(MIN_TILE_WIDTH), Zoom::Tiles(30)));
+    }
+
     fn fit() -> impl Strategy<Value = Fit> {
         prop_oneof![Just(Fit::Page), Just(Fit::Width)]
     }
 
     fn zoom() -> impl Strategy<Value = Zoom> {
-        prop_oneof![Just(Zoom::Auto), Just(Zoom::Width), (1..=MAX_PER_ROW).prop_map(Zoom::PerRow)]
+        prop_oneof![Just(Zoom::Auto), Just(Zoom::Width), (1..=MAX_PER_ROW).prop_map(Zoom::PerRow), any::<u16>().prop_map(Zoom::Tiles)]
     }
 
     proptest! {
+        /// Past the windows the unit test takes one by one, the rest of them up to `u16`'s.
+        #[test]
+        fn a_tile_width_gives_back_its_count_in_any_window(cols in 4001u16..=u16::MAX) {
+            prop_assert_eq!(gives_back(cols), Ok(()));
+        }
+
         /// Within one cell of the page's aspect ratio, inside the window (or its width, for
         /// `width`), never past `max_rows` or `MAX_PIXELS`.
         #[test]

@@ -1127,6 +1127,61 @@ fn comma_and_dot_set_pages_and_tiles_to_a_row() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// A list's tiles keep their width when the window widens: zoomed by a key, `.` from four to a row
+/// to three, 38 columns each in 120, and six of 38 in 240; given by `--tile-width 30`, three in 120
+/// and seven in 240. A count from `--per-row` stays a count.
+#[test]
+fn tile_width_holds_a_lists_tiles_through_a_resize() {
+    if !pty_works() {
+        return;
+    }
+    let dir = std::env::temp_dir().join(format!("clview-pager-tile-width-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    for name in 'a'..='l' {
+        std::fs::write(dir.join(format!("{name}.pdf")), crate::fixtures::letter("Tile", 1)).unwrap();
+    }
+    // The window widened from a subshell on the same terminal, once the fifo says so.
+    let resized = |test: &str, args: &str| {
+        let fifo = crate::view::tmp(test, "go");
+        let _ = std::fs::remove_file(&fifo);
+        assert!(Command::new("mkfifo").arg(&fifo).status().unwrap().success());
+        let resize = format!("{{ (cat '{}' > /dev/null; stty rows 40 cols 240 < /dev/tty) & }}", fifo.display());
+        let view = Session::start_command(KITTY, &format!("{resize}; exec '{BIN}' '{}' --protocol kitty {args}", dir.display()), 120, 40);
+        (view, fifo)
+    };
+    let since = |view: &mut Session, keys: &str, what: &str, done: &dyn Fn(&str) -> bool| {
+        let before = view.text().len();
+        view.press(keys);
+        view.wait_until(what, |t| done(&t[before..]));
+    };
+    let widen = |view: &mut Session, fifo: &Path, what: &str, per_row: &str| {
+        let before = view.text().len();
+        std::fs::write(fifo, "go").unwrap();
+        view.wait_until(what, |t| bar(&t[before..]).contains(per_row));
+    };
+    let (mut view, fifo) = resized("tile-width-key", "");
+    view.wait_until("four to a row", |t| bar(t).contains(" 1/12 · 4 per row "));
+    since(&mut view, ".", "three to a row", &|t| bar(t).contains(" 1/12 · 3 per row "));
+    widen(&mut view, &fifo, "six of the same width", " 1/12 · 6 per row ");
+    view.press("q");
+    assert!(view.finish().success());
+    let (mut view, fifo) = resized("tile-width-given", "--tile-width 30");
+    view.wait_until("three to a row", |t| bar(t).contains(" 1/12 · 3 per row "));
+    widen(&mut view, &fifo, "seven of 30 columns or more", " 1/12 · 7 per row ");
+    view.press("q");
+    assert!(view.finish().success());
+    let (mut view, fifo) = resized("tile-width-count", "--per-row 3");
+    view.wait_until("three to a row", |t| bar(t).contains(" 1/12 · 3 per row ") && drawn(t, "1/12"));
+    std::fs::write(&fifo, "go").unwrap();
+    // The status line drawn across the wider window: the tiles were drawn there too.
+    let wide = |t: &str| t.rfind("\x1b[2K\x1b[7m").and_then(|at| t[at..].split("\x1b[0m").next()).is_some_and(|said| said.chars().count() > 200);
+    view.wait_until("drawn in the wider window", wide);
+    assert!(last_bar(&view.text()).contains(" 1/12 · 3 per row "), "{:?}", last_bar(&view.text()));
+    view.press("q");
+    assert!(view.finish().success());
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 #[test]
 fn the_next_screen_of_a_grid_is_in_the_terminal_before_the_key() {
     if !pty_works() {

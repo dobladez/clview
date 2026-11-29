@@ -505,8 +505,11 @@ struct Nav {
     /// In a list, the first tile on screen, as the last move left it: the screen moves only when
     /// the tile chosen leaves it.
     top: usize,
-    /// As asked: `--per-row`, then `+` `-` and `,` `.`.
+    /// As asked: `--per-row` (`--tile-width` in a list), then `+` `-` and `,` `.`.
     zoom: Zoom,
+    /// In a list, whether a zoom key set a count since the last draw: the draw keeps the width it
+    /// gives the tiles from then on ([`Nav::keep_tiles`]), so a resize keeps their size.
+    retile: bool,
     /// From the last draw: pages to a row, rows of pages, and the most pages to a row the window
     /// takes. A zoom key sets the first two at once, so keys before the next draw step by them.
     per_row: u16,
@@ -921,6 +924,7 @@ impl Nav {
             nested: false,
             top: 0,
             zoom,
+            retile: false,
             // Until the first draw says how many it drew: as many as asked, so that a level made at a
             // count (a relayout's) is laid out and bounded in it from the start.
             per_row: if let Zoom::PerRow(n) = zoom { n.max(1) } else { 1 },
@@ -1497,7 +1501,8 @@ impl Nav {
     fn columns(&self) -> Option<u16> {
         match self.zoom {
             _ if !self.reflows() => None,
-            Zoom::Auto => None,
+            // A list's alone, never a document's.
+            Zoom::Auto | Zoom::Tiles(_) => None,
             Zoom::Width => Some(1),
             Zoom::PerRow(n) => Some(n.max(1)),
         }
@@ -1563,6 +1568,16 @@ impl Nav {
         self.scroll = 0;
         self.per_row = if let Zoom::PerRow(n) = zoom { n.max(1) } else { 1 };
         self.grid_rows = 1;
+        // A list's count, set by a key, becomes the width it draws; `auto` stays `auto`.
+        self.retile = self.list && matches!(zoom, Zoom::PerRow(_));
+    }
+
+    /// In a list, once the draw has made its tiles `cols` wide: a count a key set is kept as that
+    /// width from now on ([`Nav::retile`]).
+    fn keep_tiles(&mut self, cols: u16) {
+        if self.list && std::mem::take(&mut self.retile) {
+            self.zoom = Zoom::tiles(cols);
+        }
     }
 
     /// To the top of the page at `index` in `pages`, or of the last one when past it.
@@ -2953,6 +2968,7 @@ impl Pager<'_> {
             false => fit::grid(nav.zoom, nav.pages.len(), nav.at, |i| nav.pages.get(i).and_then(|p| page_size(source, *p)), area),
         };
         self.level.nav.grid(grid.per_row, grid.rows, grid.most);
+        self.level.nav.keep_tiles(grid.cols);
         grid
     }
 
@@ -7129,6 +7145,8 @@ mod tests {
                         Zoom::Width => (1, 1),
                         Zoom::PerRow(n) => (n.min(most), rows),
                         Zoom::Auto => (auto.min(2), rows),
+                        // A list's alone: never a file's pages'.
+                        Zoom::Tiles(_) => (1, rows),
                     };
                     nav.grid(per_row, rows, most);
                     nav.shown(40, 40);

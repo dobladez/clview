@@ -209,6 +209,43 @@ fn config_sets_an_option_and_the_command_line_wins() {
     assert!(listed("recurse = true\n").contains("sub/b.pdf"), "{}", listed("recurse = true\n"));
 }
 
+/// A list printed goes by `--tile-width`: tiles wider than any window are one to a row. Against
+/// `--per-row` in a list, the one typed wins, `--tile-width` when both are, with a warning; from
+/// the config, the one set later. `--per-row` still sets a file's pages, with no warning.
+#[test]
+fn a_list_printed_goes_by_tile_width_which_wins_over_per_row() {
+    let dir = tmp("tile-width", "dir");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("a.pdf"), crate::fixtures::letter("A", 1)).unwrap();
+    std::fs::write(dir.join("b.pdf"), crate::fixtures::letter("B", 1)).unwrap();
+    let (side_by_side, one_a_row) = (vec![" a.pdf b.pdf".to_string()], vec![" a.pdf".to_string(), " b.pdf".to_string()]);
+    let rows = |out: &Output| {
+        assert!(out.status.success(), "{}", text(&out.stderr));
+        names(&out.stdout)
+    };
+    let typed = |args: &[&str]| view(&dir, &[&["--protocol", "kitty", "--no-pager"], args].concat());
+    let config = |text: &str, args: &[&str]| configured("tile-width", text, &dir, &[&["--protocol", "kitty", "--no-pager"], args].concat());
+    assert_eq!(rows(&typed(&[])), side_by_side, "auto");
+    let wide = typed(&["--tile-width", "65535"]);
+    assert_eq!((rows(&wide), text(&wide.stderr)), (one_a_row.clone(), String::new()));
+    assert_eq!(rows(&typed(&["--tile-width", "auto", "--per-row", "1"])), side_by_side, "auto is the list's own layout");
+    let both = typed(&["--per-row", "2", "--tile-width", "65535"]);
+    assert_eq!(rows(&both), one_a_row, "both typed: the tile width");
+    assert_eq!(text(&both.stderr), "warning: --tile-width and --per-row disagree on a list's tiles: the tile width wins\n");
+    assert_eq!(rows(&config("tile-width = 65535\n", &["--per-row", "2"])), side_by_side, "typed wins over the config");
+    assert_eq!(rows(&config("per-row = 2\n", &["--tile-width", "65535"])), one_a_row);
+    assert_eq!(rows(&config("per-row = 2\ntile-width = 65535\n", &[])), one_a_row, "the config's, set later");
+    let later = config("tile-width = 65535\nper-row = 2\n", &[]);
+    assert_eq!((rows(&later), text(&later.stderr)), (side_by_side, String::new()));
+    // A file's pages go by `--per-row` alone.
+    let pdf = fixture("tile-width", 6);
+    let cols = |out: &Output| key(&images(&out.stdout)[0].keys, "c");
+    let file = view(&pdf, &["--protocol", "kitty", "--per-row", "3", "--tile-width", "65535"]);
+    assert_eq!((cols(&file), text(&file.stderr)), (cols(&view(&pdf, &["--protocol", "kitty", "--per-row", "3"])), String::new()));
+    let refused = typed(&["--tile-width", "7"]);
+    assert_eq!(text(&refused.stderr), "clv: --tile-width: expected auto or 8–65535, got 7\n");
+}
+
 /// `pager` and `no-pager` are one option for the command line to win over: either typed wins over
 /// both in the config. A config that sets both is refused.
 #[test]

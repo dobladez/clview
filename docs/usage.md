@@ -36,6 +36,8 @@ clv --password PW secret.pdf
 | `--per-row auto` | two pages side by side when the window is wide enough, otherwise one (the default) |
 | `--per-row width` | one page as wide as the window; a tall page runs past the bottom |
 | `--per-row 3` | that many pages to a row, 1 to 8, in as many rows as fit the window: each page a third of the width, even when there is only one. In a list, that many tiles to a row. A Markdown or HTML file is laid out in that many columns ([Documents](#a-page-the-windows-size)); a `--width` of a number wins over it there, with a warning ([The config file](#the-config-file) says what happens when the config sets one of the two) |
+| `--tile-width 30` | a list's tiles 30 columns wide or more, 8 to 65535: as many to a row as fit, up to 8. A wider window shows more tiles to a row, not bigger ones ([Several files](#several-files)). In a list, it wins over `--per-row` |
+| `--tile-width auto` | a list's tiles up to four to a row, or as `--per-row` says (the default) |
 | `--zoom` | `--per-row`'s old name, with the same values: still taken, with a warning, and to go in a later release. Not with `--per-row` |
 | `--auto-reload` | reload a file or a list by itself when it changes on disk, once the writes pause ([The status line](#the-status-line)); `R` turns it on and off |
 | `--pager` | always page, even through a single page |
@@ -527,6 +529,15 @@ up to four to a row until you zoom (fewer when there are fewer), as many rows as
 moves only when the tile you choose leaves it, and the tiles show as they render, as a gallery's
 do. `--per-row` sets the list's tiles to a row; a file opened from it starts at `auto`. A Markdown or
 HTML file's tile is a preview on a portrait page ([Documents](#a-page-the-windows-size)).
+
+`--tile-width 30` gives the tiles a width instead: as many to a row as fit at 30 columns or more,
+up to 8. When the window gets wider, the list shows more tiles to a row, each as wide as before.
+`+`, `-`, `,` and `.` change the count in a list. From then on, the list keeps the width of the
+tiles that you see: a resize keeps their size, and a list that you go into starts at that width.
+`0.` goes back to `auto`. `--per-row` and `--tile-width` both typed: `--tile-width` wins in a
+list, with a warning. One typed wins over the config. In the config, the one set later wins
+([ADR-0045](adr/0045-a-lists-tiles-as-a-width-and-the-count-from-it.md)). Printed, a list follows
+`--tile-width` too, from the window's width.
 
 `--pages` applies to what is shown, and a list's pages are its tiles: `clv --pages 2-3 *.pdf`
 shows the second and third files, each still by its first page and opened to all its pages. The

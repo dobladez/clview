@@ -64,6 +64,18 @@ const OPTIONS: &[OptionSpec] = &[
         shape: Shape::Value { named: &[AUTO, WIDTH], numbers: Some(Numbers { least: 1, most: fit::MAX_PER_ROW as u32, step: 1, unit: "" }) },
         config: Settable::Yes,
     },
+    OptionSpec {
+        name: TILE_WIDTH,
+        short: None,
+        value: Some("auto|8-65535"),
+        help: "a list's tiles this many columns wide or more, as many to a row as fit; auto: up to four to a row",
+        alias: None,
+        shape: Shape::Value {
+            named: &[AUTO],
+            numbers: Some(Numbers { least: fit::MIN_TILE_WIDTH as u32, most: u16::MAX as u32, step: 1, unit: "" }),
+        },
+        config: Settable::Yes,
+    },
     flag(AUTO_RELOAD, "reload a file or a list by itself when it changes on disk"),
     flag(PAGER, "always page, even through one page"),
     flag(NO_PAGER, "never page: print the pages and exit"),
@@ -129,6 +141,8 @@ const WIDTH: &str = "width";
 /// How many pages to a row (a list's tiles), and its old name, still taken, with a warning.
 const PER_ROW: &str = "--per-row";
 const ZOOM: &str = "--zoom";
+/// How wide a list's tiles are, which wins over `--per-row` in a list ([`tiles_given`]).
+const TILE_WIDTH: &str = "--tile-width";
 
 /// What an option given by its old name is told, once, before anything else.
 fn renamed(old: &str, new: &str) -> String {
@@ -193,7 +207,8 @@ fn first_rooms(size: Option<WindowSize>, told: Option<Cell>, protocol: Protocol,
 /// at the width (a reflowed page is never wider than the window).
 fn columns(zoom: Zoom) -> Option<u16> {
     match zoom {
-        Zoom::Auto => None,
+        // A list's alone, never a document's.
+        Zoom::Auto | Zoom::Tiles(_) => None,
         Zoom::Width => Some(1),
         Zoom::PerRow(n) => Some(n),
     }
@@ -524,7 +539,9 @@ fn which<'a>(options: &Parsed<'a>) -> Result<config::Which<'a>, String> {
 /// options before it opens a file.
 #[derive(Debug)]
 struct Asked {
+    /// A file's pages' zoom, and a list's tiles' ([`tiles_given`]).
     zoom: Zoom,
+    tiles: Zoom,
     protocol: Protocol,
     compression: Compression,
     /// Where each setting starts.
@@ -540,6 +557,7 @@ struct Asked {
 fn asked(options: &Parsed<'_>, catalog: &Catalog, settings: &[&'static Setting]) -> Result<Asked, String> {
     let named = |name| given(options, catalog, name).map(|given| if let Some(Arg::Named(named)) = given { named } else { AUTO });
     let zoom = zoom_given(options, catalog)?;
+    let tiles = tiles_given(options, catalog, zoom)?;
     let (protocol, compression) = (Protocol::named(named(PROTOCOL)?), Compression::named(named(COMPRESSION)?));
     let starts = starts(settings, options, catalog)?;
     let pages = match given(options, catalog, "--pages")? {
@@ -547,7 +565,7 @@ fn asked(options: &Parsed<'_>, catalog: &Catalog, settings: &[&'static Setting])
         _ => None,
     };
     let paging = Paging::from_flags(options.has(PAGER), options.has(NO_PAGER))?;
-    Ok(Asked { zoom, protocol, compression, starts, pages, paging })
+    Ok(Asked { zoom, tiles, protocol, compression, starts, pages, paging })
 }
 
 /// The width that wins over a count to a row, and the width that yields to one, of what `asked`.
@@ -667,9 +685,9 @@ pub(crate) fn wrong_template(backends: &[&dyn Backend]) -> Vec<String> {
     };
     // The options: what they resolve to, read as `view` reads them.
     let resolved = |options: &Parsed<'_>| -> Result<String, String> {
-        let Asked { zoom, protocol, compression, starts, pages, paging } = asked(options, &catalog, &settings)?;
+        let Asked { zoom, tiles, protocol, compression, starts, pages, paging } = asked(options, &catalog, &settings)?;
         let starts: Vec<(&str, Start)> = starts.into_iter().map(|(setting, start)| (setting.name, start)).collect();
-        Ok(format!("{:?}", (zoom, protocol, compression, starts, pages, paging, options.has("--recurse"))))
+        Ok(format!("{:?}", (zoom, tiles, protocol, compression, starts, pages, paging, options.has("--recurse"))))
     };
     let none = Parsed::default();
     match configured(Parsed::default(), &config) {
@@ -714,6 +732,26 @@ fn zoom_given(options: &Parsed<'_>, catalog: &Catalog) -> Result<Zoom, String> {
     Ok(match given(options, catalog, PER_ROW)? {
         Some(Arg::Named(WIDTH)) => Zoom::Width,
         Some(Arg::Number(n)) => Zoom::PerRow(u16::try_from(n).unwrap_or(fit::MAX_PER_ROW)),
+        _ => Zoom::Auto,
+    })
+}
+
+/// Whether option `name` was typed, on the command line: not only from the config.
+fn on_command_line(options: &Parsed<'_>, name: &str) -> bool {
+    options.has(name) && !options.by_config(name)
+}
+
+/// How a list's tiles are zoomed, where `zoom` is what `--per-row` asks: by `--tile-width` or by
+/// `--per-row`, whichever wins. Typed, `--tile-width` wins over a `--per-row` typed too, since the
+/// command line has no order to go by. Otherwise the one typed, or else the config's that is set
+/// later ([`Parsed::first_of`]). `auto` where neither is given.
+fn tiles_given(options: &Parsed<'_>, catalog: &Catalog, zoom: Zoom) -> Result<Zoom, String> {
+    // Read whether or not it wins: a value it doesn't take is refused all the same.
+    let width = given(options, catalog, TILE_WIDTH)?;
+    let by_width = on_command_line(options, TILE_WIDTH) || options.first_of(&[TILE_WIDTH, PER_ROW]) == Some(TILE_WIDTH);
+    Ok(match width {
+        _ if !by_width => zoom,
+        Some(Arg::Number(n)) => Zoom::Tiles(u16::try_from(n).unwrap_or(u16::MAX)),
         _ => Zoom::Auto,
     })
 }
@@ -951,7 +989,7 @@ fn view(args: &[String], backends: &'static [&'static dyn Backend]) -> Result<()
     let paths = file_args(&options)?;
     let asked = asked(&options, &catalog, &settings)?;
     let (width, yields) = widths(&asked, &options);
-    let Asked { zoom, protocol, compression, starts, pages: given, paging } = asked;
+    let Asked { zoom, tiles, protocol, compression, starts, pages: given, paging } = asked;
     let tty = Tty::open().ok();
     let inside_tmux = tmux::inside();
     let client = inside_tmux.then(tmux::client);
@@ -992,6 +1030,16 @@ fn view(args: &[String], backends: &'static [&'static dyn Backend]) -> Result<()
         // A reflowed page is never wider than the window: the width is one to a row.
         (Zoom::Width, None) => Zoom::PerRow(1),
         (_, None) => zoom,
+    };
+    // A list goes by its tiles' zoom; a file opened from it starts at `auto`.
+    let zoom = match shown.is_list() {
+        true => {
+            if on_command_line(&options, TILE_WIDTH) && on_command_line(&options, PER_ROW) {
+                note(&format!("warning: {TILE_WIDTH} and {} disagree on a list's tiles: the tile width wins", options.typed(PER_ROW, &catalog)));
+            }
+            tiles
+        }
+        false => zoom,
     };
     // A terminal that takes no escape codes gets no pager, unless told it takes images all the same.
     let plain = protocol != Protocol::Kitty && !inside_tmux && term_says_plain();

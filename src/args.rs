@@ -226,13 +226,14 @@ impl Catalog {
 
 /// A command line read against the options it may hold, before any file is read, and then the
 /// options a config sets ([`Parsed::configure`]): the command line's come first, so an option on
-/// the command line wins over the same option in the config.
+/// the command line wins over the same option in the config, and of a config's, the one set later
+/// comes first.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct Parsed<'a> {
     /// The arguments that are neither an option nor an option's value, in order.
     pub(crate) operands: Vec<&'a str>,
-    /// Each option given, in order, with its value if it takes one: the command line's, then a
-    /// config's.
+    /// Each option given, with its value if it takes one: the command line's in order, then a
+    /// config's, the one set last first.
     given: Vec<(&'static str, Option<&'a str>)>,
     /// The options given by their alias, by their name: `--zoom` for `--per-row`.
     aliased: Vec<&'static str>,
@@ -276,9 +277,16 @@ impl<'a> Parsed<'a> {
     }
 
     /// Option `name` as a config sets it, with its value if it takes one: after the command line's,
-    /// so the first value given still wins.
+    /// so the first value given still wins, and before the config's set until now, so that of the
+    /// config's, the one set last wins.
     pub(crate) fn configure(&mut self, name: &'static str, value: Option<&'a str>) {
-        self.given.push((name, value));
+        self.given.insert(self.typed.min(self.given.len()), (name, value));
+    }
+
+    /// Which of `names` wins over the others: the one given first, the command line's before a
+    /// config's ([`Parsed::configure`]); `None` when none of them is given.
+    pub(crate) fn first_of(&self, names: &[&str]) -> Option<&'static str> {
+        self.given.iter().map(|(given, _)| *given).find(|given| names.contains(given))
     }
 
     /// Whether option `name` goes by a config: it is given, and not on the command line.
@@ -535,7 +543,12 @@ mod tests {
         parsed.configure("--recurse", None);
         assert_eq!((parsed.value("--per-row"), parsed.value("--width"), parsed.has("--recurse")), (Some("2"), Some("72"), true));
         assert_eq!(["--per-row", "--width", "--recurse"].map(|name| parsed.by_config(name)), [false, true, true]);
-        assert_eq!(parsed.names().collect::<Vec<_>>(), ["--per-row", "--per-row", "--width", "--recurse"]);
+        // The command line's first, then the config's, the one set last first.
+        assert_eq!(parsed.names().collect::<Vec<_>>(), ["--per-row", "--recurse", "--width", "--per-row"]);
+        assert_eq!(
+            (parsed.first_of(&["--width", "--recurse"]), parsed.first_of(&["--width", "--per-row"]), parsed.first_of(&["--x"])),
+            (Some("--recurse"), Some("--per-row"), None)
+        );
         // Without the config's width, and the command line's count kept whatever is asked.
         let without = parsed.without_config("--width").without_config("--per-row");
         assert_eq!((without.value("--width"), without.value("--per-row"), without.has("--recurse")), (None, Some("2"), true));

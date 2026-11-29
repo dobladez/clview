@@ -1491,6 +1491,16 @@ spreads do), or higher up near the end, so the last row stays at the bottom. Eit
 reader's page, which is where zooming and typed pages anchor, is on screen; a property test
 checks it over any keys and draws.
 
+A list's tiles (`fit::tiles`) take a zoom of their own as well: `Zoom::Tiles(w)`, from
+`--tile-width`, is as many tiles to a row as fit at `w` columns or more (`fit::tiles_per_row`: the
+most `n`, up to `max_per_row`, with `per_row_cols(cols, n) >= w`), worked out again at every draw.
+`view` works out two zooms, a file's from `--per-row` and a list's from `--per-row` and
+`--tile-width` (`tiles_given`), and hands the top level the one it needs. In a list, a zoom key sets a
+count (`Zoom::PerRow`) and marks it (`Nav::retile`); the next draw keeps the width it drew
+(`Nav::keep_tiles`, `Zoom::tiles`, 8 columns at the least), so a resize keeps the size. A test checks
+that the width kept gives back the count, for every window
+([ADR-0045](adr/0045-a-lists-tiles-as-a-width-and-the-count-from-it.md)).
+
 Printing (`print_pages`) uses the same `fit::grid`: the pages to a row come from the first page
 (so `auto` decides once and every row has as many), and each row is fitted as the pager fits the
 reader's row. A page alone in its row is shown with `a=T`, which moves the cursor like text, so a
