@@ -1182,6 +1182,41 @@ fn tile_width_holds_a_lists_tiles_through_a_resize() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// A list made again (`r`) in the same read as the key that zoomed it keeps the zoom as a width:
+/// `.` and `r` at once, after a file was added, then a window twice as wide shows more tiles of the
+/// same width, not the same count bigger.
+#[test]
+fn tile_width_holds_through_a_list_made_again_in_the_same_read() {
+    if !pty_works() {
+        return;
+    }
+    let dir = std::env::temp_dir().join(format!("clview-pager-tile-width-relist-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    for name in ["a", "b", "c"] {
+        std::fs::write(dir.join(format!("{name}.pdf")), crate::fixtures::letter("Tile", 1)).unwrap();
+    }
+    let fifo = crate::view::tmp("tile-width-relist", "go");
+    let _ = std::fs::remove_file(&fifo);
+    assert!(Command::new("mkfifo").arg(&fifo).status().unwrap().success());
+    let resize = format!("{{ (cat '{}' > /dev/null; stty rows 40 cols 200 < /dev/tty) & }}", fifo.display());
+    let mut view = Session::start_command(KITTY, &format!("{resize}; exec '{BIN}' '{}' --protocol kitty", dir.display()), 100, 40);
+    view.wait_until("three to a row", |t| bar(t).contains(" 1/3 · 3 per row ") && drawn(t, "1/3"));
+    std::fs::write(dir.join("d.pdf"), crate::fixtures::letter("Tile", 1)).unwrap();
+    view.wait_until("the change seen", |t| last_bar(t).contains("changed"));
+    let before = view.text().len();
+    view.press(".r");
+    view.wait_until("made again, two to a row", |t| bar(&t[before..]).contains(" 1/4 · 2 per row "));
+    std::fs::write(&fifo, "go").unwrap();
+    // Two of 49 columns in 100; in 200, three of 49 or more.
+    let wide = |t: &str| t.rfind("\x1b[2K\x1b[7m").and_then(|at| t[at..].split("\x1b[0m").next()).is_some_and(|said| said.chars().count() > 150);
+    view.wait_until("drawn in the wider window", wide);
+    view.wait_until("three of the same width", |t| last_bar(t).contains(" 1/4 · 3 per row "));
+    view.press("q");
+    assert!(view.finish().success());
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 #[test]
 fn the_next_screen_of_a_grid_is_in_the_terminal_before_the_key() {
     if !pty_works() {
@@ -5867,10 +5902,17 @@ fn autosave_r_saves_auto_reload_on_and_off() {
         return;
     }
     let pdf = fixture("autosave-reload", 2);
-    let run = |config: &str| {
+    // A run on the two-page file, which, `changed`, gets a third page while it is shown: reloaded by
+    // itself only where auto-reload is on.
+    let run = |config: &str, changed: bool| {
+        std::fs::write(&pdf, crate::fixtures::letter("Pager test", 2)).unwrap();
         let mut view = Session::start_on(KITTY, &pdf, &["--pager", "--config", config], 60, 60);
         view.wait_until("page 1", |t| drawn(t, "page 1/2"));
         let auto = last_bar(&view.text()).contains(" · auto · ");
+        if changed {
+            std::fs::write(&pdf, crate::fixtures::letter("Pager test", 3)).unwrap();
+            view.wait_until("reloaded by itself, three pages", |t| drawn(t, "page 1/3"));
+        }
         view.press("R");
         view.wait_until("turned", |t| bar(t).contains("auto-reload o"));
         view.press("q");
@@ -5878,12 +5920,12 @@ fn autosave_r_saves_auto_reload_on_and_off() {
         auto
     };
     let (config, auto) = autosave_config("autosave-reload", "", "");
-    assert!(!run(&config));
+    assert!(!run(&config, false));
     assert_eq!(autosaved(&auto), Some(vec!["auto-reload = true".to_owned()]));
-    assert!(run(&config), "the next run reloads by itself");
+    assert!(run(&config, true), "the next run reloads by itself");
     assert_eq!(autosaved(&auto), Some(Vec::new()));
     let (config, auto) = autosave_config("autosave-reload-on", "auto-reload = true\n", "");
-    assert!(run(&config));
+    assert!(run(&config, false));
     assert_eq!(autosaved(&auto), Some(vec!["auto-reload = false".to_owned()]));
 }
 

@@ -98,15 +98,24 @@ pub(super) fn save(autosave: &Autosave, changes: &[(&'static str, Change)], cata
     if config::same_file(&path, &autosave.config) {
         return Err(format!("{shown}: not written: it leads to the config, which clv never writes"));
     }
-    let old = config::load(&path, false).map_err(|why| format!("{shown}: {why}: not written"))?;
-    if old.as_deref().is_some_and(|old| old.lines().next() != Some(FIRST)) {
+    let old = config::load_bytes(&path, false).map_err(|why| format!("{shown}: {why}: not written"))?;
+    if old.as_deref().is_some_and(|old| !clvs(old)) {
         return Err(format!("{shown}: not written: clv did not write it, so it is yours (its first line is not clv's)"));
     }
+    // A file of clv's that is no text past its first line is broken, as one that is no TOML is:
+    // written again from this run's changes alone.
+    let old = old.and_then(|old| String::from_utf8(old).ok());
     let text = merged(old.as_deref(), changes, catalog, config);
     if u64::try_from(text.len()).unwrap_or(u64::MAX) > config::MAX_SIZE {
         return Err(format!("{shown}: not written: it would be larger than 1 MiB, the most of a config that clv reads"));
     }
     write(&path, &text).map_err(|e| format!("{shown}: can't write it ({})", e.kind()))
+}
+
+/// Whether `bytes`, a file's, start with [`FIRST`], a line of its own: clv wrote it, whatever follows.
+fn clvs(bytes: &[u8]) -> bool {
+    let first = bytes.split(|byte| *byte == b'\n').next().unwrap_or_default();
+    first.strip_suffix(b"\r").unwrap_or(first) == FIRST.as_bytes()
 }
 
 /// The number of the next temporary file this process makes, for a name of its own.
@@ -237,14 +246,28 @@ mod tests {
         let text = std::fs::read_to_string(&path).unwrap();
         assert!(text.starts_with(FIRST) && read(&text) == [("--theme", Some("dark".into()), true)], "{text}");
         assert_eq!(std::fs::read_dir(dir.join("deep")).unwrap().count(), 1, "no temporary file left");
-        // Read again at quit: what another run wrote since stays.
-        std::fs::write(&path, format!("{text}width = 80\n")).unwrap();
+        // Read again at quit: what another run wrote since stays. The old file, held open across the
+        // save, still reads as it was, and the path reads the new: renamed over, not written in place.
+        let old = format!("{text}width = 80\n");
+        std::fs::write(&path, &old).unwrap();
+        let mut held = std::fs::File::open(&path).unwrap();
         assert_eq!(save(&autosave, &[("theme", Change::Remove)], &catalog(), "c.toml"), Ok(()));
         assert_eq!(read(&std::fs::read_to_string(&path).unwrap()), [("--width", Some("80".into()), true)]);
+        let mut was = String::new();
+        std::io::Read::read_to_string(&mut held, &mut was).unwrap();
+        assert_eq!(was, old, "the old file, as it was");
         // The reader's own file is left as it is.
         std::fs::write(&path, "theme = \"light\"\n").unwrap();
         assert!(save(&autosave, &theme, &catalog(), "c.toml").is_err_and(|why| why.contains("not written")));
         assert_eq!(std::fs::read_to_string(&path).unwrap(), "theme = \"light\"\n");
+        // A file of clv's that is no UTF-8 past its first line: broken, and written again.
+        std::fs::write(&path, [FIRST.as_bytes(), b"\nwidth = \"\xff\"\n"].concat()).unwrap();
+        assert_eq!(save(&autosave, &theme, &catalog(), "c.toml"), Ok(()));
+        assert_eq!(read(&std::fs::read_to_string(&path).unwrap()), [("--theme", Some("dark".into()), true)]);
+        // And a file of another's that is no UTF-8: still the reader's.
+        std::fs::write(&path, b"theme = \"\xff\"\n").unwrap();
+        assert!(save(&autosave, &theme, &catalog(), "c.toml").is_err_and(|why| why.contains("clv did not write it")));
+        assert_eq!(std::fs::read(&path).unwrap(), b"theme = \"\xff\"\n");
         // A file that would be past 1 MiB: not written, the old one left.
         let big = format!("{FIRST}\nfrobnicate = \"{}\"\n", "x".repeat(1 << 20));
         std::fs::write(dir.join("big.toml"), &big).unwrap();

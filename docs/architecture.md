@@ -242,6 +242,8 @@ file that the config's `autosave-to` line names, when the pager quits
   directory resolved). So a link that leads to a config not made yet is that config. `Config::read_imports` reads an import that is the same file
   with `config::leniently`, an option at a time: what it can't read goes to `Config::warnings`,
   which `view` says on stderr, and the rest is read; of `pager` and `no-pager` both on, the later.
+  It says at most `MAX_WARNINGS` (10) lines one by one, then how many more, and only at the file's
+  first place among the imports.
   It marks its last place (`Autosave::imported`), which what is read after it wins over, and every
   place (`Autosave::places`), all left out of the base. `config::Lines` says a key's line by a
   search among the text's line breaks, so a file of many keys costs no rescan of it for each.
@@ -252,7 +254,8 @@ file that the config's `autosave-to` line names, when the pager quits
   new layout is put on screen, before the next key), and
   `Settings::put_back` takes back what a failed layout did not hold. `Nav::width_gives_way` leaves
   the record. `Settings::tiles` is the list's zoom that a key set last: set by `Nav::zoom_to` at
-  once, a count as the width the last draw's window gives it, and again by `Nav::keep_tiles` as drawn,
+  once, a count as the width the last draw's window gives it, and again by `Nav::keep_tiles` as drawn
+  (a list made again or gone into takes a count not yet kept with it, `Nav::zoomed_as`),
   and `Settings::auto_turned` says that `R` turned auto-reload. `pager::run` returns them as a
   `pager::Saved`, only when the pager quits as asked: an error returns no record.
 - **What it saves.** `view::changes` works out each value's base: the config without the
@@ -261,8 +264,9 @@ file that the config's `autosave-to` line names, when the pager quits
   removed (`autosave::Change::Remove`), and any other written as `config::value_written` writes
   it. What something read after the autosave file sets is not saved
   (`Config::read_after_autosave`); for the list's zoom, `per-row` counts too.
-- **Writing it.** `autosave::save` reads the file again, writes over it only when its first line
-  is `autosave::FIRST`, and merges (`autosave::merged`, pure): the options in the order of the
+- **Writing it.** `autosave::save` reads the file again as bytes (`config::load_bytes`), writes over
+  it only when its first line is `autosave::FIRST`, takes one that is no UTF-8 past that line as
+  broken (written again from this run's changes alone), and merges (`autosave::merged`, pure): the options in the order of the
   catalog, a line this run leaves alone as it was, the lines whose names this build does not know
   at the end, and no `import`, `autosave-to` or table. A text past `config::MAX_SIZE` is not
   written. A symbolic link is never replaced: `config::target` follows the last part of the path,

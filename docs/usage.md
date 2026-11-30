@@ -238,10 +238,12 @@ writes it, and `--print-config` says on stderr that the file is not read.
   write the file, or the text would be larger than 1 MiB, clv says so and exits with success.
 - **When the file is wrong.** clv reads the autosave file one option at a time. It leaves out what
   it cannot read, with a warning that names the file and the line, and uses the rest: clv wrote
-  the file, so nothing in it stops you. A name that this build does not know (`fences` in a build
+  the file, so nothing in it stops you. After ten such warnings, one line says how many more lines
+  clv left out. A name that this build does not know (`fences` in a build
   without documents) stays in the file. `import`, `autosave-to` and a table there are left out
   with a warning, and clv drops them at the next save. `pager` and `no-pager` both `true` there
-  leave out the later of the two, with a warning. A file that is not TOML is left out whole,
+  leave out the later of the two, with a warning. A file that is not TOML, or not UTF-8 text after
+  clv's first line, is left out whole,
   and clv writes it again from that run's changes.
 
 **The command line wins.** An option on the command line wins over the same option in the config

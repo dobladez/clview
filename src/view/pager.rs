@@ -1661,6 +1661,15 @@ impl Nav {
         }
     }
 
+    /// The zoom of `from`, a level this one takes the place of or is gone into from, as it stands: a
+    /// count that a key set in a list and that no draw has kept as a width yet is still to be kept
+    /// ([`Nav::retile`]), at the window `from` last drew.
+    fn zoomed_as(&mut self, from: &Nav) {
+        self.zoom = from.zoom;
+        self.retile = self.list && from.retile;
+        self.window_cols = from.window_cols;
+    }
+
     /// In a list, once the draw has made its tiles `cols` wide: a count a key set is kept as that
     /// width from now on ([`Nav::retile`]).
     fn keep_tiles(&mut self, cols: u16) {
@@ -3137,6 +3146,7 @@ impl Pager<'_> {
         };
         let shown = Shown { recipe: Some(recipe), ..Shown::list(items, name, directories) };
         let mut level = Level::new(self.levels, shown, self.level.nav.zoom, true, self.settings.clone(), self.room);
+        level.nav.zoomed_as(&self.level.nav);
         level.nav.message = left_out_note(&left_out);
         level.from = from;
         self.enter(level);
@@ -3184,6 +3194,7 @@ impl Pager<'_> {
             shown.pages = Pages { pages: picked, picked: true, ..shown.pages };
         }
         let mut level = Level::new(self.levels, shown, zoom, nested, self.settings.clone(), self.room);
+        level.nav.zoomed_as(&self.level.nav);
         self.levels = self.levels.wrapping_add(1);
         level.from = from;
         level.depth = depth;

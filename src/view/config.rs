@@ -47,6 +47,11 @@ const MAX_IMPORTS: usize = 16;
 /// the pager quits ([`super::autosave`]).
 const AUTOSAVE_TO: &str = "autosave-to";
 
+/// The most lines of the autosave file that clv says it left out, one by one: past them, one line
+/// says how many more. A file of many lines that this build cannot read costs a few lines of
+/// warning, never one for each.
+const MAX_WARNINGS: usize = 10;
+
 /// The file that a config saves to, and imports after its last option, when it leaves out its
 /// `autosave-to` line and its `import` line: beside it.
 pub(super) const AUTOSAVE_FILE: &str = "config-autosave.toml";
@@ -240,17 +245,23 @@ impl Config {
             let autosave = self.autosave.as_mut().filter(|autosave| same_file(&path, &autosave.path));
             let sets = match (load(&path, false), autosave) {
                 // The autosave file, which clv wrote: what is wrong with it is left out, and said.
+                // What is wrong with it is said once, at its first place.
                 (Ok(text), Some(autosave)) => {
+                    let first = autosave.places.is_empty();
                     autosave.imported = Some(at);
                     autosave.places.push(at);
                     let (sets, warnings) = text.map(|text| leniently(&text, catalog, &shown)).unwrap_or_default();
-                    self.warnings.extend(warnings);
+                    if first {
+                        self.warnings.extend(warnings);
+                    }
                     sets
                 }
                 (Err(why), Some(autosave)) => {
+                    if autosave.places.is_empty() {
+                        self.warnings.push(format!("{shown}: {why}: left out, and written again at quit"));
+                    }
                     autosave.imported = Some(at);
                     autosave.places.push(at);
-                    self.warnings.push(format!("{shown}: {why}: left out"));
                     Vec::new()
                 }
                 (Ok(Some(text)), None) => Self::part(&text, catalog, true).map_err(|wrong| said(&shown, &wrong))?.options,
@@ -392,7 +403,7 @@ pub(super) fn leniently(text: &str, catalog: &Catalog, shown: &str) -> (Vec<Set>
     };
     let mut entries: Vec<_> = table.get_ref().iter().collect();
     entries.sort_by_key(|(key, _)| key.span().start);
-    let (mut sets, mut warnings) = (Vec::new(), Vec::new());
+    let (mut sets, mut warnings, mut more) = (Vec::new(), Vec::new(), 0usize);
     for (key, value) in entries {
         let (name, at) = (key.get_ref().as_ref(), lines.at(key.span().start));
         let read = match holds_no_option(name, value.get_ref()) {
@@ -405,8 +416,12 @@ pub(super) fn leniently(text: &str, catalog: &Catalog, shown: &str) -> (Vec<Set>
         };
         match read {
             Ok(set) => sets.push(set),
-            Err(why) => warnings.push(format!("{}: left out", said(shown, &Wrong::at(at, why)))),
+            Err(why) if warnings.len() < MAX_WARNINGS => warnings.push(format!("{}: left out", said(shown, &Wrong::at(at, why)))),
+            Err(_) => more = more.saturating_add(1),
         }
+    }
+    if more > 0 {
+        warnings.push(format!("{shown}: {more} more lines left out"));
     }
     // `pager` and `no-pager` both `true` in one file stop a config (`view::configured`): here the
     // later of the two is left out.
@@ -656,10 +671,18 @@ fn option_written(catalog: &Catalog, entry: &Entry, options: &Parsed<'_>, config
     let read = (given && options.by_config(name)).then(|| config.options.iter().rposition(|set| set.name == name)).flatten();
     let set = read.and_then(|at| config.options.get(at));
     let below = config.import.is_some() && given && set.is_none_or(|set| set.from == From::Below);
-    // From an imported file: which, and what the config gives without it, the value read before it.
+    // From an imported file: which, and what the config gives without it, the value read before it
+    // elsewhere than in that file, which may be imported at other places too.
     let comment = match set.map(|set| set.from) {
         Some(From::Imported(at)) => {
-            let before = read.and_then(|read| config.options.get(..read)).and_then(|before| before.iter().rev().find(|set| set.name == name));
+            let path = |place: usize| config.imported.get(place).map(|imported| imported.path.as_path());
+            let elsewhere = |set: &&Set| match (set.from, path(at)) {
+                (From::Imported(other), Some(this)) => path(other).is_none_or(|other| !same_file(other, this)),
+                _ => true,
+            };
+            let before = read
+                .and_then(|read| config.options.get(..read))
+                .and_then(|before| before.iter().rev().filter(elsewhere).find(|set| set.name == name));
             let without = before.map_or_else(|| written_as(None, false), |set| written_as(set.value.as_deref(), set.on));
             let file = config.imported.get(at).map_or("", |imported| imported.written.as_str());
             format!("  # {}", super::printable(&format!("from {file}; {} gives {without}", config.name)))
@@ -914,6 +937,12 @@ fn shown(path: &Path, home: Option<&Path>) -> String {
 /// A file that is not a regular file, one larger than [`MAX_SIZE`], and one that can't be read
 /// (or is not UTF-8) are refused, with why.
 pub(super) fn load(path: &Path, must: bool) -> Result<Option<String>, String> {
+    load_bytes(path, must)?.map(|bytes| String::from_utf8(bytes).map_err(|_| "not UTF-8 text".into())).transpose()
+}
+
+/// The bytes of the file at `path`, as [`load`] reads them, before they are taken as text: for the
+/// autosave file, whose first line says whether clv wrote it whatever follows.
+pub(super) fn load_bytes(path: &Path, must: bool) -> Result<Option<Vec<u8>>, String> {
     use std::io::ErrorKind::{NotADirectory, NotFound};
     let unread = |e: std::io::Error| format!("can't read it ({})", e.kind());
     // Asked before it is opened: to open a pipe that nothing writes to would wait for ever.
@@ -940,7 +969,7 @@ pub(super) fn load(path: &Path, must: bool) -> Result<Option<String>, String> {
     if u64::try_from(bytes.len()).unwrap_or(u64::MAX) > MAX_SIZE {
         return Err(too_large());
     }
-    String::from_utf8(bytes).map(Some).map_err(|_| "not UTF-8 text".into())
+    Ok(Some(bytes))
 }
 
 /// The line of `text` that the byte at `offset` is on, from 1.
@@ -1544,9 +1573,21 @@ mod tests {
         let start = std::time::Instant::now();
         let (sets, warnings) = leniently(&text, &catalog(), "a.toml");
         let took = start.elapsed();
-        assert!(sets.is_empty() && warnings.len() == n as usize, "{}", warnings.len());
-        assert!(warnings.last().is_some_and(|last| last.starts_with(&format!("a.toml:{n}: unknown option {:x}", n - 1))), "{:?}", warnings.last());
         assert!(took < std::time::Duration::from_secs(3), "{n} lines took {took:?}");
+        // Said in a few lines, not one for each: the first ten, then how many more.
+        assert_eq!((sets.len(), warnings.len()), (0, MAX_WARNINGS + 1));
+        assert_eq!(warnings[0], "a.toml:1: unknown option 0: left out");
+        assert_eq!(warnings[MAX_WARNINGS], format!("a.toml: {} more lines left out", n as usize - MAX_WARNINGS));
+        // Imported at 16 places by a long path, it is said once.
+        let long = "d".repeat(200);
+        let imports = vec![format!("\"{long}/a.toml\""); 16].join(", ");
+        let dir = dir_of("import-warnings", &[("config.toml", &format!("import = [{imports}]\nautosave-to = \"{long}/a.toml\"\n"))]);
+        std::fs::create_dir_all(dir.join(&long)).unwrap();
+        std::fs::write(dir.join(&long).join("a.toml"), &text).unwrap();
+        let read = read_in(&dir).unwrap();
+        assert_eq!(read.warnings.len(), MAX_WARNINGS + 1);
+        assert!(read.warnings.iter().map(String::len).sum::<usize>() < 8 * 1024, "{:?}", read.warnings);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// `import` reads its files at its place, in the order of its array: an option of the config
@@ -1641,6 +1682,20 @@ mod tests {
         let read = read_in(&other).unwrap();
         assert_eq!(read.autosave.map(|autosave| autosave.imported), Some(Some(0)));
         let _ = (std::fs::remove_dir_all(&dir), std::fs::remove_dir_all(&other));
+    }
+
+    /// `--print-config` says what the config gives in place of a file imported twice from what is
+    /// read elsewhere: not the same file at its other place.
+    #[test]
+    fn what_the_config_gives_in_place_of_a_file_imported_twice_is_read_elsewhere() {
+        let (catalog, settings): (Catalog, [&'static Setting; 2]) = (catalog(), [&SETTINGS[0], &SETTINGS[1]]);
+        let config = "theme = \"light\"\nimport = [\"x.toml\", \"./x.toml\"]\nautosave-to = false\n";
+        let dir = dir_of("import-twice-print", &[("config.toml", config), ("x.toml", "theme = \"dark\"\n")]);
+        let read = read_in(&dir).unwrap();
+        let options = super::super::configured(Parsed::default(), &read).unwrap();
+        let text = written(&catalog, &options, &read, &settings, &Keymaps::new(&settings));
+        assert!(text.contains("\ntheme = \"dark\"  # from ./x.toml; config.toml gives \"light\"\n"), "{text}");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// The autosave file imported twice: what is read after its last place wins over it, and every

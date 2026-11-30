@@ -221,3 +221,35 @@ surprises, and what a later reader would want.
 4. The property test compares each generated line whose name this build does not know, its value
    and comment too, with a line of the new text. Seen failing with the merge taking the space out
    before a kept line's comment, which the old check, by the names alone, let through.
+
+## Codex review, round 3
+
+1. The autosave file's warnings were one for each line clv left out, each with the path, and one
+   set of them for each place the file is imported. `config::leniently` now says the first
+   `MAX_WARNINGS` (10), then one line with how many more, and `Config::read_imports` keeps the
+   warnings of the file's first place only. Tested in `an_autosave_file_of_many_lines_is_read_in_time`:
+   139,808 lines give 11 warnings, and imported at 16 places by a path of 200 characters, 11 warnings
+   of less than 8 KiB. Seen failing with each of the two taken out.
+2. A file that starts with clv's first line and has bytes after it that are no UTF-8 made every
+   save fail: `config::load` refused it before `save` looked at the line. `save` reads the bytes
+   (`config::load_bytes`, which `load` now uses, with the same size bound), checks the line on them
+   (`autosave::clvs`), and takes a file of clv's that is no text as broken: written again from this
+   run's changes alone, as one that is no TOML is. Seen failing with `save` back on `load`.
+3. Checked: the round 2 fix made the save right, since `Nav::zoom_to` records the width at once. But
+   the list made again took the count without `Nav::retile`, so in that run it stayed a count, and a
+   wider window showed the same count bigger. `Nav::zoomed_as` carries the pending change, with the
+   last draw's window, into a list made again and into one gone into. A file's relayout
+   (`Pager::replace_with`) keeps its own handling, since `Level::new` turns a reflowed document's
+   width into one to a row. `tile_width_holds_through_a_list_made_again_in_the_same_read` (`.r` in one
+   write after a file is added, then 100 to 200 columns: two of 49, then three) failed without it.
+4. `--print-config`'s "config.toml gives" for a file imported twice came from the file's own other
+   place. `config::option_written` now skips every place of the same file (`same_file` on the paths
+   imported). Seen failing in `what_the_config_gives_in_place_of_a_file_imported_twice_is_read_elsewhere`.
+5. The auto-reload test's second run now adds a page to the PDF while it is shown, and waits for
+   `page 1/3` before `R`: it reloads by itself, as the spec's Verify says. A change to the test alone.
+6. The rename test holds the old file open across a save: the handle still reads the old text, and
+   the path the new. Seen failing with `autosave::write` writing the path in place.
+
+Dismissed by the team lead: keeping `clv` alive through the hang-up to see its error. The test of
+a terminal that closes can't tell a `SIGHUP` that kills `clv` from the pager's error path: both end
+the run without a save, and the test checks only that.
