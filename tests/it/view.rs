@@ -253,7 +253,7 @@ fn a_list_printed_goes_by_tile_width_which_wins_over_per_row() {
 fn autosave_to_naming_the_config_is_refused_and_the_autosave_files_errors_are_warnings() {
     let pdf = fixture("autosave-to", 2);
     for (config, said) in [
-        ("width = 72\nautosave-to = \"config.toml\"\n", "config.toml:2: autosave-to: config.toml is this config: name another file\n"),
+        ("per-row = 2\nautosave-to = \"config.toml\"\n", "config.toml:2: autosave-to: config.toml is this config: name another file\n"),
         ("autosave-to = \"./config.toml\"\n", "config.toml:1: autosave-to: ./config.toml is this config: name another file\n"),
         ("autosave-to = true\n", "config.toml:1: autosave-to: expected a path or false, got true\n"),
         ("autosave-to = 3\n", "config.toml:1: autosave-to: expected a path or false\n"),
@@ -263,12 +263,12 @@ fn autosave_to_naming_the_config_is_refused_and_the_autosave_files_errors_are_wa
         assert!(text(&out.stderr).ends_with(said), "{config:?}: {}", text(&out.stderr));
     }
     let home = crate::bin::config_home("autosave-to", "import = [\"auto.toml\"]\nautosave-to = \"auto.toml\"\n");
-    std::fs::write(home.join("clv/auto.toml"), "per-row = 2\nwidth = 300\nkeys = {}\nper-row-x = 1\n").unwrap();
+    std::fs::write(home.join("clv/auto.toml"), "per-row = 2\ntile-width = 3\nkeys = {}\nper-row-x = 1\n").unwrap();
     let out = view_with(&pdf, &["--protocol", "kitty"], &[("XDG_CONFIG_HOME", home.to_str().unwrap()), ("HOME", "/nonexistent")]);
     assert!(out.status.success() && images(&out.stdout).len() == 2, "{}", text(&out.stderr));
     let said = text(&out.stderr);
     for line in [
-        "auto.toml:2: width: ",
+        "auto.toml:2: tile-width: ",
         "auto.toml:3: keys: an imported file holds options only: left out",
         "auto.toml:4: unknown option per-row-x: left out",
     ] {
