@@ -5717,6 +5717,15 @@ fn autosave_a_width_is_saved_once_it_is_laid_out() {
     view.press("72]q");
     assert!(view.finish().success());
     assert_eq!(autosaved(&auto), None, "the width never held");
+    // Held as soon as the new layout is on screen: `q` then, before any other key, saves it.
+    let mut view = Session::start_on(KITTY, &md, &["--pager", "--config", &config], 100, 60);
+    view.wait_until("page 1", |t| t.contains("  page 1/"));
+    view.press("72]");
+    view.wait_until("laid out at 72", |t| last_bar(t).contains("· width 72 ·"));
+    view.press("q");
+    assert!(view.finish().success());
+    assert_eq!(autosaved(&auto), Some(vec!["width = 72".to_owned()]));
+    std::fs::remove_file(&auto).unwrap();
     let mut view = Session::start_on(KITTY, &md, &["--pager", "--config", &config], 100, 60);
     view.wait_until("page 1", |t| t.contains("  page 1/"));
     view.press("72]");
@@ -5749,8 +5758,18 @@ fn autosave_ctrl_c_writes_and_a_terminal_that_closes_does_not() {
     last_corner(&view, 1);
     view.press("D");
     assert_eq!(last_corner(&view, 2), DARK_PAPER);
+    // `clv` itself, not script(1), which `drop` waits for: gone before the file is looked at.
+    let clv = descendants_running(view.child.id(), BIN);
+    assert_eq!(clv.len(), 1, "{clv:?}");
     drop(view);
-    std::thread::sleep(Duration::from_millis(500));
+    let alive = |pid: u32| {
+        String::from_utf8_lossy(&Command::new("ps").args(["-p", &pid.to_string(), "-o", "command="]).output().unwrap().stdout).contains(BIN)
+    };
+    let deadline = Instant::now() + PATIENCE;
+    while alive(clv[0]) {
+        assert!(Instant::now() < deadline, "clv outlived its terminal");
+        std::thread::sleep(Duration::from_millis(20));
+    }
     assert_eq!(autosaved(&auto), None);
 }
 

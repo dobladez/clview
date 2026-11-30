@@ -3368,6 +3368,10 @@ impl Pager<'_> {
                 match done {
                     Ok(source) => {
                         self.replace(source)?;
+                        // Held from now on, before any key: `q` at once saves what is on screen.
+                        if !self.level.source.tile() {
+                            self.settings.laid(&self.level.nav.has, self.level.source.laid_at().0);
+                        }
                         return Ok(true);
                     }
                     Err(why) => {

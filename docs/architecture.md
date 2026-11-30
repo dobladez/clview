@@ -240,11 +240,15 @@ file that the config's `autosave-to` line names, when the pager quits
   that is the config itself (`config::same_file`: the device and the inode where both are there,
   else the path made absolute). `Config::read_imports` reads an import that is the same file
   with `config::leniently`, an option at a time: what it can't read goes to `Config::warnings`,
-  which `view` says on stderr, and the rest is read. It marks its place (`Autosave::imported`).
+  which `view` says on stderr, and the rest is read; of `pager` and `no-pager` both on, the later.
+  It marks its last place (`Autosave::imported`), which what is read after it wins over, and every
+  place (`Autosave::places`), all left out of the base. `config::Lines` says a key's line by a
+  search among the text's line breaks, so a file of many keys costs no rescan of it for each.
 - **What the reader set.** `pager.rs`'s `Settings` keeps a `Record`: each setting's value that its
   own command set last (`Settings::asked`, from `Nav::turn`), and of those the values that held. A
   setting that only redraws holds at once. One whose effect is a new layout holds once the
-  document on screen is laid out at it (`Settings::laid`, from `Pager::relayout`), and
+  document on screen is laid out at it (`Settings::laid`, from `Pager::relayout` and as soon as a
+  new layout is put on screen, before the next key), and
   `Settings::put_back` takes back what a failed layout did not hold. `Nav::width_gives_way` leaves
   the record. `Settings::tiles` is the list's zoom that a key set last (`Nav::keep_tiles`, `0.`),
   and `Settings::auto_turned` says that `R` turned auto-reload. `pager::run` returns them as a
@@ -259,8 +263,11 @@ file that the config's `autosave-to` line names, when the pager quits
   is `autosave::FIRST`, and merges (`autosave::merged`, pure): the options in the order of the
   catalog, a line this run leaves alone as it was, the lines whose names this build does not know
   at the end, and no `import`, `autosave-to` or table. A text past `config::MAX_SIZE` is not
-  written. `autosave::write` writes `.<name>-<pid>-<n>` beside it with `create_new` and renames it
-  over the file. With nothing changed, the file is not touched.
+  written. A symbolic link is never replaced: `autosave::target` follows the last part of the path,
+  link by link (at most `MAX_LINKS`, 40), to the file it leads to, which is read, checked and
+  written. `autosave::write` writes `.<name>-<pid>-<n>` beside that file with `create_new`, renames
+  it over the file, and removes it on a failure only when it made it. With nothing changed, the
+  file is not touched.
 
 **A key that both keymaps bind alike is written once, under `[keys]`.** Two lines are alike
 when they are the same `Said`: the same key, the same command or `none`, set or not in both. So

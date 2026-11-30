@@ -275,6 +275,14 @@ fn autosave_to_naming_the_config_is_refused_and_the_autosave_files_errors_are_wa
         assert!(said.lines().any(|said| said.starts_with("warning: ") && said.contains(line)), "{line}\n{said}");
     }
     assert!(!said.contains("auto.toml:1"), "per-row = 2 is read: {said}");
+    // And it takes effect.
+    let printed = clv_with_config_home(&home, &["--print-config"]);
+    assert!(text(&printed.stdout).contains("\nper-row = 2  # from auto.toml; config.toml gives \"auto\"\n"), "{}", text(&printed.stdout));
+    // `pager` and `no-pager` both on, which stop a config: the later left out, and the run goes on.
+    std::fs::write(home.join("clv/auto.toml"), "no-pager = true\npager = true\n").unwrap();
+    let out = view_with(&pdf, &["--protocol", "kitty"], &[("XDG_CONFIG_HOME", home.to_str().unwrap()), ("HOME", "/nonexistent")]);
+    assert!(out.status.success() && images(&out.stdout).len() == 2, "{}", text(&out.stderr));
+    assert!(text(&out.stderr).contains("auto.toml:2: pager and no-pager are both true: left out"), "{}", text(&out.stderr));
     // Not TOML: left out whole, and said.
     std::fs::write(home.join("clv/auto.toml"), "per-row = \n").unwrap();
     let out = view_with(&pdf, &["--protocol", "kitty"], &[("XDG_CONFIG_HOME", home.to_str().unwrap()), ("HOME", "/nonexistent")]);

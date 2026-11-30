@@ -103,12 +103,14 @@ pub(super) enum AutosaveTo {
 
 /// The file that clv writes the settings changed in the pager to: as a message names it, as clv
 /// opens it, from the directory of the config, and its place among the files that the config
-/// imports, where it imports it.
+/// imports, where it imports it: the last, which wins over what is read before it, and every
+/// place, all left out of what the config gives without it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct Autosave {
     pub(super) shown: String,
     pub(super) path: PathBuf,
     pub(super) imported: Option<usize>,
+    pub(super) places: Vec<usize>,
 }
 
 /// A file that a config imports: its path as `import` writes it, as a message names it, and as clv
@@ -210,7 +212,7 @@ impl Config {
             let line = if let Some(AutosaveTo::Path(_, line)) = &self.autosave_to { Some(*line) } else { None };
             return Err(said(&self.file, &Wrong { line, why: format!("{AUTOSAVE_TO}: {written} is this config: name another file") }));
         }
-        Ok(Some(Autosave { shown: shown(&at, home), path: at, imported: None }))
+        Ok(Some(Autosave { shown: shown(&at, home), path: at, imported: None, places: Vec::new() }))
     }
 
     /// The files that the config at `path` imports, read against `catalog`, their options put at
@@ -230,12 +232,14 @@ impl Config {
                 // The autosave file, which clv wrote: what is wrong with it is left out, and said.
                 (Ok(text), Some(autosave)) => {
                     autosave.imported = Some(at);
+                    autosave.places.push(at);
                     let (sets, warnings) = text.map(|text| leniently(&text, catalog, &shown)).unwrap_or_default();
                     self.warnings.extend(warnings);
                     sets
                 }
                 (Err(why), Some(autosave)) => {
                     autosave.imported = Some(at);
+                    autosave.places.push(at);
                     self.warnings.push(format!("{shown}: {why}: left out"));
                     Vec::new()
                 }
@@ -253,8 +257,9 @@ impl Config {
 
     /// This config without what the autosave file sets: what the reader's own files give.
     pub(super) fn without_autosave(&self) -> Self {
-        let read = self.autosave.as_ref().and_then(|autosave| autosave.imported);
-        let options = self.options.iter().filter(|set| read.is_none_or(|read| set.from != From::Imported(read))).cloned().collect();
+        let places = self.autosave.as_ref().map(|autosave| autosave.places.as_slice()).unwrap_or_default();
+        let read = |set: &&Set| matches!(set.from, From::Imported(at) if places.contains(&at));
+        let options = self.options.iter().filter(|set| !read(set)).cloned().collect();
         Self { options, ..self.clone() }
     }
 
@@ -305,13 +310,14 @@ impl Config {
     /// `text` as a config, or as a file that a config imports (`imported`), which holds options
     /// only: no `import` line, and no table, `[keys]` or another, whatever is in it.
     fn part(text: &str, catalog: &Catalog, imported: bool) -> Result<Self, Wrong> {
-        let table = DeTable::parse(text).map_err(|e| Wrong { line: e.span().map(|span| line(text, span.start)), why: e.message().to_owned() })?;
+        let lines = Lines::of(text);
+        let table = DeTable::parse(text).map_err(|e| Wrong { line: e.span().map(|span| lines.at(span.start)), why: e.message().to_owned() })?;
         // A table is kept in the order of its keys' names: the order of the file is by where each is.
         let mut entries: Vec<_> = table.get_ref().iter().collect();
         entries.sort_by_key(|(key, _)| key.span().start);
         let mut config = Self::default();
         for (key, value) in entries {
-            let (name, at) = (key.get_ref().as_ref(), line(text, key.span().start));
+            let (name, at) = (key.get_ref().as_ref(), lines.at(key.span().start));
             if imported && holds_no_option(name, value.get_ref()) {
                 return Err(Wrong::at(at, format!("{name}: {OPTIONS_ONLY}")));
             }
@@ -325,7 +331,7 @@ impl Config {
             }
             if name == KEYS {
                 let DeValue::Table(keys) = value.get_ref() else { return Err(Wrong::at(at, format!("{KEYS}: expected a table of keys"))) };
-                bindings(keys, None, text, catalog, &mut config.keys)?;
+                bindings(keys, None, text, &lines, catalog, &mut config.keys)?;
                 continue;
             }
             // A line that binds a key, written above the tables: said, with where it goes.
@@ -366,10 +372,11 @@ fn autosave_to(value: &DeValue<'_>, at: usize) -> Result<AutosaveTo, String> {
 /// hold) is left out, and the rest are read. Text that is not TOML is left out whole. clv wrote the
 /// file, so nothing in it stops the reader.
 pub(super) fn leniently(text: &str, catalog: &Catalog, shown: &str) -> (Vec<Set>, Vec<String>) {
+    let lines = Lines::of(text);
     let table = match DeTable::parse(text) {
         Ok(table) => table,
         Err(e) => {
-            let wrong = Wrong { line: e.span().map(|span| line(text, span.start)), why: e.message().to_owned() };
+            let wrong = Wrong { line: e.span().map(|span| lines.at(span.start)), why: e.message().to_owned() };
             return (Vec::new(), vec![format!("{}: the file is left out, and written again at quit", said(shown, &wrong))]);
         }
     };
@@ -377,7 +384,7 @@ pub(super) fn leniently(text: &str, catalog: &Catalog, shown: &str) -> (Vec<Set>
     entries.sort_by_key(|(key, _)| key.span().start);
     let (mut sets, mut warnings) = (Vec::new(), Vec::new());
     for (key, value) in entries {
-        let (name, at) = (key.get_ref().as_ref(), line(text, key.span().start));
+        let (name, at) = (key.get_ref().as_ref(), lines.at(key.span().start));
         let read = match holds_no_option(name, value.get_ref()) {
             true => Err(format!("{name}: {OPTIONS_ONLY}")),
             false => option(catalog, name).and_then(|entry| {
@@ -390,6 +397,16 @@ pub(super) fn leniently(text: &str, catalog: &Catalog, shown: &str) -> (Vec<Set>
             Ok(set) => sets.push(set),
             Err(why) => warnings.push(format!("{}: left out", said(shown, &Wrong::at(at, why)))),
         }
+    }
+    // `pager` and `no-pager` both `true` in one file stop a config (`view::configured`): here the
+    // later of the two is left out.
+    let on = |name: &str| sets.iter().position(|set| set.name == name && set.on);
+    if let (Some(pager), Some(no_pager)) = (on(super::PAGER), on(super::NO_PAGER))
+        && pager.max(no_pager) < sets.len()
+    {
+        // In range, as just checked: `remove` can't panic.
+        let later = sets.remove(pager.max(no_pager));
+        warnings.push(format!("{}: left out", said(shown, &Wrong::at(later.line, "pager and no-pager are both true"))));
     }
     (sets, warnings)
 }
@@ -417,27 +434,25 @@ fn imports(value: &DeValue<'_>) -> Result<Vec<String>, String> {
 /// Into `into`, what the table `keys` binds in `mode` (`None`, in every keymap where the command
 /// applies): each key and the name of its command, or [`NONE`], as written. The tables of the
 /// keymaps, in the table of them all, are read in turn.
-fn bindings(keys: &DeTable<'_>, mode: Option<Mode>, text: &str, catalog: &Catalog, into: &mut Vec<Binding>) -> Result<(), Wrong> {
+fn bindings(keys: &DeTable<'_>, mode: Option<Mode>, text: &str, lines: &Lines, catalog: &Catalog, into: &mut Vec<Binding>) -> Result<(), Wrong> {
     for (key, value) in keys.iter() {
         let (name, at) = (key.get_ref().as_ref(), key.span().start);
         let keymap = KEYMAPS.iter().find(|(keymap, _)| mode.is_none() && *keymap == name);
         // An option written under a table of keys, as a line added at the file's end is: said, with
         // where it goes. No key is called as an option is.
         if keymap.is_none() && catalog.options().any(|entry| entry.spec.key() == name) {
-            return Err(Wrong::at(line(text, at), format!("{name} is an option, not a key: write it above [{KEYS}], before the first table")));
+            return Err(Wrong::at(lines.at(at), format!("{name} is an option, not a key: write it above [{KEYS}], before the first table")));
         }
         match (value.get_ref(), keymap) {
-            (DeValue::Table(keys), Some((_, mode))) => bindings(keys, Some(*mode), text, catalog, into)?,
-            (DeValue::String(command), _) => {
-                into.push(Binding { mode, key: name.to_owned(), command: command.to_string(), line: line(text, at), at })
-            }
+            (DeValue::Table(keys), Some((_, mode))) => bindings(keys, Some(*mode), text, lines, catalog, into)?,
+            (DeValue::String(command), _) => into.push(Binding { mode, key: name.to_owned(), command: command.to_string(), line: lines.at(at), at }),
             (other, _) => {
                 let got: String = match other {
                     DeValue::Array(_) => "an array".to_owned(),
                     DeValue::Table(_) => "a table".to_owned(),
                     _ => text.get(value.span()).unwrap_or_default().chars().take(40).collect(),
                 };
-                return Err(Wrong::at(line(text, at), format!("{name}: expected the name of a command or \"{NONE}\", got {got}")));
+                return Err(Wrong::at(lines.at(at), format!("{name}: expected the name of a command or \"{NONE}\", got {got}")));
             }
         }
     }
@@ -882,9 +897,20 @@ pub(super) fn load(path: &Path, must: bool) -> Result<Option<String>, String> {
 }
 
 /// The line of `text` that the byte at `offset` is on, from 1.
-fn line(text: &str, offset: usize) -> usize {
-    let before = text.as_bytes().get(..offset).unwrap_or(text.as_bytes());
-    before.iter().filter(|byte| **byte == b'\n').count().saturating_add(1)
+/// Where the line breaks of a text are, to say the line of a place in it ([`Lines::at`]) in the
+/// time of a search: a file of many keys says each key's line without reading the file again from
+/// its start for each.
+struct Lines(Vec<usize>);
+
+impl Lines {
+    fn of(text: &str) -> Self {
+        Self(text.bytes().enumerate().filter(|(_, byte)| *byte == b'\n').map(|(at, _)| at).collect())
+    }
+
+    /// The line that the byte at `offset` is on, from 1: the breaks before it, and one.
+    fn at(&self, offset: usize) -> usize {
+        self.0.partition_point(|at| *at < offset).saturating_add(1)
+    }
 }
 
 /// The option that a config calls `name`: its name in the catalog without the dashes. An unknown
@@ -1432,8 +1458,8 @@ mod tests {
     #[test]
     fn a_place_is_on_the_line_its_breaks_say() {
         let text = "a = 1\n\nb = 2\n";
-        assert_eq!([0, 5, 6, 7, 12, 13, 99].map(|at| line(text, at)), [1, 1, 2, 3, 3, 4, 4]);
-        assert_eq!(line("", 0), 1);
+        assert_eq!([0, 5, 6, 7, 12, 13, 99].map(|at| Lines::of(text).at(at)), [1, 1, 2, 3, 3, 4, 4]);
+        assert_eq!(Lines::of("").at(0), 1);
     }
 
     /// A directory of `test`'s own, `files` written in it, each its name and its text.
@@ -1455,6 +1481,25 @@ mod tests {
     /// `dir`'s file `name` as a message names it.
     fn named(dir: &Path, name: &str) -> String {
         shown(&dir.join(name), std::env::var_os("HOME").map(PathBuf::from).as_deref())
+    }
+
+    /// The autosave file is read in time however many lines it has: 1 MiB of short names that this
+    /// build does not know, each left out with its line, in well under the time that a scan of the
+    /// file from its start for each line took (21 s here, on an M3 Max, for its 139,808 lines).
+    #[test]
+    fn an_autosave_file_of_many_lines_is_read_in_time() {
+        let mut text = String::new();
+        let mut n = 0u32;
+        while text.len() < (1 << 20) - 16 {
+            text.push_str(&format!("{n:x}=1\n"));
+            n += 1;
+        }
+        let start = std::time::Instant::now();
+        let (sets, warnings) = leniently(&text, &catalog(), "a.toml");
+        let took = start.elapsed();
+        assert!(sets.is_empty() && warnings.len() == n as usize, "{}", warnings.len());
+        assert!(warnings.last().is_some_and(|last| last.starts_with(&format!("a.toml:{n}: unknown option {:x}", n - 1))), "{:?}", warnings.last());
+        assert!(took < std::time::Duration::from_secs(3), "{n} lines took {took:?}");
     }
 
     /// `import` reads its files at its place, in the order of its array: an option of the config
@@ -1507,7 +1552,10 @@ mod tests {
     fn a_config_that_leaves_out_the_two_lines_saves_beside_it_and_reads_the_file_last() {
         let dir = dir_of("import-default", &[("config.toml", "width = 72\n"), (AUTOSAVE_FILE, "width = 80\n"), ("x.toml", "width = 90\n")]);
         let read = read_in(&dir).unwrap();
-        assert_eq!(read.autosave, Some(Autosave { shown: named(&dir, AUTOSAVE_FILE), path: dir.join(AUTOSAVE_FILE), imported: Some(0) }));
+        assert_eq!(
+            read.autosave,
+            Some(Autosave { shown: named(&dir, AUTOSAVE_FILE), path: dir.join(AUTOSAVE_FILE), imported: Some(0), places: vec![0] })
+        );
         assert_eq!(read.import.as_ref().map(|import| import.paths.clone()), Some(vec![AUTOSAVE_FILE.to_owned()]));
         assert_eq!((options(&read).value("--width"), read.autosave_to.clone()), (Some("80"), None), "the saved value wins");
         let other = |config: &str| {
@@ -1524,6 +1572,26 @@ mod tests {
         let why = Config::read(Which::File(own.join(AUTOSAVE_FILE).to_str().unwrap()), &catalog()).unwrap_err();
         assert_eq!(why, format!("{}: autosave-to: config-autosave.toml is this config: name another file", named(&own, AUTOSAVE_FILE)));
         let _ = (std::fs::remove_dir_all(&dir), std::fs::remove_dir_all(&own));
+    }
+
+    /// The autosave file imported twice: what is read after its last place wins over it, and every
+    /// place of it is left out of what the config gives without it. `pager` and `no-pager` both on
+    /// in it are no reason to stop: the later is left out, and said.
+    #[test]
+    fn the_autosave_file_is_left_out_of_the_base_at_every_place_and_never_stops_the_reader() {
+        let config = "recurse = false\nimport = [\"a.toml\", \"x.toml\", \"a.toml\"]\nautosave-to = \"a.toml\"\n";
+        let dir = dir_of("import-twice", &[("config.toml", config), ("a.toml", "recurse = true\n"), ("x.toml", "recurse = false\n")]);
+        let read = read_in(&dir).unwrap();
+        assert_eq!(read.autosave.as_ref().map(|autosave| (autosave.imported, autosave.places.clone())), Some((Some(2), vec![0, 2])));
+        assert!(options(&read).has("--recurse"), "the last place wins");
+        let base = read.without_autosave();
+        let from: Vec<From> = base.options.iter().map(|set| set.from).collect();
+        assert_eq!(from, [From::Above, From::Imported(1)], "neither place of the autosave file in the base");
+        assert!(!read.read_after_autosave(&["--recurse"]), "nothing after its last place");
+        let _ = std::fs::remove_dir_all(&dir);
+        let (sets, warnings) = leniently("pager = true\nwidth = 72\nno-pager = true\n", &catalog(), "a.toml");
+        assert_eq!(sets.iter().map(|set| set.name).collect::<Vec<_>>(), ["--pager", "--width"]);
+        assert_eq!(warnings, ["a.toml:3: pager and no-pager are both true: left out"]);
     }
 
     /// A flag set to `false` turns it off: in an imported file, it turns off a `true` above the

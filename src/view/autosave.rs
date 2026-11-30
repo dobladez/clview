@@ -91,7 +91,10 @@ pub(super) fn save(autosave: &Autosave, changes: &[(&'static str, Change)], cata
         return Ok(());
     }
     let shown = &autosave.shown;
-    let old = config::load(&autosave.path, false).map_err(|why| format!("{shown}: {why}: not written"))?;
+    // Through a link, to the file it leads to: the link stays, as a reader who keeps the file in a
+    // repository of dotfiles made it.
+    let path = target(&autosave.path).map_err(|e| format!("{shown}: can't follow its link ({})", e.kind()))?;
+    let old = config::load(&path, false).map_err(|why| format!("{shown}: {why}: not written"))?;
     if old.as_deref().is_some_and(|old| old.lines().next() != Some(FIRST)) {
         return Err(format!("{shown}: not written: clv did not write it, so it is yours (its first line is not clv's)"));
     }
@@ -99,7 +102,30 @@ pub(super) fn save(autosave: &Autosave, changes: &[(&'static str, Change)], cata
     if u64::try_from(text.len()).unwrap_or(u64::MAX) > config::MAX_SIZE {
         return Err(format!("{shown}: not written: it would be larger than 1 MiB, the most of a config that clv reads"));
     }
-    write(&autosave.path, &text).map_err(|e| format!("{shown}: can't write it ({})", e.kind()))
+    write(&path, &text).map_err(|e| format!("{shown}: can't write it ({})", e.kind()))
+}
+
+/// The most links that [`target`] follows, one to the next: past them, a loop is likelier than a
+/// chain of the reader's.
+const MAX_LINKS: usize = 40;
+
+/// The file that `path` leads to, when it is a symbolic link, or a link to one, and so on: each
+/// link read where it is, a relative one from the link's own directory. Only the last part of each
+/// path is followed, so the file found is the one a read of `path` reaches. `path` itself where it is
+/// no link, or is not there. A link that leads nowhere leads to the path it names, where the file is
+/// made. Past [`MAX_LINKS`] links, the error.
+fn target(path: &Path) -> std::io::Result<std::path::PathBuf> {
+    let mut at = path.to_path_buf();
+    for _ in 0..MAX_LINKS {
+        match std::fs::symlink_metadata(&at) {
+            Ok(metadata) if metadata.file_type().is_symlink() => {
+                let to = std::fs::read_link(&at)?;
+                at = at.parent().map_or_else(|| to.clone(), |dir| dir.join(&to));
+            }
+            _ => return Ok(at),
+        }
+    }
+    Err(std::io::Error::other("too many links"))
 }
 
 /// The number of the next temporary file this process makes, for a name of its own.
@@ -107,19 +133,17 @@ static NEXT: AtomicU64 = AtomicU64::new(0);
 
 /// `text` in place of the file at `path`: written to a new file in the same directory,
 /// `.<name>-<pid>-<n>`, made with `create_new`, then renamed over it, so that a reader of the file
-/// sees the old text or the new, never part of one. The new file is removed when the write fails. The
-/// directory is made when there is none.
+/// sees the old text or the new, never part of one. The new file is removed when the write fails,
+/// and only one that this call made. The directory is made when there is none. `path` is no link:
+/// [`save`] writes to the file a link leads to ([`target`]).
 pub(super) fn write(path: &Path, text: &str) -> std::io::Result<()> {
     let dir = path.parent().filter(|dir| !dir.as_os_str().is_empty()).unwrap_or(Path::new("."));
     std::fs::create_dir_all(dir)?;
     let name = path.file_name().map_or_else(|| "autosave".to_owned(), |name| name.to_string_lossy().into_owned());
     let temporary = dir.join(format!(".{name}-{}-{}", std::process::id(), NEXT.fetch_add(1, Ordering::Relaxed)));
-    let written = std::fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(&temporary)
-        .and_then(|mut file| file.write_all(text.as_bytes()).and_then(|()| file.sync_all()))
-        .and_then(|()| std::fs::rename(&temporary, path));
+    // A file there by that name is not this call's: it fails, and stays.
+    let mut file = std::fs::OpenOptions::new().write(true).create_new(true).open(&temporary)?;
+    let written = file.write_all(text.as_bytes()).and_then(|()| file.sync_all()).and_then(|()| std::fs::rename(&temporary, path));
     if written.is_err() {
         let _ = std::fs::remove_file(&temporary);
     }
@@ -222,7 +246,7 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("clview-autosave-write-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         let path = dir.join("deep/a.toml");
-        let autosave = Autosave { shown: "a.toml".into(), path: path.clone(), imported: None };
+        let autosave = Autosave { shown: "a.toml".into(), path: path.clone(), imported: None, places: Vec::new() };
         let theme = [("theme", Change::Write("\"dark\"".into()))];
         assert_eq!(save(&autosave, &[], &catalog(), "c.toml"), Ok(()));
         assert!(!path.exists(), "nothing changed: nothing written");
@@ -250,6 +274,60 @@ mod tests {
         // Where the directory can't be made, the write fails and says so.
         let under = Autosave { path: dir.join("big.toml/a.toml"), ..autosave };
         assert!(save(&under, &theme, &catalog(), "c.toml").is_err_and(|why| why.contains("can't write it")));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A temporary file of the name clv would make, there already, is no file of this call's: the
+    /// write fails, and leaves it as it was.
+    #[test]
+    fn a_temporary_name_taken_is_left_as_it_was() {
+        let dir = std::env::temp_dir().join(format!("clview-autosave-taken-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let next = NEXT.load(Ordering::Relaxed);
+        // The next names this process makes, each taken by a file of another's.
+        let taken: Vec<_> = (next..next + 64).map(|n| dir.join(format!(".a.toml-{}-{n}", std::process::id()))).collect();
+        for file in &taken {
+            std::fs::write(file, "not clv's").unwrap();
+        }
+        assert!(write(&dir.join("a.toml"), "text").is_err_and(|e| e.kind() == std::io::ErrorKind::AlreadyExists));
+        assert!(taken.iter().all(|file| std::fs::read_to_string(file).is_ok_and(|text| text == "not clv's")), "a file clv did not make, removed");
+        assert!(!dir.join("a.toml").exists());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A link at the file's path is never replaced: clv writes to the file it leads to, the link
+    /// that leads nowhere too, and the check of the first line is the target's.
+    #[test]
+    fn a_link_is_kept_and_the_file_it_leads_to_written() {
+        let dir = std::env::temp_dir().join(format!("clview-autosave-link-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("dotfiles")).unwrap();
+        let (link, real) = (dir.join("auto.toml"), dir.join("dotfiles/auto.toml"));
+        std::os::unix::fs::symlink("dotfiles/auto.toml", &link).unwrap();
+        let autosave = Autosave { shown: "auto.toml".into(), path: link.clone(), imported: None, places: Vec::new() };
+        let theme = [("theme", Change::Write("\"dark\"".into()))];
+        // A link that leads nowhere: the file is made where it leads.
+        assert_eq!(save(&autosave, &theme, &catalog(), "c.toml"), Ok(()));
+        assert!(std::fs::symlink_metadata(&link).unwrap().file_type().is_symlink(), "the link is kept");
+        assert_eq!(read(&std::fs::read_to_string(&real).unwrap()), [("--theme", Some("dark".into()), true)]);
+        // Written again through it, and through a link to the link.
+        let twice = dir.join("again.toml");
+        std::os::unix::fs::symlink(&link, &twice).unwrap();
+        let again = Autosave { path: twice.clone(), ..autosave.clone() };
+        assert_eq!(save(&again, &[("width", Change::Write("72".into()))], &catalog(), "c.toml"), Ok(()));
+        assert!(std::fs::symlink_metadata(&twice).unwrap().file_type().is_symlink());
+        assert_eq!(read(&std::fs::read_to_string(&real).unwrap()).len(), 2);
+        // The reader's own file at the end of the link: left as it is.
+        std::fs::write(&real, "theme = \"light\"\n").unwrap();
+        assert!(save(&autosave, &theme, &catalog(), "c.toml").is_err_and(|why| why.contains("not written")));
+        assert_eq!(std::fs::read_to_string(&real).unwrap(), "theme = \"light\"\n");
+        // A loop of links is no file to write.
+        let (a, b) = (dir.join("a.toml"), dir.join("b.toml"));
+        std::os::unix::fs::symlink(&b, &a).unwrap();
+        std::os::unix::fs::symlink(&a, &b).unwrap();
+        let looped = Autosave { path: a, ..autosave };
+        assert!(save(&looped, &theme, &catalog(), "c.toml").is_err_and(|why| why.contains("can't follow its link")));
         let _ = std::fs::remove_dir_all(&dir);
     }
 

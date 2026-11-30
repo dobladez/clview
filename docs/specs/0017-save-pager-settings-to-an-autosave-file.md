@@ -483,3 +483,4 @@ saves a list's zoom as a `tile-width`, so a list in a bigger window next time sh
 - 2026-11-26 — Draft (spec-new-auto, for review).
 - 2026-11-26 — Codex reviewed it in three rounds; its findings fixed. Ready.
 - 2026-11-29 — Implementing ([notes](0017-save-pager-settings-to-an-autosave-file-impl-20261129_2032.md)).
+- 2026-11-29 — Codex review, round 1: a link at the autosave path is written through and kept, which settles the open question "A link at the autosave path" ([notes](0017-save-pager-settings-to-an-autosave-file-impl-20261129_2032.md)).

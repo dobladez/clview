@@ -160,3 +160,42 @@ surprises, and what a later reader would want.
 - Open: the quality gates, whose clippy fails on this machine's toolchain (rustc 1.100.1) for lints
   in code this spec doesn't touch; with those two lints allowed, it is clean. And the three manual
   checks in kitty, with task 1's, for the user.
+
+## Codex review, round 1
+
+1. `autosave::write` opened the temporary file inside the chain that removed it on any error, so
+   a `create_new` that failed on a name already there removed a file clv did not make. The open is
+   apart now: its error returns at once. Seen failing with the chain put back
+   (`a_temporary_name_taken_is_left_as_it_was`, which makes the next 64 names first).
+2. and 3. A symbolic link at the autosave path: `autosave::target` follows the last part of the path,
+   link by link, at most 40, and `save` reads, checks and writes the file it leads to, so the link
+   stays, one that leads nowhere too. This settles the spec's open question "A link at the autosave
+   path" (its Changelog says so). A loop of links is said and not written. Seen failing with
+   `save` back on the path itself (`a_link_is_kept_and_the_file_it_leads_to_written`). Hard links
+   are left as they are: the rename gives the path a file of its own, and the other names keep the
+   old text. That is accepted, since clv cannot tell a hard link from the file.
+4. A layout's values held only at the next `Pager::relayout`: `Pager::relayout` now marks them as
+   soon as it puts the new layout on screen (`Settings::laid` after `Pager::replace`). The pty case
+   added to `autosave_a_width_is_saved_once_it_is_laid_out` (`72]`, laid out, `q`) passes with the
+   fix reverted too. The loop's next pass runs `Pager::relayout` before the test's `q` arrives, and
+   the window is the few milliseconds between that pass's read of the keys and its end, which no
+   test can aim a key at from outside. The case stays, as a check of the behaviour.
+5. `pager` and `no-pager` both on in the autosave file: `config::leniently` leaves out the later,
+   with a warning, so `view::configured` never sees both. Seen failing with that taken out, in
+   `the_autosave_file_is_left_out_of_the_base…` and in `autosave_to_naming…` through the binary.
+6. The autosave file imported twice: `Autosave::places` holds every place, and
+   `Config::without_autosave` leaves all of them out; `Autosave::imported` stays the last, for what
+   wins. Seen failing with only the last left out.
+7. Skipped. A list's `ZoomIn` is caught before the page zoom (`Command::ZoomIn if self.list`, which
+   goes to `Nav::step_per_row`), and at one tile to a row that says "fully zoomed in" and leaves the
+   zoom alone. A probe, `Zoom::Tiles(500)` at one to a row with `+`, `=` and `.`, kept
+   `Zoom::Tiles(500)` each time. The probe was not kept.
+8. `config::line` read the text from its start for each key: 139,808 short unknown keys (1 MiB)
+   took 21 s. `config::Lines` holds the line breaks once, and says a place's line by a binary
+   search. The strict reader and the keys' reader use it too, since they called `line` for each key
+   in the same way. `an_autosave_file_of_many_lines_is_read_in_time` takes 0.1 s, and failed in
+   20.8 s before the fix.
+9. The test of the lenient read now checks that `per-row = 2` takes effect, through
+   `--print-config`'s comment. Seen failing with the lenient read dropping `per-row` silently.
+10. The test of a terminal that closes waits until `clv` itself is gone (`descendants_running`, then
+    `ps -p`), not script(1). It is a change to the test alone, with nothing in clv to revert.

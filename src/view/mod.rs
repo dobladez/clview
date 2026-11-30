@@ -127,9 +127,9 @@ const fn flag(name: &'static str, help: &'static str) -> OptionSpec {
 }
 
 /// The viewer's options that the code asks for by name.
-const PAGER: &str = "--pager";
+pub(super) const PAGER: &str = "--pager";
 const AUTO_RELOAD: &str = "--auto-reload";
-const NO_PAGER: &str = "--no-pager";
+pub(super) const NO_PAGER: &str = "--no-pager";
 const COMPRESSION: &str = "--compression";
 const PROTOCOL: &str = "--protocol";
 const CONFIG: &str = "--config";

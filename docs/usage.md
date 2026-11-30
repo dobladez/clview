@@ -229,7 +229,9 @@ writes it, and `--print-config` says on stderr that the file is not read.
   without the pager. When you changed nothing, clv does not touch the file.
 - **How.** clv reads the file again just before it writes it, so two `clv` processes keep each
   other's changes. Two that quit within the same few milliseconds can lose the first one's
-  changes. clv writes a new file beside it and renames it over the old one. The file starts with
+  changes. clv writes a new file beside it and renames it over the old one. When the file is a
+  symbolic link, as in a repository of dotfiles, clv writes to the file that the link leads to, and
+  the link stays. The file starts with
   clv's comment, and clv writes over a file only when its first line is that comment. A file there
   without it is yours: clv leaves it as it is, and says so when the pager quits. When clv cannot
   write the file, or the text would be larger than 1 MiB, clv says so and exits with success.
@@ -237,7 +239,8 @@ writes it, and `--print-config` says on stderr that the file is not read.
   it cannot read, with a warning that names the file and the line, and uses the rest: clv wrote
   the file, so nothing in it stops you. A name that this build does not know (`fences` in a build
   without documents) stays in the file. `import`, `autosave-to` and a table there are left out
-  with a warning, and clv drops them at the next save. A file that is not TOML is left out whole,
+  with a warning, and clv drops them at the next save. `pager` and `no-pager` both `true` there
+  leave out the later of the two, with a warning. A file that is not TOML is left out whole,
   and clv writes it again from that run's changes.
 
 **The command line wins.** An option on the command line wins over the same option in the config
