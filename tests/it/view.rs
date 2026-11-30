@@ -459,6 +459,11 @@ fn generate_config_writes_the_template_once_and_print_config_prints_it() {
         "{written}"
     );
     assert!(!written.contains("password") && !written.contains("pages ="), "{written}");
+    // The two lines of the autosave file, commented out with their defaults, last of the options,
+    // with what each does above it.
+    let options = written.split(&format!("\n{rule}\n## Keys\n")).next().unwrap();
+    assert!(options.ends_with("# autosave-to = \"config-autosave.toml\"\n\n## The files that clv reads here, as if their lines were written here: the file\n## that clv saves to, by default. An option above this line gives way to them.\n## To keep an option of yours whatever is saved, write it below this line.\n## Takes an array of paths, from the directory of this file.\n# import = [\"config-autosave.toml\"]\n"), "{options}");
+    assert!(options.contains("\n## autosave-to = false saves nothing.\n"), "{options}");
     // clv reads it, and it sets nothing.
     let pdf = fixture("generate-config", 2);
     let env = [("XDG_CONFIG_HOME", home.to_str().unwrap())];
@@ -563,7 +568,7 @@ fn uncommented(text: &str) -> String {
 /// width in one group are printed so that the one that wins in a list is the later.
 #[test]
 fn config_import_print_config_reads_back_with_the_same_files_beside_it() {
-    let config = "auto-reload = true\ncompression = \"small\"\nper-row = 2\nimport = [\"extra.toml\", \"none.toml\"]\nprotocol = \"kitty\"\n";
+    let config = "auto-reload = true\ncompression = \"small\"\nper-row = 2\nimport = [\"extra.toml\", \"none.toml\"]\nprotocol = \"kitty\"\nautosave-to = false\n";
     let extra = "compression = \"fast\"\nprotocol = \"ascii\"\nauto-reload = false\n";
     let home = crate::bin::config_home("import-print", config);
     std::fs::write(home.join("clv/extra.toml"), extra).unwrap();
@@ -590,7 +595,7 @@ fn config_import_print_config_reads_back_with_the_same_files_beside_it() {
     std::fs::write(again.join("clv/extra.toml"), extra).unwrap();
     assert_eq!(uncommented(&printed(&again, &[])), uncommented(&file));
     // `import = []` is printed as it is, the command line's below it.
-    let empty = crate::bin::config_home("import-print-empty", "import = []\nper-row = 2\n");
+    let empty = crate::bin::config_home("import-print-empty", "import = []\nper-row = 2\nautosave-to = false\n");
     let out = printed(&empty, &["--recurse"]);
     let (_, below) = out.split_once("\nimport = []\n").unwrap_or_else(|| panic!("{out}"));
     assert!(once(below, "per-row = 2") && once(below, "recurse = true"), "{out}");
@@ -599,7 +604,7 @@ fn config_import_print_config_reads_back_with_the_same_files_beside_it() {
         ("tile-width = 30\nper-row = 2\n", &[][..], "tile-width = 30", "per-row = 2"),
         ("per-row = 2\ntile-width = 30\n", &[], "per-row = 2", "tile-width = 30"),
         ("", &["--tile-width", "30", "--per-row", "2"], "per-row = 2", "tile-width = 30"),
-        ("tile-width = 30\nimport = [\"x.toml\"]\nper-row = 2\n", &[], "tile-width = 30", "per-row = 2"),
+        ("tile-width = 30\nimport = [\"x.toml\"]\nper-row = 2\nautosave-to = false\n", &[], "tile-width = 30", "per-row = 2"),
     ] {
         let home = crate::bin::config_home("import-print-pair", config);
         let out = printed(&home, args);
@@ -608,6 +613,40 @@ fn config_import_print_config_reads_back_with_the_same_files_beside_it() {
         let again = crate::bin::config_home("import-print-pair-again", &out);
         assert_eq!(printed(&again, &[]), out, "{config:?} {args:?}: read back, the same");
     }
+}
+
+/// With no line of its own, a config imports the file it saves to, after its last option:
+/// `--print-config` prints that `import` line set, the command line's below it, and read back it
+/// gives the same. A config that saves to a file it does not import is said on stderr.
+#[test]
+fn autosave_by_default_print_config_prints_the_import_and_says_a_file_not_imported() {
+    let home = crate::bin::config_home("autosave-print", "per-row = 2\n");
+    let auto = home.join("clv/config-autosave.toml");
+    std::fs::write(&auto, "# clv wrote this file when the pager quit: the settings that you changed in the pager.\ncompression = \"fast\"\n")
+        .unwrap();
+    let out = clv_with_config_home(&home, &["--print-config", "--recurse"]);
+    assert!(out.status.success() && out.stderr.is_empty(), "{}", text(&out.stderr));
+    let printed = text(&out.stdout);
+    let (above, below) = printed.split_once("\nimport = [\"config-autosave.toml\"]\n").unwrap_or_else(|| panic!("{printed}"));
+    assert!(above.contains("\n# autosave-to = \"config-autosave.toml\"\n") && above.contains("\nper-row = 2\n"), "{printed}");
+    assert!(above.contains("\ncompression = \"fast\"  # from config-autosave.toml; config.toml gives \"auto\"\n"), "{printed}");
+    assert!(below.split("\n####").next().unwrap().contains("\nrecurse = true\n"), "{printed}");
+    let again = crate::bin::config_home("autosave-print-again", &printed);
+    std::fs::copy(&auto, again.join("clv/config-autosave.toml")).unwrap();
+    assert_eq!(uncommented(&text(&clv_with_config_home(&again, &["--print-config"]).stdout)), uncommented(&printed));
+    // Saved to, not read.
+    let home = crate::bin::config_home("autosave-print-unread", "import = []\n");
+    let out = clv_with_config_home(&home, &["--print-config"]);
+    assert!(out.status.success(), "{}", text(&out.stderr));
+    assert!(
+        text(&out.stderr).contains("config-autosave.toml: clv saves the settings changed in the pager there, but the config does not import it"),
+        "{}",
+        text(&out.stderr)
+    );
+    // Nothing imported, nothing saved: the line commented out, so that read back nothing is.
+    let off = crate::bin::config_home("autosave-print-off", "autosave-to = false\n");
+    let printed = text(&clv_with_config_home(&off, &["--print-config"]).stdout);
+    assert!(printed.contains("\nautosave-to = false\n") && printed.contains("\n# import = [\"config-autosave.toml\"]\n"), "{printed}");
 }
 
 /// `--print-config` checks the options as a run does, before it prints them: a value that an
@@ -649,8 +688,9 @@ fn print_config_writes_a_number_as_it_was_read_not_as_it_was_typed() {
         assert!(out.status.success() && out.stderr.is_empty(), "{config:?} {args:?}: {}", text(&out.stderr));
         text(&out.stdout)
     };
-    let as_three = printed("", &["--per-row", "3"]);
-    assert!(as_three.lines().any(|line| line == "per-row = 3"), "{as_three}");
+    // Typed, it is printed below the `import` line, and from the config above it.
+    let (typed, set) = (printed("", &["--per-row", "3"]), printed("per-row = 3\n", &[]));
+    assert!(typed.lines().any(|line| line == "per-row = 3") && set.lines().any(|line| line == "per-row = 3"), "{typed}");
     for (config, args) in [
         ("", &["--per-row", "03"][..]),
         ("", &["--per-row", "+3"]),
@@ -662,7 +702,7 @@ fn print_config_writes_a_number_as_it_was_read_not_as_it_was_typed() {
         ("per-row = 3\n", &[]),
     ] {
         let out = printed(config, args);
-        assert_eq!(out, as_three, "{config:?} {args:?}");
+        assert_eq!(&out, if args.is_empty() { &set } else { &typed }, "{config:?} {args:?}");
         // What it printed reads back, and prints the same.
         let again = tmp("print-number", "again.toml");
         std::fs::write(&again, &out).unwrap();

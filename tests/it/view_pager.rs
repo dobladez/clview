@@ -5885,6 +5885,67 @@ fn autosave_no_config_writes_nothing() {
     }
 }
 
+/// With no config at all, and with a config that leaves out the two lines, clv saves to
+/// `config-autosave.toml` in the directory where it looks for the config, and the next run starts on
+/// it: the saved value wins over the config's. `autosave-to = false` writes nothing.
+#[cfg(feature = "word")]
+#[test]
+fn autosave_by_default_beside_the_config_or_where_it_would_be() {
+    if !pty_works() {
+        return;
+    }
+    let md = markdown("autosave-default");
+    let run = |home: &Path, keys: &str| {
+        let command = format!("XDG_CONFIG_HOME='{}' exec '{BIN}' '{}' --pager", home.display(), md.display());
+        let mut view = Session::start_command(KITTY, &command, 80, 40);
+        let first = last_corner(&view, 1);
+        if !keys.is_empty() {
+            view.press(keys);
+            last_corner(&view, 2);
+        }
+        view.press("q");
+        assert!(view.finish().success());
+        first
+    };
+    // No config, nor even its directory.
+    let home = crate::view::tmp("autosave-default", "none");
+    let _ = std::fs::remove_dir_all(&home);
+    std::fs::create_dir_all(&home).unwrap();
+    assert_eq!(run(&home, "D"), [255; 3]);
+    let auto = home.join("clv/config-autosave.toml");
+    assert_eq!(autosaved(&auto), Some(vec!["theme = \"dark\"".to_owned()]));
+    assert_eq!(run(&home, ""), DARK_PAPER, "the next run starts on it");
+    // A config of one option and neither line: the saved value wins over it.
+    let home = crate::bin::config_home("autosave-default-one", "theme = \"light\"\n");
+    let auto = home.join("clv/config-autosave.toml");
+    let _ = std::fs::remove_file(&auto);
+    assert_eq!(run(&home, "D"), [255; 3]);
+    assert_eq!(autosaved(&auto), Some(vec!["theme = \"dark\"".to_owned()]));
+    assert_eq!(run(&home, ""), DARK_PAPER);
+    // `autosave-to = false`: nothing written.
+    let home = crate::bin::config_home("autosave-default-off", "autosave-to = false\n");
+    let auto = home.join("clv/config-autosave.toml");
+    let _ = std::fs::remove_file(&auto);
+    run(&home, "D");
+    assert_eq!(autosaved(&auto), None);
+}
+
+/// The tests' shared config home saves nothing: a test that turns a setting and quits leaves no
+/// autosave file there for the next test to start on.
+#[test]
+fn autosave_never_reaches_the_tests_shared_config_home() {
+    if !pty_works() {
+        return;
+    }
+    let mut view = Session::start_on(KITTY, &fixture("autosave-shared", 2), &["--pager"], 60, 60);
+    view.wait_until("page 1", |t| drawn(t, "page 1/2"));
+    view.press("R");
+    view.wait_until("turned", |t| bar(t).contains("auto-reload on"));
+    view.press("q");
+    assert!(view.finish().success());
+    assert!(!crate::bin::shared_config_home().join("clv/config-autosave.toml").exists());
+}
+
 /// A config for a test of the keys, to give `clv` with `--config`: `text`, in a file of `test`'s own.
 fn keys_config(test: &str, text: &str) -> String {
     let path = crate::view::tmp(test, "keys.toml");

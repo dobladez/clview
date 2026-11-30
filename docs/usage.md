@@ -120,6 +120,8 @@ your build of clv, and holds these:
 
 - each option that a config may set, with its help lines, what it takes and its default
   (`# width = "window"`)
+- the two lines of the settings saved from the pager, last of the options and with their defaults:
+  `# autosave-to = "config-autosave.toml"` and `# import = ["config-autosave.toml"]`
 - the three tables of the keys, `[keys]`, `[keys.pages]` and `[keys.list]`, with every key that
   a config can write (`# ctrl-v = "screen-down"`), under what its command does
 
@@ -138,7 +140,10 @@ and says what `--protocol` takes. clv writes a number as it read it: `--per-row 
 `per-row = 3`. A `width` of the config that a count on the command line wins over is not in
 effect, so clv prints it as not set (`# width = "window"`).
 
-With an `import` line, clv prints the options in two groups, and the `import` line between them.
+clv prints `autosave-to` as the config has it, or commented out with its default. It prints
+`import` set when the config sets it, or when the default imports a file, and commented out only
+when nothing is imported. With an `import` line, clv prints the options in two groups, and the
+`import` line between them.
 Below the line go the values that you typed and the values of the config below the line. Above it
 go the rest. So the files imported don't win over a value that you typed when you read the output
 back. A value from an imported file has a comment after it, which names the file and what the
@@ -187,13 +192,24 @@ quits. clv writes there the settings that you changed in the pager, and the conf
 file, so the next run starts with them:
 
 ```toml
-import = ["config-autosave.toml"]
-autosave-to = "config-autosave.toml"
+width = 72                              # above the import: the saved value wins over it
+import = ["config-autosave.toml"]       # read here, as if its lines were written here
+autosave-to = "config-autosave.toml"    # clv writes here when the pager quits
+theme = "dark"                          # below the import: it always wins
 ```
+
+Each of the two lines has a default, as every option has one. A config that leaves out
+`autosave-to` saves to `config-autosave.toml` beside it. A config that leaves out `import` reads
+the file that it saves to, after its last option, so the saved values win over every option of
+such a config. To pin an option, write the `import` line and put the option below it. No config at
+all saves to `config-autosave.toml` in the directory where clv looks for the config, and clv makes
+the directory. With no `HOME` and no `XDG_CONFIG_HOME`, there is no such place, and clv saves
+nothing. `--no-config` imports nothing and saves nothing.
 
 A relative path starts from the directory of the config, as `import`'s do. `autosave-to = false`
 saves nothing. clv refuses an `autosave-to` that names the config itself. clv never edits the
-config: it writes this file only.
+config: it writes this file only. A config that saves to a file that it does not import still
+writes it, and `--print-config` says on stderr that the file is not read.
 
 - **What clv saves.** A setting that you set with its own key: `theme` with `D`, `width` with `[`
   and `]`, `font` with `+` and `-` on a document, `margin` and `fences`. clv saves the last value

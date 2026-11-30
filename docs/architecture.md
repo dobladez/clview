@@ -229,6 +229,13 @@ clv never edits the config: it writes the settings that the reader changed in th
 file that the config's `autosave-to` line names, when the pager quits
 ([ADR-0046](adr/0046-the-place-of-import-sets-which-wins-and-clv-never-edits-the-config.md)).
 
+- **The defaults.** `Config::read` reads a config that is not there as an empty one, with the
+  defaults of the two lines (`Which::Own` and `Which::File`; `Which::None` gives none). A config
+  without `autosave-to` saves to `config::AUTOSAVE_FILE` beside it (`Config::saved_as`), and one
+  without `import` imports that file after its last option. `config::written` writes both lines
+  last of the options, commented out with their defaults unless the config sets them, or the
+  default imports a file. The tests' shared config home holds `autosave-to = false`
+  (`tests/it/bin.rs`'s `shared_config_home`), so that no test saves there for the next.
 - **Reading it.** `Config::autosave_at` joins the path to the config's directory, and refuses one
   that is the config itself (`config::same_file`: the device and the inode where both are there,
   else the path made absolute). `Config::read_imports` reads an import that is the same file

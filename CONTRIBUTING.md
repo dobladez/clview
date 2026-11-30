@@ -245,9 +245,11 @@ CodeQL's default setup scans the Rust and the workflows.
   any PDF backend reads them.
 - **No test reads your own config.** Every test that runs `clv` runs it through
   `tests/it/bin.rs`: `clv()`, or `script()` for a pseudo-terminal and the tmux servers. They set
-  `XDG_CONFIG_HOME` to an empty directory, and `tests/docs.rs` sets the same. Without that, a
-  `per-row = 3` of your own fails the tests. A test of the config sets the variable again, to a
-  directory that `config_home()` makes. Name the binary (`CARGO_BIN_EXE_clv`) nowhere else.
+  `XDG_CONFIG_HOME` to a directory of the tests' own, whose config holds `autosave-to = false`
+  alone, and `tests/docs.rs` sets the same. Without that, a `per-row = 3` of your own fails the
+  tests, and a setting that one test saves reaches the next. A test of the config sets the variable
+  again, to a directory that `config_home()` makes. Name the binary (`CARGO_BIN_EXE_clv`) nowhere
+  else.
 - **`tests/it/view.rs`**: printing, through a pipe with `--protocol kitty`, and text cells, which a
   pipe takes as they are. A list's files opened as they are reached, too: at their true size, and a
   broken one costing only its tile. The config (`config_…`): an option that it sets, the command

@@ -137,10 +137,11 @@ fn every_relative_link_in_the_docs_leads_somewhere() {
 /// build is made, and the file must be there on the branch it names.
 #[test]
 fn help_links_to_the_manual_where_it_is() {
-    // Kept away from the developer's own config, as `tests/it/fixtures.rs` keeps its tests: a
-    // directory that holds none.
+    // Kept away from the developer's own config, as `tests/it/bin.rs` keeps its tests.
+    // Its config saves nothing, as the tests' own does (`tests/it/bin.rs`).
     let empty = std::env::temp_dir().join(format!("clview-docs-no-config-{}", std::process::id()));
-    std::fs::create_dir_all(&empty).unwrap();
+    std::fs::create_dir_all(empty.join("clv")).unwrap();
+    std::fs::write(empty.join("clv/config.toml"), "autosave-to = false\n").unwrap();
     let out = std::process::Command::new(env!("CARGO_BIN_EXE_clv")).arg("--help").env("XDG_CONFIG_HOME", &empty).output().unwrap();
     let help = String::from_utf8(out.stdout).unwrap();
     let start = concat!("Manual: ", env!("CARGO_PKG_REPOSITORY"), "/blob/main/");

@@ -47,6 +47,10 @@ const MAX_IMPORTS: usize = 16;
 /// the pager quits ([`super::autosave`]).
 const AUTOSAVE_TO: &str = "autosave-to";
 
+/// The file that a config saves to, and imports after its last option, when it leaves out its
+/// `autosave-to` line and its `import` line: beside it.
+pub(super) const AUTOSAVE_FILE: &str = "config-autosave.toml";
+
 /// Why a line of an imported file is refused when it is no option: an import never leads to
 /// another, and keys are the config's own.
 const OPTIONS_ONLY: &str = "an imported file holds options only";
@@ -157,6 +161,10 @@ pub(super) struct Config {
 impl Config {
     /// The config `which` says, read against `catalog`. Whatever is wrong is the error, which
     /// names the file, and the line where one says it: clv stops before it shows anything.
+    ///
+    /// A config that leaves out `autosave-to` saves to [`AUTOSAVE_FILE`] beside it, and one that
+    /// leaves out `import` imports the file it saves to, after its last option: no config at all
+    /// does both, where clv looks for one. `--no-config` reads nothing, so it saves nothing.
     pub(super) fn read(which: Which<'_>, catalog: &Catalog) -> Result<Self, String> {
         let home = std::env::var_os("HOME").map(PathBuf::from);
         let (path, must) = match which {
@@ -168,22 +176,39 @@ impl Config {
             },
         };
         let file = shown(&path, home.as_deref());
-        let Some(text) = load(&path, must).map_err(|why| format!("{file}: {why}"))? else { return Ok(Self::default()) };
+        // None there is a config that sets nothing, with the defaults of the two lines.
+        let text = load(&path, must).map_err(|why| format!("{file}: {why}"))?.unwrap_or_default();
         let config = Self::parse(&text, catalog).map_err(|wrong| said(&file, &wrong))?;
         let name = path.file_name().map_or_else(|| file.clone(), |name| name.to_string_lossy().into_owned());
         let mut config = Self { file, name, ..config };
         config.autosave = config.autosave_at(&path, home.as_deref())?;
+        if config.import.is_none()
+            && let Some(written) = config.saved_as()
+        {
+            config.import = Some(Import { paths: vec![written], line: 0 });
+        }
         config.read_imports(&path, home.as_deref(), catalog)?;
         Ok(config)
+    }
+
+    /// The path of the file that the config saves to, as its `autosave-to` line writes it, or the
+    /// default's; none with `autosave-to = false`.
+    fn saved_as(&self) -> Option<String> {
+        match &self.autosave_to {
+            Some(AutosaveTo::Path(written, _)) => Some(written.clone()),
+            Some(AutosaveTo::Off) => None,
+            None => Some(AUTOSAVE_FILE.to_owned()),
+        }
     }
 
     /// The file that the config at `path` saves to, from its `autosave-to` line. One that names the
     /// config itself is refused, with the line.
     fn autosave_at(&self, path: &Path, home: Option<&Path>) -> Result<Option<Autosave>, String> {
-        let Some(AutosaveTo::Path(written, line)) = &self.autosave_to else { return Ok(None) };
-        let at = path.parent().unwrap_or(Path::new("")).join(written);
+        let Some(written) = self.saved_as() else { return Ok(None) };
+        let at = path.parent().unwrap_or(Path::new("")).join(&written);
         if same_file(&at, path) {
-            return Err(self.wrong(*line, &format!("{AUTOSAVE_TO}: {written} is this config: name another file")));
+            let line = if let Some(AutosaveTo::Path(_, line)) = &self.autosave_to { Some(*line) } else { None };
+            return Err(said(&self.file, &Wrong { line, why: format!("{AUTOSAVE_TO}: {written} is this config: name another file") }));
         }
         Ok(Some(Autosave { shown: shown(&at, home), path: at, imported: None }))
     }
@@ -442,6 +467,20 @@ const KEYMAP_TITLES: [&str; 2] = ["Keys in the pages of a file only", "Keys in a
 /// What the template says under the title of the options.
 const ABOUT_OPTIONS: &str = "An option on the command line wins over the same option here.";
 
+/// What the template says above the `autosave-to` line.
+const ABOUT_AUTOSAVE_TO: &str = "\
+The file that clv writes when the pager quits: the settings that you changed
+in the pager, where they differ from this file. clv never changes this file.
+autosave-to = false saves nothing.
+Takes a path, from the directory of this file, or false.";
+
+/// What the template says above the `import` line.
+const ABOUT_IMPORT: &str = "\
+The files that clv reads here, as if their lines were written here: the file
+that clv saves to, by default. An option above this line gives way to them.
+To keep an option of yours whatever is saved, write it below this line.
+Takes an array of paths, from the directory of this file.";
+
 /// What the template says under the title of the keys.
 const ABOUT_KEYS: &str = "\
 Each line binds a key to a command: key = \"command\".
@@ -503,14 +542,22 @@ pub(super) fn written(catalog: &Catalog, options: &Parsed<'_>, config: &Config, 
         }
     };
     group(&mut out, false);
-    match &config.autosave_to {
-        Some(AutosaveTo::Path(path, _)) => out.push_str(&format!("\n{AUTOSAVE_TO} = {}\n", quoted(path))),
-        Some(AutosaveTo::Off) => out.push_str(&format!("\n{AUTOSAVE_TO} = false\n")),
-        None => {}
-    }
-    if let Some(import) = &config.import {
-        let paths: Vec<String> = import.paths.iter().map(|path| quoted(path)).collect();
-        out.push_str(&format!("\n{IMPORT} = [{}]\n", paths.join(", ")));
+    out.push('\n');
+    help(&mut out, ABOUT_AUTOSAVE_TO);
+    out.push_str(&match &config.autosave_to {
+        Some(AutosaveTo::Path(path, _)) => format!("{AUTOSAVE_TO} = {}\n", quoted(path)),
+        Some(AutosaveTo::Off) => format!("{AUTOSAVE_TO} = false\n"),
+        None => format!("# {AUTOSAVE_TO} = {}\n", quoted(AUTOSAVE_FILE)),
+    });
+    out.push('\n');
+    help(&mut out, ABOUT_IMPORT);
+    // Set where the config sets it, or the default imports a file: an option below it has a line to
+    // be below. Commented out only where nothing is imported, so that read back nothing is.
+    out.push_str(&match &config.import {
+        Some(import) => format!("{IMPORT} = [{}]\n", import.paths.iter().map(|path| quoted(path)).collect::<Vec<_>>().join(", ")),
+        None => format!("# {IMPORT} = [{}]\n", quoted(AUTOSAVE_FILE)),
+    });
+    if config.import.is_some() {
         group(&mut out, true);
     }
     out.push('\n');
@@ -1452,6 +1499,33 @@ mod tests {
         let _ = (std::fs::remove_dir_all(&dir), std::fs::remove_dir_all(&whole));
     }
 
+    /// A config that leaves out the two lines saves to `config-autosave.toml` beside it, and reads it
+    /// after its last option, so the saved value wins over every option of the config. One that names
+    /// another file imports that one. `autosave-to = false` saves nothing and imports nothing; an
+    /// `import` line of its own leaves the default file saved to and not read.
+    #[test]
+    fn a_config_that_leaves_out_the_two_lines_saves_beside_it_and_reads_the_file_last() {
+        let dir = dir_of("import-default", &[("config.toml", "width = 72\n"), (AUTOSAVE_FILE, "width = 80\n"), ("x.toml", "width = 90\n")]);
+        let read = read_in(&dir).unwrap();
+        assert_eq!(read.autosave, Some(Autosave { shown: named(&dir, AUTOSAVE_FILE), path: dir.join(AUTOSAVE_FILE), imported: Some(0) }));
+        assert_eq!(read.import.as_ref().map(|import| import.paths.clone()), Some(vec![AUTOSAVE_FILE.to_owned()]));
+        assert_eq!((options(&read).value("--width"), read.autosave_to.clone()), (Some("80"), None), "the saved value wins");
+        let other = |config: &str| {
+            std::fs::write(dir.join("config.toml"), config).unwrap();
+            let read = read_in(&dir).unwrap();
+            (options(&read).value("--width").map(str::to_owned), read.autosave.map(|autosave| (autosave.path, autosave.imported)))
+        };
+        assert_eq!(other("width = 72\nautosave-to = \"x.toml\"\n"), (Some("90".into()), Some((dir.join("x.toml"), Some(0)))));
+        assert_eq!(other("width = 72\nautosave-to = false\n"), (Some("72".into()), None));
+        assert_eq!(other("import = []\nwidth = 72\n"), (Some("72".into()), Some((dir.join(AUTOSAVE_FILE), None))));
+        assert_eq!(other("import = [\"x.toml\"]\n"), (Some("90".into()), Some((dir.join(AUTOSAVE_FILE), None))));
+        // The default that is the config itself is refused too, with no line to name.
+        let own = dir_of("import-default-own", &[(AUTOSAVE_FILE, "")]);
+        let why = Config::read(Which::File(own.join(AUTOSAVE_FILE).to_str().unwrap()), &catalog()).unwrap_err();
+        assert_eq!(why, format!("{}: autosave-to: config-autosave.toml is this config: name another file", named(&own, AUTOSAVE_FILE)));
+        let _ = (std::fs::remove_dir_all(&dir), std::fs::remove_dir_all(&own));
+    }
+
     /// A flag set to `false` turns it off: in an imported file, it turns off a `true` above the
     /// `import` line, and gives way to a `true` below it.
     #[test]
@@ -1563,9 +1637,16 @@ mod tests {
             assert_eq!(again.value(name), in_effect.value(name), "{name}\n{text}");
         }
         assert_eq!(again.has("--recurse"), in_effect.has("--recurse"));
-        // A flag that nothing sets is commented out still; with no `import` line, one group.
+        // A flag that nothing sets is commented out still; with nothing imported, one group, and the
+        // two lines commented out with their defaults, last.
         let none = written(&catalog, &Parsed::default(), &Config::default(), &settings, &keymaps);
-        assert!(none.contains("\n# recurse = false\n") && !none.contains("import ="), "{none}");
+        assert!(none.contains("\n# recurse = false\n") && !none.contains("\nimport ="), "{none}");
+        let options = none.split("\n####").nth(2).unwrap_or_default();
+        assert!(
+            options.ends_with("\n# autosave-to = \"config-autosave.toml\"\n\n## The files that clv reads here, as if their lines were written here: the file\n## that clv saves to, by default. An option above this line gives way to them.\n## To keep an option of yours whatever is saved, write it below this line.\n## Takes an array of paths, from the directory of this file.\n# import = [\"config-autosave.toml\"]\n"),
+            "{options}"
+        );
+        assert!(options.contains("\n## autosave-to = false saves nothing.\n"), "{options}");
         let _ = std::fs::remove_dir_all(&dir);
     }
 

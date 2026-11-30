@@ -603,6 +603,10 @@ fn print_config(
     keymaps: &commands::Keymaps,
 ) -> Result<(), CliError> {
     asks_alone(options, PRINT_CONFIG)?;
+    // A file saved to that nothing reads: said, since a reader may think the config reads it.
+    if let Some(autosave) = config.autosave.as_ref().filter(|autosave| autosave.imported.is_none()) {
+        note(&format!("warning: {}: clv saves the settings changed in the pager there, but the config does not import it", autosave.shown));
+    }
     let asked = asked(options, catalog, settings)?;
     for entry in catalog.options().filter(|entry| entry.spec.config == Settable::Yes) {
         given(options, catalog, entry.spec.name)?;
@@ -770,6 +774,22 @@ pub(crate) fn wrong_template(backends: &[&dyn Backend]) -> Vec<String> {
         Ok(config) => config,
         Err(why) => return [wrong, vec![format!("the template, uncommented, is refused: {why:?}")]].concat(),
     };
+    // The two lines of the autosave file, uncommented, say their defaults: as if left out.
+    let default = config::AUTOSAVE_FILE.to_owned();
+    if !matches!(&config.autosave_to, Some(config::AutosaveTo::Path(path, _)) if *path == default) {
+        wrong.push(format!("autosave-to, uncommented, is {:?}", config.autosave_to));
+    }
+    if config.import.as_ref().map(|import| &import.paths) != Some(&vec![default]) {
+        wrong.push(format!("import, uncommented, is {:?}", config.import));
+    }
+    // And they are the last lines of the options, `autosave-to` first.
+    let at = |prefix: &str| template.lines().position(|line| line.starts_with(prefix));
+    let keys = template.lines().position(|line| line == "## Keys").unwrap_or(usize::MAX);
+    let last = template.lines().enumerate().filter(|(at, line)| *at < keys && line.starts_with("# ") && line.contains(" = ")).map(|(at, _)| at).max();
+    let (autosave, import) = (at("# autosave-to = "), at("# import = "));
+    if !(autosave.is_some() && autosave < import && import == last) {
+        wrong.push(format!("the two lines are not the last of the options: {autosave:?} {import:?} {last:?}"));
+    }
     // The options: what they resolve to, read as `view` reads them.
     let resolved = |options: &Parsed<'_>| -> Result<String, String> {
         let Asked { zoom, tiles, protocol, compression, starts, pages, paging } = asked(options, &catalog, &settings)?;

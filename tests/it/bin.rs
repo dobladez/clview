@@ -17,17 +17,24 @@ pub(crate) fn clv() -> Command {
     command
 }
 
-/// `command`, with `XDG_CONFIG_HOME` set to an empty directory, so that the `clv` it runs reads no
-/// config: a `width = 72` of the developer's own would fail the tests. A test of the config sets
-/// the variable again, to a directory of its own.
+/// `command`, with `XDG_CONFIG_HOME` set to a directory of the tests' own, so that the `clv` it
+/// runs reads none of the developer's config: a `width = 72` of theirs would fail the tests. Its
+/// config holds `autosave-to = false` alone, so that no test's settings are saved there for the
+/// next. A test of the config sets the variable again, to a directory of its own.
 pub(crate) fn own_config(command: &mut Command) -> &mut Command {
-    static EMPTY: OnceLock<PathBuf> = OnceLock::new();
-    let empty = EMPTY.get_or_init(|| {
+    command.env("XDG_CONFIG_HOME", shared_config_home())
+}
+
+/// The directory that every test's `clv` takes as `XDG_CONFIG_HOME` ([`own_config`]), one for the
+/// whole test binary.
+pub(crate) fn shared_config_home() -> &'static PathBuf {
+    static SHARED: OnceLock<PathBuf> = OnceLock::new();
+    SHARED.get_or_init(|| {
         let dir = std::env::temp_dir().join(format!("clview-no-config-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::create_dir_all(dir.join("clv")).unwrap();
+        std::fs::write(dir.join("clv/config.toml"), "autosave-to = false\n").unwrap();
         dir
-    });
-    command.env("XDG_CONFIG_HOME", empty)
+    })
 }
 
 /// `line` run by a shell on a new pseudo-terminal: BSD script (macOS, FreeBSD) takes the command

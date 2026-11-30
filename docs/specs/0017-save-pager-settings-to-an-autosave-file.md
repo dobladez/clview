@@ -447,7 +447,7 @@ saves a list's zoom as a `tile-width`, so a list in a bigger window next time sh
   `auto-reload = true`, the next run reloads by itself, and `R` then `q` there removes the line,
   while with `auto-reload = true` in the config it writes `auto-reload = false`; `--no-config`
   writes nothing.
-- [ ] **The defaults, and the template** — the defaults of the two lines in every config and in
+- [x] **The defaults, and the template** — the defaults of the two lines in every config and in
   no config, `autosave-to = false`, the two lines commented out in `--generate-config` with their
   help, the tests' shared config home holding `autosave-to = false`, `--print-config`'s warning
   when the autosave file is not imported, the changelog's line that a config of before saves now,

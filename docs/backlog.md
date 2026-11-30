@@ -64,20 +64,20 @@ for that change:
 
 **Smaller things**, none planned:
 
-- An opposite for each flag (`--no-recurse`). Today a flag that the config sets stays on, and
-  only `--no-config` turns it off.
+- An opposite for each flag on the command line (`--no-recurse`). Today a flag that the config
+  sets on stays on, unless a file read later sets it to `false`, and on the command line only
+  `--no-config` turns it off.
 - A config written for a full build stops a `clv` built without some backends, on a name that the
   build does not have (`width`). To skip such names, clv would have to know the names of the
   backends that it lacks.
-- Settings saved from the pager: a width set with `]`, or a theme turned with `D`, written to the
-  config.
 - A value of a setting for one backend alone, and a keymap for one format alone. Today a setting
   is one value for the run, and a key is one command in each keymap.
 - A command that sets a value in a binding (`W = "set-width window"`). Today the number typed
   before a key does that: `72]`.
 - Key sequences (`g g`), and the keys that clv does not read: Tab, Delete, Insert and the function
   keys.
-- The config read again while clv runs, a config for each directory, and includes.
+- The config read again while clv runs, and a config for each directory.
+- A file's pages that keep their size after a resize, and a file's zoom saved with its place.
 
 ### More pictures and archives
 

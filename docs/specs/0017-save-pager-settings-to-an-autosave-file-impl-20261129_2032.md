@@ -116,3 +116,35 @@ surprises, and what a later reader would want.
   config itself and the lenient read (`autosave_to_naming…`). A failing property test wrote
   `proptest-regressions/view/autosave.txt` during a revert, which was removed: it records only
   the reverted code's failure.
+
+## The defaults, and the template
+
+- `Config::read` reads an own config that is not there as an empty text, so no config at all takes
+  the same path as a config of no lines: `Config::saved_as` gives `config-autosave.toml` where
+  `autosave-to` is left out, and the default `import` (line 0) is put in after the last option,
+  so every option of such a config is above it. `Config::file` now names the place of a config that
+  is not there too, for the autosave file's messages.
+- `config::written` always writes the two lines, last of the options, each under its help:
+  `autosave-to` as the config has it or commented out with its default, and `import` set where
+  anything is imported (the config's line, `import = []` too, or the default), commented out with
+  the default otherwise. `view::wrong_template` checks that the two lines, uncommented, give their
+  defaults, and that they are the last lines of the options, `autosave-to` first.
+- The tests' shared config home (`tests/it/bin.rs`, now `shared_config_home`) holds a config of
+  `autosave-to = false`; `autosave_never_reaches_the_tests_shared_config_home` checks it. Three tests
+  of task 2 that set an `import` line of their own now set `autosave-to = false` too, since the
+  default autosave file would be saved to and not read, which `--print-config` says on stderr. A
+  count typed now prints below the default `import` line, so
+  `print_config_writes_a_number_as_it_was_read_not_as_it_was_typed` compares the typed cases with
+  each other and the config's with each other.
+- `CONTRIBUTING.md`'s line on the tests' config home, which said "an empty directory", says what it
+  holds now. That file was not in the task's *Files*.
+- The backlog: the bullet "Settings saved from the pager" is gone, "includes" is gone from the last
+  bullet (the `import` line is one), the bullet on an opposite for each flag says the config can
+  set one to `false` now, and the spec's first Out of scope item and first open question (a file's
+  pages that keep their size, a file's zoom saved) went in as a bullet, since nothing kept them.
+- Seen failing, each with its fix reverted: no default `autosave-to`
+  (`autosave_by_default_…` in both files, and `a_config_that_leaves_out_the_two_lines…`); no
+  default `import` (both `autosave_by_default_…`); the template without `# autosave-to`
+  (`generate_config_…`, `the_template_uncommented_is_no_config`); no warning for a file saved to and
+  not read (`autosave_by_default_print_config_…`); the shared home without its config
+  (`autosave_never_reaches_the_tests_shared_config_home`).
