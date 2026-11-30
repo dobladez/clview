@@ -428,7 +428,7 @@ saves a list's zoom as a `tile-width`, so a list in a bigger window next time sh
   a `true` above it and giving way to one below it, and `no_text_of_a_config_panics` with the two
   keys in its text), `cargo test -j 2 --test it config_import` (`--print-config` read back with a
   value typed, one pinned and one imported).
-- [ ] **`autosave-to`** — the records of what the reader set, the bases, the file merged and
+- [x] **`autosave-to`** — the records of what the reader set, the bases, the file merged and
   written at quit, the guards on its target, and its wrong cases. *Files:* `src/view/autosave.rs`,
   `src/view/pager.rs`, `src/view/mod.rs`, `src/view/config.rs`, `tests/it/view_pager.rs`,
   `docs/usage.md`, `docs/architecture.md`, `CHANGELOG.md`. *Verify:* `cargo test -j 2 --bin clv

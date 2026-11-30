@@ -38,6 +38,10 @@ works today. A version's section becomes the notes of its
 - `import = ["extra.toml"]` in the config reads other config files at its place: an option above
   the line gives way to the files, and an option below it wins over them. `--print-config` prints
   the options above and below the line, and says which file set a value.
+- clv saves the settings that you change in the pager, when you quit: `autosave-to =
+  "config-autosave.toml"` in the config names the file, and `import` reads it. The theme, a
+  document's width, font and margin, a list's tile width and auto-reload are saved. clv writes only
+  what differs from the config, and never edits the config itself.
 
 ### Changed
 

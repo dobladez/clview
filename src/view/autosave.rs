@@ -1,0 +1,310 @@
+//! The autosave file: the settings that the reader changed in the pager, which clv writes when the
+//! pager quits, for the config to import ([`super::config`]). clv never edits the config; it writes
+//! this file only, and only one whose first line is its own comment ([`FIRST`]).
+//!
+//! [`merged`] makes the new text from the text as read at quit and this run's changes, a pure
+//! function for the tests. [`write`] puts it in place: a new file beside the old one, renamed over
+//! it. Why: [ADR-0046](../../docs/adr/0046-the-place-of-import-sets-which-wins-and-clv-never-edits-the-config.md).
+
+use std::io::Write as _;
+use std::path::Path;
+use std::sync::atomic::{AtomicU64, Ordering};
+
+use toml::de::{DeTable, DeValue};
+
+use super::config::{self, Autosave};
+use crate::args::{Catalog, Settable};
+
+/// The first line of the file. clv writes over a file only when its first line is this one.
+pub(super) const FIRST: &str = "# clv wrote this file when the pager quit: the settings that you changed in the pager.";
+
+/// What this run does to an option of the file, by the option's name in a config: writes it with
+/// this value, as a config writes it ([`config::value_written`]), or removes it, since its value
+/// is what the config gives without the file.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) enum Change {
+    Write(String),
+    Remove,
+}
+
+/// The new text of the file: its comment, which names `config` as the file to edit, then the
+/// options in the order of `catalog`, each that `changes` writes and each that `old` sets and this
+/// run leaves alone, as `old` has it; then the lines of `old` whose names this build does not know,
+/// as they are, since another build may know them. Dropped: the options that `changes` removes, and
+/// the lines that no imported file may hold, which no build takes there (`import`, `autosave-to`, a
+/// table). An `old` that is not TOML is left out whole: the text is this run's changes alone.
+pub(super) fn merged(old: Option<&str>, changes: &[(&'static str, Change)], catalog: &Catalog, config: &str) -> String {
+    let changed = |name: &str| changes.iter().find(|(key, _)| *key == name).map(|(_, change)| change);
+    let known = |name: &str| catalog.options().any(|entry| entry.spec.config == Settable::Yes && entry.spec.key() == name);
+    let (mut kept, mut unknown): (Vec<(String, String)>, Vec<String>) = (Vec::new(), Vec::new());
+    if let Some(old) = old
+        && let Ok(table) = DeTable::parse(old)
+    {
+        let mut entries: Vec<_> = table.get_ref().iter().collect();
+        entries.sort_by_key(|(key, _)| key.span().start);
+        for (key, value) in entries {
+            let name = key.get_ref().as_ref();
+            if config::holds_no_option(name, value.get_ref()) || tables(value.get_ref()) || changed(name).is_some() {
+                continue;
+            }
+            let Some(text) = lines(old, key.span().start, value.span().end) else { continue };
+            match known(name) {
+                true => kept.push((name.to_owned(), text)),
+                false => unknown.push(text),
+            }
+        }
+    }
+    let mut out = format!("{FIRST}\n# Edit {} instead: clv writes over this file.\n", super::printable(config));
+    for entry in catalog.options().filter(|entry| entry.spec.config == Settable::Yes) {
+        let key = entry.spec.key();
+        match changed(key) {
+            Some(Change::Write(value)) => out.push_str(&format!("{key} = {value}\n")),
+            Some(Change::Remove) => {}
+            None => kept.iter().filter(|(name, _)| name == key).for_each(|(_, text)| out.push_str(text)),
+        }
+    }
+    unknown.iter().for_each(|text| out.push_str(text));
+    out
+}
+
+/// Whether `value` is an array of tables, which no option takes either.
+fn tables(value: &DeValue<'_>) -> bool {
+    matches!(value, DeValue::Array(items) if items.iter().any(|item| matches!(item.get_ref(), DeValue::Table(_))))
+}
+
+/// The whole lines of `text` from the one that `start` is on to the one that `end` is on, with a
+/// line break at the end: a top-level line as written, its comment too. `None` where the places
+/// are not in the text.
+fn lines(text: &str, start: usize, end: usize) -> Option<String> {
+    let from = text.get(..start)?.rfind('\n').map_or(0, |at| at.saturating_add(1));
+    let to = text.get(end..)?.find('\n').map_or(text.len(), |at| end.saturating_add(at));
+    text.get(from..to).map(|line| format!("{line}\n"))
+}
+
+/// The autosave file at quit, with `changes` made to it: read again just now, so that two `clv`
+/// processes keep each other's changes, then merged ([`merged`]) and written ([`write`]). Nothing
+/// is touched when nothing changed. Why it was not written, as the reader is told: a file there
+/// whose first line is not [`FIRST`], which is the reader's; one that clv cannot read; a text larger
+/// than a config may be, which the next run would refuse; a write that failed.
+pub(super) fn save(autosave: &Autosave, changes: &[(&'static str, Change)], catalog: &Catalog, config: &str) -> Result<(), String> {
+    if changes.is_empty() {
+        return Ok(());
+    }
+    let shown = &autosave.shown;
+    let old = config::load(&autosave.path, false).map_err(|why| format!("{shown}: {why}: not written"))?;
+    if old.as_deref().is_some_and(|old| old.lines().next() != Some(FIRST)) {
+        return Err(format!("{shown}: not written: clv did not write it, so it is yours (its first line is not clv's)"));
+    }
+    let text = merged(old.as_deref(), changes, catalog, config);
+    if u64::try_from(text.len()).unwrap_or(u64::MAX) > config::MAX_SIZE {
+        return Err(format!("{shown}: not written: it would be larger than 1 MiB, the most of a config that clv reads"));
+    }
+    write(&autosave.path, &text).map_err(|e| format!("{shown}: can't write it ({})", e.kind()))
+}
+
+/// The number of the next temporary file this process makes, for a name of its own.
+static NEXT: AtomicU64 = AtomicU64::new(0);
+
+/// `text` in place of the file at `path`: written to a new file in the same directory,
+/// `.<name>-<pid>-<n>`, made with `create_new`, then renamed over it, so that a reader of the file
+/// sees the old text or the new, never part of one. The new file is removed when the write fails. The
+/// directory is made when there is none.
+pub(super) fn write(path: &Path, text: &str) -> std::io::Result<()> {
+    let dir = path.parent().filter(|dir| !dir.as_os_str().is_empty()).unwrap_or(Path::new("."));
+    std::fs::create_dir_all(dir)?;
+    let name = path.file_name().map_or_else(|| "autosave".to_owned(), |name| name.to_string_lossy().into_owned());
+    let temporary = dir.join(format!(".{name}-{}-{}", std::process::id(), NEXT.fetch_add(1, Ordering::Relaxed)));
+    let written = std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&temporary)
+        .and_then(|mut file| file.write_all(text.as_bytes()).and_then(|()| file.sync_all()))
+        .and_then(|()| std::fs::rename(&temporary, path));
+    if written.is_err() {
+        let _ = std::fs::remove_file(&temporary);
+    }
+    written
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::args::{OptionSpec, Shape};
+    use crate::source::Numbers;
+
+    /// A catalog as a build's: a count, a theme, a width and a flag, and a password that a config
+    /// may not set.
+    fn catalog() -> Catalog {
+        const fn option(name: &'static str, value: Option<&'static str>, shape: Shape) -> OptionSpec {
+            OptionSpec { name, short: None, value, help: "", alias: None, shape, config: Settable::Yes }
+        }
+        let count = Shape::Value { named: &["auto", "width"], numbers: Some(Numbers { least: 1, most: 8, step: 1, unit: "" }) };
+        let theme = Shape::Value { named: &["auto", "light", "dark"], numbers: None };
+        let width = Shape::Value { named: &["window"], numbers: Some(Numbers { least: 20, most: 200, step: 1, unit: "" }) };
+        let options = [
+            option("--per-row", Some("N"), count),
+            option("--theme", Some("T"), theme),
+            option("--width", Some("W"), width),
+            option("--auto-reload", None, Shape::Flag),
+            OptionSpec { config: Settable::No("a secret"), ..option("--password", Some("PW"), Shape::Text) },
+        ];
+        Catalog::of(&options)
+    }
+
+    /// The options that `text` sets, read as clv reads the autosave file, by name: each value, and
+    /// whether it is on.
+    fn read(text: &str) -> Vec<(&'static str, Option<String>, bool)> {
+        config::leniently(text, &catalog(), "a.toml").0.into_iter().map(|set| (set.name, set.value, set.on)).collect()
+    }
+
+    /// The top-level names that `text` sets, as TOML reads them.
+    fn names(text: &str) -> Vec<String> {
+        DeTable::parse(text).map(|table| table.get_ref().iter().map(|(key, _)| key.get_ref().to_string()).collect()).unwrap_or_default()
+    }
+
+    /// A file is its comment, then the options in the order of the catalog: what this run writes,
+    /// and what the old file sets that this run leaves alone, as it was; then what this build does
+    /// not know, as it was. What this run removes goes, and so do `import`, `autosave-to` and the
+    /// tables.
+    #[test]
+    fn the_file_is_the_changes_and_what_the_old_file_set_that_this_run_left_alone() {
+        let old = format!(
+            "{FIRST}\n# Edit config.toml instead: clv writes over this file.\nwidth = 80  # mine\nfences = \"code\"\ntheme = \"dark\"\nimport = [\"x.toml\"]\nautosave-to = \"y\"\nper-row = 9\n[keys]\nx = \"quit\"\n"
+        );
+        let changes = [("theme", Change::Remove), ("auto-reload", Change::Write("true".into()))];
+        let text = merged(Some(&old), &changes, &catalog(), "config.toml");
+        assert_eq!(
+            text,
+            format!(
+                "{FIRST}\n# Edit config.toml instead: clv writes over this file.\nper-row = 9\nwidth = 80  # mine\nauto-reload = true\nfences = \"code\"\n"
+            )
+        );
+        // A value written in place of the old one, once.
+        let text = merged(Some(&old), &[("width", Change::Write("72".into()))], &catalog(), "config.toml");
+        assert!(text.contains("\nwidth = 72\n") && !text.contains("80") && text.contains("\ntheme = \"dark\"\n"), "{text}");
+        // None there: the changes alone, and a value over lines of its own kept whole.
+        assert_eq!(
+            merged(None, &changes, &catalog(), "c.toml"),
+            format!("{FIRST}\n# Edit c.toml instead: clv writes over this file.\nauto-reload = true\n")
+        );
+        let long = "frobnicate = [\n  1,\n  2,\n]\ntheme = \"\"\"\ndark\"\"\"\n";
+        let text = merged(Some(long), &[], &catalog(), "c.toml");
+        assert!(text.ends_with("theme = \"\"\"\ndark\"\"\"\nfrobnicate = [\n  1,\n  2,\n]\n"), "{text}");
+    }
+
+    /// A file that is not TOML is left out whole: the text is this run's changes alone. A line
+    /// that no imported file may hold is dropped, whatever its value.
+    #[test]
+    fn a_file_not_toml_is_written_from_this_runs_changes_alone_and_import_and_a_table_are_dropped() {
+        let changes = [("theme", Change::Write("\"dark\"".into()))];
+        let text = merged(Some("width = 72\nthis is no TOML\n"), &changes, &catalog(), "config.toml");
+        assert_eq!(read(&text), [("--theme", Some("dark".into()), true)]);
+        for line in [
+            "import = []",
+            "import = [\"a.toml\"]",
+            "autosave-to = false",
+            "[keys]\nq = \"none\"",
+            "keys = {}",
+            "[other]",
+            "[[many]]\na = 1",
+            "x.y = 1",
+        ] {
+            let text = merged(Some(&format!("width = 72\n{line}\n")), &changes, &catalog(), "config.toml");
+            assert_eq!(names(&text), ["theme", "width"], "{line}\n{text}");
+        }
+    }
+
+    /// The file is written in place by a rename, its directory made, nothing left beside it; a file
+    /// whose first line is not clv's is not written over, and nothing is touched when nothing
+    /// changed; a text past the most of a config is not written either.
+    #[test]
+    fn the_file_is_written_by_a_rename_and_only_over_a_file_of_clvs() {
+        let dir = std::env::temp_dir().join(format!("clview-autosave-write-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let path = dir.join("deep/a.toml");
+        let autosave = Autosave { shown: "a.toml".into(), path: path.clone(), imported: None };
+        let theme = [("theme", Change::Write("\"dark\"".into()))];
+        assert_eq!(save(&autosave, &[], &catalog(), "c.toml"), Ok(()));
+        assert!(!path.exists(), "nothing changed: nothing written");
+        assert_eq!(save(&autosave, &theme, &catalog(), "c.toml"), Ok(()));
+        let text = std::fs::read_to_string(&path).unwrap();
+        assert!(text.starts_with(FIRST) && read(&text) == [("--theme", Some("dark".into()), true)], "{text}");
+        assert_eq!(std::fs::read_dir(dir.join("deep")).unwrap().count(), 1, "no temporary file left");
+        // Read again at quit: what another run wrote since stays.
+        std::fs::write(&path, format!("{text}width = 80\n")).unwrap();
+        assert_eq!(save(&autosave, &[("theme", Change::Remove)], &catalog(), "c.toml"), Ok(()));
+        assert_eq!(read(&std::fs::read_to_string(&path).unwrap()), [("--width", Some("80".into()), true)]);
+        // The reader's own file is left as it is.
+        std::fs::write(&path, "theme = \"light\"\n").unwrap();
+        assert!(save(&autosave, &theme, &catalog(), "c.toml").is_err_and(|why| why.contains("not written")));
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "theme = \"light\"\n");
+        // A file that would be past 1 MiB: not written, the old one left.
+        let big = format!("{FIRST}\nfrobnicate = \"{}\"\n", "x".repeat(1 << 20));
+        std::fs::write(dir.join("big.toml"), &big).unwrap();
+        let big_autosave = Autosave { path: dir.join("big.toml"), ..autosave.clone() };
+        assert!(save(&big_autosave, &theme, &catalog(), "c.toml").is_err_and(|why| why.contains("larger than 1 MiB")));
+        let most = format!("{FIRST}\nfrobnicate = \"{}\"\n", "x".repeat((1 << 20) - FIRST.len() - 40));
+        std::fs::write(dir.join("big.toml"), &most).unwrap();
+        assert!(save(&big_autosave, &theme, &catalog(), "c.toml").is_err_and(|why| why.contains("would be larger than 1 MiB")));
+        assert_eq!(std::fs::read_to_string(dir.join("big.toml")).unwrap(), most);
+        // Where the directory can't be made, the write fails and says so.
+        let under = Autosave { path: dir.join("big.toml/a.toml"), ..autosave };
+        assert!(save(&under, &theme, &catalog(), "c.toml").is_err_and(|why| why.contains("can't write it")));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    proptest::proptest! {
+        /// Whatever the old file was: the new one is TOML that starts with clv's comment; read back,
+        /// it sets what the old one set of the options this run left alone, each option this run
+        /// writes at its value and none it removes; and it keeps every line whose name this build
+        /// does not know.
+        #[test]
+        fn the_file_keeps_what_this_run_left_alone_and_the_names_it_does_not_know(
+            lines in proptest::collection::vec(
+                (
+                    "(width|theme|per-row|auto-reload|password|fences|frobnicate|import|autosave-to|keys|x\\.y|\\[keys\\]|\"q x\")",
+                    "(72|300|true|false|\"dark\"|\"auto\"|\\[\\]|\\[\"a\"\\]|\\{ a = 1 \\}|\"\"\"\nx\"\"\"|\\[\n1\\])",
+                    proptest::option::of("# [a-z ]{0,8}"),
+                ),
+                0..10,
+            ),
+            changes in proptest::collection::vec((0usize..4, proptest::option::of("(72|\"dark\"|true|\"auto\")")), 0..4),
+        ) {
+            let old: String = lines.iter().map(|(name, value, comment)| format!("{name} = {value}{}\n", comment.as_deref().map(|c| format!(" {c}")).unwrap_or_default())).collect();
+            let keys = ["width", "theme", "per-row", "auto-reload"];
+            let mut made: Vec<(&'static str, Change)> = Vec::new();
+            for (at, value) in &changes {
+                let key = keys[*at];
+                if !made.iter().any(|(other, _)| *other == key) {
+                    made.push((key, value.clone().map_or(Change::Remove, Change::Write)));
+                }
+            }
+            let text = merged(Some(&old), &made, &catalog(), "config.toml");
+            proptest::prop_assert!(text.starts_with(FIRST) && DeTable::parse(&text).is_ok(), "{}\n---\n{}", old, text);
+            let (before, after) = (read(&old), read(&text));
+            let toml = DeTable::parse(&old).is_ok();
+            for key in keys {
+                let name: &str = &format!("--{key}");
+                let now: Vec<_> = after.iter().filter(|(other, ..)| *other == name).collect();
+                match made.iter().find(|(other, _)| *other == key).map(|(_, change)| change) {
+                    Some(Change::Remove) => proptest::prop_assert!(!names(&text).iter().any(|other| other == key), "{}", text),
+                    Some(Change::Write(value)) => proptest::prop_assert!(text.lines().any(|line| line == format!("{key} = {value}")), "{}", text),
+                    None if toml => {
+                        let was: Vec<_> = before.iter().filter(|(other, ..)| *other == name).collect();
+                        proptest::prop_assert_eq!(now, was, "{}\n---\n{}", old, text);
+                    }
+                    None => proptest::prop_assert!(now.is_empty(), "{}", text),
+                }
+            }
+            if let Ok(table) = DeTable::parse(&old) {
+                let unknown = table.get_ref().iter().filter(|(key, value)| {
+                    let name = key.get_ref().as_ref();
+                    !["width", "theme", "per-row", "auto-reload"].contains(&name) && !config::holds_no_option(name, value.get_ref()) && !tables(value.get_ref())
+                });
+                for (key, _) in unknown {
+                    proptest::prop_assert!(names(&text).iter().any(|name| name == key.get_ref().as_ref()), "{} lost\n{}\n---\n{}", key.get_ref(), old, text);
+                }
+            }
+        }
+    }
+}

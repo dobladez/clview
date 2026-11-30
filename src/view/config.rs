@@ -25,7 +25,7 @@ use crate::source::Setting;
 
 /// The most of a config that clv reads, in bytes: 1 MiB. A config of a few options and keys is a
 /// few hundred bytes, and a larger file is refused before it is parsed.
-const MAX_SIZE: u64 = 1 << 20;
+pub(super) const MAX_SIZE: u64 = 1 << 20;
 
 /// Where the config is, under the directory of configs.
 const FILE: &str = "config.toml";
@@ -42,6 +42,10 @@ const IMPORT: &str = "import";
 
 /// The most files that one `import` line names.
 const MAX_IMPORTS: usize = 16;
+
+/// The line of a config that names the file clv writes the settings changed in the pager to, when
+/// the pager quits ([`super::autosave`]).
+const AUTOSAVE_TO: &str = "autosave-to";
 
 /// Why a line of an imported file is refused when it is no option: an import never leads to
 /// another, and keys are the config's own.
@@ -86,6 +90,23 @@ pub(super) struct Import {
     pub(super) line: usize,
 }
 
+/// What a config's `autosave-to` line says: a path as written, and its line, or `false`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) enum AutosaveTo {
+    Path(String, usize),
+    Off,
+}
+
+/// The file that clv writes the settings changed in the pager to: as a message names it, as clv
+/// opens it, from the directory of the config, and its place among the files that the config
+/// imports, where it imports it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct Autosave {
+    pub(super) shown: String,
+    pub(super) path: PathBuf,
+    pub(super) imported: Option<usize>,
+}
+
 /// A file that a config imports: its path as `import` writes it, as a message names it, and as clv
 /// opens it, from the directory of the config. Listed whether or not it is there.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -125,6 +146,12 @@ pub(super) struct Config {
     /// Its `import` line, if it has one, and the files that the line names.
     pub(super) import: Option<Import>,
     pub(super) imported: Vec<Imported>,
+    /// Its `autosave-to` line, if it has one, and the file that clv writes to, if any.
+    pub(super) autosave_to: Option<AutosaveTo>,
+    pub(super) autosave: Option<Autosave>,
+    /// What clv left out of the autosave file as it read it, each with the file and the line: said
+    /// on stderr, and never a reason to stop.
+    pub(super) warnings: Vec<String>,
 }
 
 impl Config {
@@ -145,8 +172,20 @@ impl Config {
         let config = Self::parse(&text, catalog).map_err(|wrong| said(&file, &wrong))?;
         let name = path.file_name().map_or_else(|| file.clone(), |name| name.to_string_lossy().into_owned());
         let mut config = Self { file, name, ..config };
+        config.autosave = config.autosave_at(&path, home.as_deref())?;
         config.read_imports(&path, home.as_deref(), catalog)?;
         Ok(config)
+    }
+
+    /// The file that the config at `path` saves to, from its `autosave-to` line. One that names the
+    /// config itself is refused, with the line.
+    fn autosave_at(&self, path: &Path, home: Option<&Path>) -> Result<Option<Autosave>, String> {
+        let Some(AutosaveTo::Path(written, line)) = &self.autosave_to else { return Ok(None) };
+        let at = path.parent().unwrap_or(Path::new("")).join(written);
+        if same_file(&at, path) {
+            return Err(self.wrong(*line, &format!("{AUTOSAVE_TO}: {written} is this config: name another file")));
+        }
+        Ok(Some(Autosave { shown: shown(&at, home), path: at, imported: None }))
     }
 
     /// The files that the config at `path` imports, read against `catalog`, their options put at
@@ -161,15 +200,49 @@ impl Config {
             // A whole path takes the place of the directory.
             let path = dir.join(written);
             let shown = shown(&path, home);
-            if let Some(text) = load(&path, false).map_err(|why| format!("{shown}: {why}"))? {
-                let sets = Self::part(&text, catalog, true).map_err(|wrong| said(&shown, &wrong))?.options;
-                read.extend(sets.into_iter().map(|set| Set { from: From::Imported(at), ..set }));
-            }
+            let autosave = self.autosave.as_mut().filter(|autosave| same_file(&path, &autosave.path));
+            let sets = match (load(&path, false), autosave) {
+                // The autosave file, which clv wrote: what is wrong with it is left out, and said.
+                (Ok(text), Some(autosave)) => {
+                    autosave.imported = Some(at);
+                    let (sets, warnings) = text.map(|text| leniently(&text, catalog, &shown)).unwrap_or_default();
+                    self.warnings.extend(warnings);
+                    sets
+                }
+                (Err(why), Some(autosave)) => {
+                    autosave.imported = Some(at);
+                    self.warnings.push(format!("{shown}: {why}: left out"));
+                    Vec::new()
+                }
+                (Ok(Some(text)), None) => Self::part(&text, catalog, true).map_err(|wrong| said(&shown, &wrong))?.options,
+                (Ok(None), None) => Vec::new(),
+                (Err(why), None) => return Err(format!("{shown}: {why}")),
+            };
+            read.extend(sets.into_iter().map(|set| Set { from: From::Imported(at), ..set }));
             self.imported.push(Imported { written: written.clone(), shown, path });
         }
         let below = self.options.iter().position(|set| set.from == From::Below).unwrap_or(self.options.len());
         self.options.splice(below..below, read);
         Ok(())
+    }
+
+    /// This config without what the autosave file sets: what the reader's own files give.
+    pub(super) fn without_autosave(&self) -> Self {
+        let read = self.autosave.as_ref().and_then(|autosave| autosave.imported);
+        let options = self.options.iter().filter(|set| read.is_none_or(|read| set.from != From::Imported(read))).cloned().collect();
+        Self { options, ..self.clone() }
+    }
+
+    /// Whether something read after the autosave file sets one of `names`: the config below its
+    /// `import` line, or a file later in the array. Nothing, where the config does not import it.
+    pub(super) fn read_after_autosave(&self, names: &[&str]) -> bool {
+        let Some(read) = self.autosave.as_ref().and_then(|autosave| autosave.imported) else { return false };
+        let after = |set: &Set| match set.from {
+            From::Below => true,
+            From::Imported(at) => at > read,
+            From::Above => false,
+        };
+        self.options.iter().any(|set| names.contains(&set.name) && after(set))
     }
 
     /// What is wrong on `line` of this config, as the reader is told.
@@ -214,8 +287,12 @@ impl Config {
         let mut config = Self::default();
         for (key, value) in entries {
             let (name, at) = (key.get_ref().as_ref(), line(text, key.span().start));
-            if imported && (name == IMPORT || name == KEYS || matches!(value.get_ref(), DeValue::Table(_))) {
+            if imported && holds_no_option(name, value.get_ref()) {
                 return Err(Wrong::at(at, format!("{name}: {OPTIONS_ONLY}")));
+            }
+            if name == AUTOSAVE_TO {
+                config.autosave_to = Some(autosave_to(value.get_ref(), at).map_err(|why| Wrong::at(at, format!("{AUTOSAVE_TO}: {why}")))?);
+                continue;
             }
             if name == IMPORT {
                 config.import = Some(Import { paths: imports(value.get_ref()).map_err(|why| Wrong::at(at, format!("{IMPORT}: {why}")))?, line: at });
@@ -239,6 +316,66 @@ impl Config {
         // In the order of the file, whichever table each is in.
         config.keys.sort_by_key(|binding| binding.at);
         Ok(config)
+    }
+}
+
+/// Whether the line `name = value` of an imported file is one that no imported file may hold:
+/// `import`, `autosave-to`, or a table, `[keys]` or another, whatever is in it.
+pub(super) fn holds_no_option(name: &str, value: &DeValue<'_>) -> bool {
+    [IMPORT, AUTOSAVE_TO, KEYS].contains(&name) || matches!(value, DeValue::Table(_))
+}
+
+/// What an `autosave-to` line's `value`, on line `at`, says: a path, or `false`.
+fn autosave_to(value: &DeValue<'_>, at: usize) -> Result<AutosaveTo, String> {
+    match value {
+        DeValue::String(path) => Ok(AutosaveTo::Path(path.to_string(), at)),
+        DeValue::Boolean(false) => Ok(AutosaveTo::Off),
+        DeValue::Boolean(true) => Err("expected a path or false, got true".into()),
+        _ => Err("expected a path or false".into()),
+    }
+}
+
+/// `text`, the autosave file, read one option at a time against `catalog`: the options that it
+/// sets, and what is left out, each said with the file (`shown`) and the line. A line that clv
+/// cannot read (a name that this build does not know, a bad value, a line that no imported file may
+/// hold) is left out, and the rest are read. Text that is not TOML is left out whole. clv wrote the
+/// file, so nothing in it stops the reader.
+pub(super) fn leniently(text: &str, catalog: &Catalog, shown: &str) -> (Vec<Set>, Vec<String>) {
+    let table = match DeTable::parse(text) {
+        Ok(table) => table,
+        Err(e) => {
+            let wrong = Wrong { line: e.span().map(|span| line(text, span.start)), why: e.message().to_owned() };
+            return (Vec::new(), vec![format!("{}: the file is left out, and written again at quit", said(shown, &wrong))]);
+        }
+    };
+    let mut entries: Vec<_> = table.get_ref().iter().collect();
+    entries.sort_by_key(|(key, _)| key.span().start);
+    let (mut sets, mut warnings) = (Vec::new(), Vec::new());
+    for (key, value) in entries {
+        let (name, at) = (key.get_ref().as_ref(), line(text, key.span().start));
+        let read = match holds_no_option(name, value.get_ref()) {
+            true => Err(format!("{name}: {OPTIONS_ONLY}")),
+            false => option(catalog, name).and_then(|entry| {
+                let (value, on) =
+                    given(entry, value.get_ref(), text.get(value.span()).unwrap_or_default()).map_err(|why| format!("{name}: {why}"))?;
+                Ok(Set { name: entry.spec.name, value, on, line: at, from: From::Above })
+            }),
+        };
+        match read {
+            Ok(set) => sets.push(set),
+            Err(why) => warnings.push(format!("{}: left out", said(shown, &Wrong::at(at, why)))),
+        }
+    }
+    (sets, warnings)
+}
+
+/// Whether `a` and `b` name the same file: the same device and inode where both are there, and
+/// otherwise the same path, made absolute.
+pub(super) fn same_file(a: &Path, b: &Path) -> bool {
+    use std::os::unix::fs::MetadataExt as _;
+    match (std::fs::metadata(a), std::fs::metadata(b)) {
+        (Ok(a), Ok(b)) => a.dev() == b.dev() && a.ino() == b.ino(),
+        _ => whole(a) == whole(b),
     }
 }
 
@@ -366,6 +503,11 @@ pub(super) fn written(catalog: &Catalog, options: &Parsed<'_>, config: &Config, 
         }
     };
     group(&mut out, false);
+    match &config.autosave_to {
+        Some(AutosaveTo::Path(path, _)) => out.push_str(&format!("\n{AUTOSAVE_TO} = {}\n", quoted(path))),
+        Some(AutosaveTo::Off) => out.push_str(&format!("\n{AUTOSAVE_TO} = false\n")),
+        None => {}
+    }
     if let Some(import) = &config.import {
         let paths: Vec<String> = import.paths.iter().map(|path| quoted(path)).collect();
         out.push_str(&format!("\n{IMPORT} = [{}]\n", paths.join(", ")));
@@ -561,7 +703,7 @@ fn table(title: &str, name: String, lines: Vec<(Vec<String>, &Said)>) -> String 
 /// a string. The number is the one that clv read ([`Entry::read`]), in base ten, never the text as
 /// it was typed: `03` and `+3` are both 3 to clv, and TOML takes neither as that integer. A value
 /// that the option doesn't take is written as a string, for clv to refuse when it reads it.
-fn value_written(entry: &Entry, value: &str) -> String {
+pub(super) fn value_written(entry: &Entry, value: &str) -> String {
     match entry.read(value) {
         Ok(Arg::Number(number)) => number.to_string(),
         Ok(Arg::Named(named)) => quoted(named),
@@ -662,7 +804,7 @@ fn shown(path: &Path, home: Option<&Path>) -> String {
 /// The text of the config at `path`, or `None` where there is no file and none `must` be there.
 /// A file that is not a regular file, one larger than [`MAX_SIZE`], and one that can't be read
 /// (or is not UTF-8) are refused, with why.
-fn load(path: &Path, must: bool) -> Result<Option<String>, String> {
+pub(super) fn load(path: &Path, must: bool) -> Result<Option<String>, String> {
     use std::io::ErrorKind::{NotADirectory, NotFound};
     let unread = |e: std::io::Error| format!("can't read it ({})", e.kind());
     // Asked before it is opened: to open a pipe that nothing writes to would wait for ever.

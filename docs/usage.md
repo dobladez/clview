@@ -182,6 +182,48 @@ one wins. A file that is not there sets nothing, and clv says nothing. An import
 options only: clv refuses `import` and any table there, `[keys]` too. clv reads an imported file as
 it reads a config, and a message about it names that file and its line.
 
+**Settings saved from the pager.** `autosave-to` names a file that clv writes when the pager
+quits. clv writes there the settings that you changed in the pager, and the config imports the
+file, so the next run starts with them:
+
+```toml
+import = ["config-autosave.toml"]
+autosave-to = "config-autosave.toml"
+```
+
+A relative path starts from the directory of the config, as `import`'s do. `autosave-to = false`
+saves nothing. clv refuses an `autosave-to` that names the config itself. clv never edits the
+config: it writes this file only.
+
+- **What clv saves.** A setting that you set with its own key: `theme` with `D`, `width` with `[`
+  and `]`, `font` with `+` and `-` on a document, `margin` and `fences`. clv saves the last value
+  that held: a width holds once the document is laid out at it, so `72]` and `q` at once save no
+  width. A value that changed as a side effect is not yours: a count to a row that sets the width
+  back to `window` leaves the width that you set. A list's zoom, as `tile-width`, after `+`, `-`,
+  `,` or `.` in any list ([Several files](#several-files)). Auto-reload, when you turned it with
+  `R`: `auto-reload = true` or `auto-reload = false`.
+- **What clv writes.** For each value, clv compares it with what the config gives without the
+  autosave file and without the command line. When the two are the same, clv removes the option
+  from the file. Otherwise clv writes it. An option that you did not change stays as it was. So
+  `clv --theme dark` and `q` writes nothing. clv does not save an option that the config sets below
+  the `import` line, or that a file later in the array sets: the saved value could never take
+  effect. To pin an option, write it below the `import` line.
+- **When.** clv writes the file when you quit with `q`, `ctrl-c`, or Esc from the top. It does not
+  write it when the pager stops on an error, such as a terminal that closed, or when clv prints
+  without the pager. When you changed nothing, clv does not touch the file.
+- **How.** clv reads the file again just before it writes it, so two `clv` processes keep each
+  other's changes. Two that quit within the same few milliseconds can lose the first one's
+  changes. clv writes a new file beside it and renames it over the old one. The file starts with
+  clv's comment, and clv writes over a file only when its first line is that comment. A file there
+  without it is yours: clv leaves it as it is, and says so when the pager quits. When clv cannot
+  write the file, or the text would be larger than 1 MiB, clv says so and exits with success.
+- **When the file is wrong.** clv reads the autosave file one option at a time. It leaves out what
+  it cannot read, with a warning that names the file and the line, and uses the rest: clv wrote
+  the file, so nothing in it stops you. A name that this build does not know (`fences` in a build
+  without documents) stays in the file. `import`, `autosave-to` and a table there are left out
+  with a warning, and clv drops them at the next save. A file that is not TOML is left out whole,
+  and clv writes it again from that run's changes.
+
 **The command line wins.** An option on the command line wins over the same option in the config
 and in the files that it imports. A flag set to `false` turns the flag off. It wins over a `true`
 read before it, and gives way to a value read after it: `auto-reload = false` in an imported file

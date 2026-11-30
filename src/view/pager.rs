@@ -139,7 +139,7 @@ const ZOOM_WIDTH: usize = 9;
 /// what a document on screen is laid out for: the room what is shown was opened for, its count to a
 /// row `zoom`'s. Returns
 /// what the reader should know once the screen is back: why the files those containers left out
-/// were.
+/// were; and what the reader set, for the autosave file ([`Saved`]).
 #[expect(clippy::too_many_arguments, reason = "each is a different part of what the pager shows, and how")]
 pub(super) fn run(
     tty: &Tty,
@@ -152,7 +152,7 @@ pub(super) fn run(
     room: Room,
     keymaps: Keymaps,
     auto_reload: bool,
-) -> Result<Vec<String>, String> {
+) -> Result<(Vec<String>, Saved), String> {
     // Inside tmux: who shows the pane, before any image goes.
     let mut watch = None;
     let mut showing = 1;
@@ -402,7 +402,7 @@ pub(super) fn run(
             pager.draw()?;
         }
     }
-    Ok(std::mem::take(&mut pager.later))
+    Ok((std::mem::take(&mut pager.later), pager.settings.saved()))
 }
 
 /// What a key asks of the pager, beyond where the reader is.
@@ -617,6 +617,37 @@ struct Settings {
     /// Whether what changes on disk is reloaded by itself (`--auto-reload`, `R`), in every level:
     /// the status line says `auto` while it is.
     auto_reload: std::cell::Cell<bool>,
+    /// What the reader set in this run, for the autosave file ([`Saved`]): each setting's value that
+    /// its own command set last, and of those the values that held; the list's zoom that a key set
+    /// last, in any list; whether `R` turned auto-reload.
+    set: std::cell::RefCell<Record>,
+    tiles: std::cell::Cell<Option<Zoom>>,
+    auto_turned: std::cell::Cell<bool>,
+}
+
+/// The values that the reader set with a setting's own command, by the setting's name: the last
+/// `asked`, and the last of those that `held`. A setting that only redraws holds at once; one whose
+/// effect is a new layout holds once the document on screen is laid out at it ([`Settings::laid`]).
+#[derive(Debug, Default)]
+struct Record {
+    asked: Vec<(&'static str, Value)>,
+    held: Vec<(&'static str, Value)>,
+}
+
+/// In `values`, `name` at `value`, in place of the one there.
+fn record(values: &mut Vec<(&'static str, Value)>, name: &'static str, value: Value) {
+    values.retain(|(other, _)| *other != name);
+    values.push((name, value));
+}
+
+/// What the reader set in a run that the pager quit, for the autosave file: each setting's value
+/// that its own command set last and that held, the list's zoom that a key set last, and auto-reload
+/// as it was at quit, where `R` turned it. Nothing for what the reader didn't set.
+#[derive(Debug, Default, PartialEq)]
+pub(super) struct Saved {
+    pub(super) settings: Vec<(&'static str, Value)>,
+    pub(super) tiles: Option<Zoom>,
+    pub(super) auto_reload: Option<bool>,
 }
 
 /// The moment a message has the whole status line for ([`Nav::notice`]): from when the pager first
@@ -671,7 +702,49 @@ impl Settings {
     /// The settings `declared`, the formats `having` each, at `values`, with `keymaps`: the keys of
     /// the run, the reader's config's among them.
     fn with(keymaps: Keymaps, declared: Vec<&'static Setting>, having: Vec<(&'static str, Vec<&'static str>)>, values: Values) -> Self {
-        Self { keymaps, declared, having, values: std::cell::Cell::new(values), changed: Default::default(), auto_reload: Default::default() }
+        Self { keymaps, declared, having, values: std::cell::Cell::new(values), ..Self::default() }
+    }
+
+    /// The reader set `setting` to `value` with its own command: it holds at once when it only
+    /// redraws.
+    fn asked(&self, setting: &Setting, value: Value) {
+        let mut set = self.set.borrow_mut();
+        record(&mut set.asked, setting.name, value);
+        if setting.effect != Effect::Relayout {
+            record(&mut set.held, setting.name, value);
+        }
+    }
+
+    /// The document on screen, which `has` these settings, is laid out at `laid`: a value the reader
+    /// asked of one whose effect is a new layout holds once it is laid out at it.
+    fn laid(&self, has: &[&'static str], laid: Values) {
+        let mut set = self.set.borrow_mut();
+        let Record { asked, held } = &mut *set;
+        for setting in self.declared.iter().filter(|setting| setting.effect == Effect::Relayout && has.contains(&setting.name)) {
+            let at = laid.get(setting.name).unwrap_or(setting.default);
+            if asked.iter().any(|(name, value)| *name == setting.name && *value == at) {
+                record(held, setting.name, at);
+            }
+        }
+    }
+
+    /// A layout failed, and the values went back to `laid`'s: what the reader asked of a setting that
+    /// is laid out did not hold, and the value that held before it is the one asked.
+    fn put_back(&self, has: &[&'static str]) {
+        let mut set = self.set.borrow_mut();
+        let Record { asked, held } = &mut *set;
+        for setting in self.declared.iter().filter(|setting| setting.effect == Effect::Relayout && has.contains(&setting.name)) {
+            asked.retain(|(name, _)| *name != setting.name);
+            if let Some(before) = held.iter().find(|(name, _)| *name == setting.name) {
+                asked.push(*before);
+            }
+        }
+    }
+
+    /// What the reader set in this run, as the pager quits.
+    fn saved(&self) -> Saved {
+        let auto_reload = self.auto_turned.get().then(|| self.auto_reload.get());
+        Saved { settings: self.set.borrow().held.clone(), tiles: self.tiles.get(), auto_reload }
     }
 
     /// The formats whose files have `setting`, if any lists it.
@@ -1417,6 +1490,7 @@ impl Nav {
         let (value, said) = turned(setting, bounds_of(&self.bounds, setting.name), now, turn, count.as_deref());
         if value != now && values.set(setting.name, value) {
             settings.values.set(values);
+            settings.asked(setting, value);
             if setting.effect == Effect::Redraw {
                 settings.changed.set(true);
             }
@@ -1570,6 +1644,9 @@ impl Nav {
         self.grid_rows = 1;
         // A list's count, set by a key, becomes the width it draws; `auto` stays `auto`.
         self.retile = self.list && matches!(zoom, Zoom::PerRow(_));
+        if self.list && zoom == Zoom::Auto {
+            self.settings.tiles.set(Some(zoom));
+        }
     }
 
     /// In a list, once the draw has made its tiles `cols` wide: a count a key set is kept as that
@@ -1577,6 +1654,7 @@ impl Nav {
     fn keep_tiles(&mut self, cols: u16) {
         if self.list && std::mem::take(&mut self.retile) {
             self.zoom = Zoom::tiles(cols);
+            self.settings.tiles.set(Some(self.zoom));
         }
     }
 
@@ -3268,6 +3346,10 @@ impl Pager<'_> {
         }
         let (declared, has) = (self.settings.declared.clone(), self.level.nav.has.clone());
         let (laid, laid_room) = self.level.source.laid_at();
+        // What the reader asked of a setting that is laid out holds once the document on screen is.
+        if !self.level.source.tile() {
+            self.settings.laid(&self.level.nav.has, laid);
+        }
         let tile = self.level.source.tile();
         let mut wanted = relayout::wanted(&declared, &has, self.settings.values.get(), laid, self.room_for(), laid_room, tile);
         // What is being laid out that isn't the default, or that it is; or that a tile is being opened whole.
@@ -3366,6 +3448,7 @@ impl Pager<'_> {
     fn put_back(&mut self, laid: Values, laid_room: Option<Room>) {
         let values = relayout::put_back(&self.settings.declared, &self.level.nav.has, self.settings.values.get(), laid);
         self.settings.values.set(values);
+        self.settings.put_back(&self.level.nav.has);
         if let Some(room) = laid_room {
             self.level.nav.put_back_columns(room.per_row);
         }
@@ -3570,6 +3653,7 @@ impl Pager<'_> {
     fn toggle_auto_reload(&mut self) {
         let on = !self.settings.auto_reload.get();
         self.settings.auto_reload.set(on);
+        self.settings.auto_turned.set(true);
         self.settle = None;
         self.auto_failed = None;
         self.disk_seen = None;

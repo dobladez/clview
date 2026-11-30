@@ -98,6 +98,7 @@ the per-backend tests (`tests/it/pdfcraft.rs`, `resvg.rs`, `tar.rs`, `wordcraft.
 | `tmux.rs` | Asking tmux: its client's terminal, `allow-passthrough`, SSH, who shows the pane, what a pane holds, and the server's options. It knows nothing of images |
 | `sweep.rs` | Pages printed inside tmux: recorded in the tmux server, and deleted from the terminal once no pane holds them. The rule is its own, the cells are read through `kitty.rs`, and tmux is asked only through `tmux.rs`: this pane, the panes, what one holds, and the records |
 | `config.rs` | The reader's config: which file, read within its size, its TOML turned into options and key bindings by the names of the two catalogs, and every error with its line; and the config written as text, for `--generate-config` and `--print-config` ([The config](#the-config-configrs)) |
+| `autosave.rs` | The autosave file: the settings changed in the pager merged into the file as read at quit, and written by a rename ([The autosave file](#the-autosave-file-autosavers)) |
 | `commands.rs` | What the pager can do, by name (the catalog), and the keymaps that bind keys to it, for a file's pages and for a list; `?`'s lines and the status line's reminders, read from them ([Commands and keymaps](#commands-and-keymaps-commandsrs-pagerrs)). Pure |
 | `pager.rs` | The pager: navigation (`Nav`, no IO), which looks each key up and runs its command, rendering and sending ahead, what is kept in the terminal, redraws |
 | `search.rs` | A file's search (`/`): what is typed, the text read so far, folded, the matches in it and the one the reader is on ([Searching a file's text](#searching-a-files-text-searchrs-pagerrs)). No IO of its own |
@@ -221,6 +222,38 @@ nothing given and the default keymaps, the file sets nothing: that is the templa
 directory or a link) and prints its path whole (`config::whole`). `view` handles
 `--generate-config` before it reads any config, and `--print-config` right after, both before
 `file_args`, since neither takes a file.
+
+### The autosave file (`autosave.rs`)
+
+clv never edits the config: it writes the settings that the reader changed in the pager to the
+file that the config's `autosave-to` line names, when the pager quits
+([ADR-0046](adr/0046-the-place-of-import-sets-which-wins-and-clv-never-edits-the-config.md)).
+
+- **Reading it.** `Config::autosave_at` joins the path to the config's directory, and refuses one
+  that is the config itself (`config::same_file`: the device and the inode where both are there,
+  else the path made absolute). `Config::read_imports` reads an import that is the same file
+  with `config::leniently`, an option at a time: what it can't read goes to `Config::warnings`,
+  which `view` says on stderr, and the rest is read. It marks its place (`Autosave::imported`).
+- **What the reader set.** `pager.rs`'s `Settings` keeps a `Record`: each setting's value that its
+  own command set last (`Settings::asked`, from `Nav::turn`), and of those the values that held. A
+  setting that only redraws holds at once. One whose effect is a new layout holds once the
+  document on screen is laid out at it (`Settings::laid`, from `Pager::relayout`), and
+  `Settings::put_back` takes back what a failed layout did not hold. `Nav::width_gives_way` leaves
+  the record. `Settings::tiles` is the list's zoom that a key set last (`Nav::keep_tiles`, `0.`),
+  and `Settings::auto_turned` says that `R` turned auto-reload. `pager::run` returns them as a
+  `pager::Saved`, only when the pager quits as asked: an error returns no record.
+- **What it saves.** `view::changes` works out each value's base: the config without the
+  autosave file (`Config::without_autosave`) through `view::configured` and `view::asked`, with no
+  command line, and `auto` by this run's background (`view::starting`). A value at its base is
+  removed (`autosave::Change::Remove`), and any other written as `config::value_written` writes
+  it. What something read after the autosave file sets is not saved
+  (`Config::read_after_autosave`); for the list's zoom, `per-row` counts too.
+- **Writing it.** `autosave::save` reads the file again, writes over it only when its first line
+  is `autosave::FIRST`, and merges (`autosave::merged`, pure): the options in the order of the
+  catalog, a line this run leaves alone as it was, the lines whose names this build does not know
+  at the end, and no `import`, `autosave-to` or table. A text past `config::MAX_SIZE` is not
+  written. `autosave::write` writes `.<name>-<pid>-<n>` beside it with `create_new` and renames it
+  over the file. With nothing changed, the file is not touched.
 
 **A key that both keymaps bind alike is written once, under `[keys]`.** Two lines are alike
 when they are the same `Said`: the same key, the same command or `none`, set or not in both. So

@@ -5646,6 +5646,245 @@ fn keys_shown(view: &mut Session, from: usize) -> String {
     view.text()[from..].to_owned()
 }
 
+/// The first line of the autosave file, as clv writes it.
+const AUTOSAVE_FIRST: &str = "# clv wrote this file when the pager quit: the settings that you changed in the pager.";
+
+/// A config of `test`'s own that imports `auto.toml` beside it and saves to it, `before` above the
+/// two lines and `after` below them: the config's path, to give with `--config`, and the autosave
+/// file's, which is not there yet.
+fn autosave_config(test: &str, before: &str, after: &str) -> (String, PathBuf) {
+    let config = crate::view::tmp(test, "config.toml");
+    let auto = config.with_file_name("auto.toml");
+    let _ = std::fs::remove_file(&auto);
+    std::fs::write(&config, format!("{before}import = [\"auto.toml\"]\nautosave-to = \"auto.toml\"\n{after}")).unwrap();
+    (config.to_str().unwrap().to_owned(), auto)
+}
+
+/// What the autosave file at `auto` sets: its lines but the comments, if it is there.
+fn autosaved(auto: &Path) -> Option<Vec<String>> {
+    let text = std::fs::read_to_string(auto).ok()?;
+    assert!(text.starts_with(AUTOSAVE_FIRST), "{text}");
+    Some(text.lines().filter(|line| !line.starts_with('#')).map(str::to_owned).collect())
+}
+
+/// `D` then `q` writes the theme to the autosave file, and the next run starts on it; `D` back to
+/// what the config gives removes it. A theme typed on the command line and not changed writes
+/// nothing.
+#[cfg(feature = "word")]
+#[test]
+fn autosave_d_then_q_writes_the_theme_and_the_next_run_starts_on_it() {
+    if !pty_works() {
+        return;
+    }
+    let (config, auto) = autosave_config("autosave-theme", "", "");
+    let md = markdown("autosave-theme");
+    let mut view = Session::start_on(KITTY, &md, &["--pager", "--config", &config], 80, 40);
+    assert_eq!(last_corner(&view, 1), [255; 3]);
+    view.press("D");
+    assert_eq!(last_corner(&view, 2), DARK_PAPER);
+    view.press("q");
+    assert!(view.finish().success());
+    assert_eq!(autosaved(&auto), Some(vec!["theme = \"dark\"".to_owned()]));
+    // The next run starts on it; turned back to what the config gives, it is gone from the file.
+    let mut view = Session::start_on(KITTY, &md, &["--pager", "--config", &config], 80, 40);
+    assert_eq!(last_corner(&view, 1), DARK_PAPER);
+    view.press("D");
+    assert_eq!(last_corner(&view, 2), [255; 3]);
+    view.press("q");
+    assert!(view.finish().success());
+    assert_eq!(autosaved(&auto), Some(Vec::new()));
+    // Typed and not changed: nothing written.
+    std::fs::remove_file(&auto).unwrap();
+    let mut view = Session::start_on(KITTY, &md, &["--pager", "--config", &config, "--theme", "dark"], 80, 40);
+    assert_eq!(last_corner(&view, 1), DARK_PAPER);
+    view.press("q");
+    assert!(view.finish().success());
+    assert_eq!(autosaved(&auto), None);
+}
+
+/// A width holds once the document is laid out at it: `72]` and `q` at once save no width; `72]`,
+/// laid out, then `3.`, which sets the width back to the window's, saves the 72 that the reader set.
+#[cfg(feature = "word")]
+#[test]
+fn autosave_a_width_is_saved_once_it_is_laid_out() {
+    if !pty_works() {
+        return;
+    }
+    let (config, auto) = autosave_config("autosave-width", "", "");
+    let md = long_markdown("autosave-width", "long.md");
+    let mut view = Session::start_on(KITTY, &md, &["--pager", "--config", &config], 100, 60);
+    view.wait_until("page 1", |t| t.contains("  page 1/"));
+    view.press("72]q");
+    assert!(view.finish().success());
+    assert_eq!(autosaved(&auto), None, "the width never held");
+    let mut view = Session::start_on(KITTY, &md, &["--pager", "--config", &config], 100, 60);
+    view.wait_until("page 1", |t| t.contains("  page 1/"));
+    view.press("72]");
+    view.wait_until("laid out at 72", |t| last_bar(t).contains("· width 72 ·"));
+    view.press("3.");
+    view.wait_until("three columns", |t| last_bar(t).contains("3 per row") && !last_bar(t).contains("…"));
+    view.press("q");
+    assert!(view.finish().success());
+    assert_eq!(autosaved(&auto), Some(vec!["width = 72".to_owned()]));
+}
+
+/// `ctrl-c` quits as `q` does, and saves; a terminal that closes does not.
+#[cfg(feature = "word")]
+#[test]
+fn autosave_ctrl_c_writes_and_a_terminal_that_closes_does_not() {
+    if !pty_works() {
+        return;
+    }
+    let (config, auto) = autosave_config("autosave-interrupt", "", "");
+    let md = markdown("autosave-interrupt");
+    let mut view = Session::start_on(KITTY, &md, &["--pager", "--config", &config], 80, 40);
+    last_corner(&view, 1);
+    view.press("D");
+    assert_eq!(last_corner(&view, 2), DARK_PAPER);
+    view.press("\x03");
+    assert!(view.finish().success());
+    assert_eq!(autosaved(&auto), Some(vec!["theme = \"dark\"".to_owned()]));
+    std::fs::remove_file(&auto).unwrap();
+    let mut view = Session::start_on(KITTY, &md, &["--pager", "--config", &config], 80, 40);
+    last_corner(&view, 1);
+    view.press("D");
+    assert_eq!(last_corner(&view, 2), DARK_PAPER);
+    drop(view);
+    std::thread::sleep(Duration::from_millis(500));
+    assert_eq!(autosaved(&auto), None);
+}
+
+/// An option pinned below the `import` line is never saved: the saved value could not take effect.
+#[cfg(feature = "word")]
+#[test]
+fn autosave_an_option_pinned_below_import_is_not_saved() {
+    if !pty_works() {
+        return;
+    }
+    let (config, auto) = autosave_config("autosave-pinned", "", "theme = \"light\"\n");
+    let mut view = Session::start_on(KITTY, &markdown("autosave-pinned"), &["--pager", "--config", &config], 80, 40);
+    last_corner(&view, 1);
+    view.press("D");
+    assert_eq!(last_corner(&view, 2), DARK_PAPER);
+    view.press("q");
+    assert!(view.finish().success());
+    assert_eq!(autosaved(&auto), None);
+}
+
+/// The autosave file read one option at a time: a name this build lacks is kept, an `import` in it
+/// is left out with a warning and dropped at quit, but only in a run that saves something. A file
+/// whose first line is not clv's is the reader's: never written over, and said.
+#[cfg(feature = "word")]
+#[test]
+fn autosave_keeps_a_name_this_build_lacks_and_drops_an_import_and_leaves_the_readers_file() {
+    if !pty_works() {
+        return;
+    }
+    let (config, auto) = autosave_config("autosave-kept", "", "");
+    let md = markdown("autosave-kept");
+    let old = format!("{AUTOSAVE_FIRST}\nfrobnicate = 1\nimport = []\n");
+    std::fs::write(&auto, &old).unwrap();
+    let mut view = Session::start_on(KITTY, &md, &["--pager", "--config", &config], 80, 40);
+    last_corner(&view, 1);
+    view.press("q");
+    assert!(view.finish().success());
+    let text = view.text();
+    assert!(text.contains("auto.toml:2: unknown option frobnicate: left out"), "{text}");
+    assert!(text.contains("auto.toml:3: import: an imported file holds options only: left out"), "{text}");
+    assert_eq!(std::fs::read_to_string(&auto).unwrap(), old, "nothing saved: the file as it was");
+    let mut view = Session::start_on(KITTY, &md, &["--pager", "--config", &config], 80, 40);
+    last_corner(&view, 1);
+    view.press("D");
+    assert_eq!(last_corner(&view, 2), DARK_PAPER);
+    view.press("q");
+    assert!(view.finish().success());
+    assert_eq!(autosaved(&auto), Some(vec!["theme = \"dark\"".to_owned(), "frobnicate = 1".to_owned()]));
+    // The reader's own file.
+    std::fs::write(&auto, "theme = \"light\"\n").unwrap();
+    let mut view = Session::start_on(KITTY, &md, &["--pager", "--config", &config], 80, 40);
+    last_corner(&view, 1);
+    view.press("D");
+    assert_eq!(last_corner(&view, 2), DARK_PAPER);
+    view.press("q");
+    assert!(view.finish().success());
+    assert!(view.text().contains("auto.toml: not written: clv did not write it"), "{}", view.text());
+    assert_eq!(std::fs::read_to_string(&auto).unwrap(), "theme = \"light\"\n");
+}
+
+/// In a list, `.` saves the width of the tiles drawn after it, as `tile-width`.
+#[test]
+fn autosave_a_lists_dot_writes_tile_width() {
+    if !pty_works() {
+        return;
+    }
+    let (config, auto) = autosave_config("autosave-tiles", "", "");
+    let dir = crate::view::tmp("autosave-tiles", "list");
+    std::fs::create_dir_all(&dir).unwrap();
+    for name in ["a", "b", "c"] {
+        std::fs::write(dir.join(format!("{name}.pdf")), crate::fixtures::letter("Tile", 1)).unwrap();
+    }
+    let mut view = Session::start_on(KITTY, &dir, &["--protocol", "kitty", "--config", &config], 100, 40);
+    view.wait_until("the list", |t| bar(t).contains(" 1/3 · 3 per row "));
+    let before = view.text().len();
+    view.press(".");
+    view.wait_until("two to a row", |t| bar(&t[before..]).contains(" 1/3 · 2 per row "));
+    view.press("q");
+    assert!(view.finish().success());
+    // Two to a row in 100 columns, a gap of 2 between: 49 columns each.
+    assert_eq!(autosaved(&auto), Some(vec!["tile-width = 49".to_owned()]));
+}
+
+/// `R` then `q` saves `auto-reload = true`, and the next run reloads by itself; `R` then `q` there
+/// removes the line. Where the config turns it on, `R` saves it off.
+#[test]
+fn autosave_r_saves_auto_reload_on_and_off() {
+    if !pty_works() {
+        return;
+    }
+    let pdf = fixture("autosave-reload", 2);
+    let run = |config: &str| {
+        let mut view = Session::start_on(KITTY, &pdf, &["--pager", "--config", config], 60, 60);
+        view.wait_until("page 1", |t| drawn(t, "page 1/2"));
+        let auto = last_bar(&view.text()).contains(" · auto · ");
+        view.press("R");
+        view.wait_until("turned", |t| bar(t).contains("auto-reload o"));
+        view.press("q");
+        assert!(view.finish().success());
+        auto
+    };
+    let (config, auto) = autosave_config("autosave-reload", "", "");
+    assert!(!run(&config));
+    assert_eq!(autosaved(&auto), Some(vec!["auto-reload = true".to_owned()]));
+    assert!(run(&config), "the next run reloads by itself");
+    assert_eq!(autosaved(&auto), Some(Vec::new()));
+    let (config, auto) = autosave_config("autosave-reload-on", "auto-reload = true\n", "");
+    assert!(run(&config));
+    assert_eq!(autosaved(&auto), Some(vec!["auto-reload = false".to_owned()]));
+}
+
+/// `--no-config` reads no config, so it imports nothing and saves nothing; the reader's own config
+/// saves.
+#[test]
+fn autosave_no_config_writes_nothing() {
+    if !pty_works() {
+        return;
+    }
+    let home = crate::bin::config_home("autosave-no-config", "import = [\"auto.toml\"]\nautosave-to = \"auto.toml\"\n");
+    let auto = home.join("clv/auto.toml");
+    let pdf = fixture("autosave-no-config", 2);
+    for (args, written) in [("--no-config", false), ("", true)] {
+        let _ = std::fs::remove_file(&auto);
+        let command = format!("XDG_CONFIG_HOME='{}' exec '{BIN}' '{}' --pager {args}", home.display(), pdf.display());
+        let mut view = Session::start_command(KITTY, &command, 60, 60);
+        view.wait_until("page 1", |t| drawn(t, "page 1/2"));
+        view.press("R");
+        view.wait_until("turned", |t| bar(t).contains("auto-reload on"));
+        view.press("q");
+        assert!(view.finish().success());
+        assert_eq!(auto.exists(), written, "{args:?}");
+    }
+}
+
 /// A config for a test of the keys, to give `clv` with `--config`: `text`, in a file of `test`'s own.
 fn keys_config(test: &str, text: &str) -> String {
     let path = crate::view::tmp(test, "keys.toml");

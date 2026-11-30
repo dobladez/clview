@@ -2,6 +2,7 @@
 //! WezTerm and others), or in text cells where there is none, from a [`Source`]. Usage and
 //! behaviour: `docs/usage.md`.
 
+mod autosave;
 mod cells;
 mod clip;
 mod commands;
@@ -680,6 +681,58 @@ fn configured<'a>(mut options: Parsed<'a>, config: &'a config::Config) -> Result
     Ok(options)
 }
 
+/// What the pager's run saves to the autosave file of `config`: each of `saved` against its base,
+/// the value that the config gives without the autosave file and without the command line, its
+/// other imports and the defaults counted, and `auto` by this run's `background`. A value at its
+/// base is removed from the file, any other written. What something read after the autosave file
+/// sets is not saved, since it could never take effect: the config below the `import` line, or a
+/// file later in the array; for the list's zoom, `per-row` there too.
+fn changes(
+    saved: &pager::Saved,
+    config: &config::Config,
+    catalog: &Catalog,
+    declared: &[&'static Setting],
+    background: Option<[u8; 3]>,
+) -> Result<Vec<(&'static str, autosave::Change)>, String> {
+    use autosave::Change;
+    let without = config.without_autosave();
+    let base = configured(Parsed::default(), &without)?;
+    let asked = asked(&base, catalog, declared)?;
+    let (values, _) = starting(&asked.starts, background);
+    let mut changes = Vec::new();
+    let mut change = |option: &'static str, at_base: bool, written: String| {
+        let key = option.trim_start_matches('-');
+        changes.push((key, if at_base { Change::Remove } else { Change::Write(written) }));
+    };
+    for (name, value) in &saved.settings {
+        let Some(setting) = declared.iter().find(|setting| setting.name == *name) else { continue };
+        let (option, Some(entry)) = (setting.option.name, catalog.entry(setting.option.name)) else { continue };
+        if config.read_after_autosave(&[option]) {
+            continue;
+        }
+        let text = match value {
+            Value::Named(named) => (*named).to_owned(),
+            Value::Number(number) => number.to_string(),
+        };
+        change(option, values.get(name).unwrap_or(setting.default) == *value, config::value_written(entry, &text));
+    }
+    if let Some(zoom) = saved.tiles
+        && !config.read_after_autosave(&[TILE_WIDTH, PER_ROW])
+    {
+        let written = match zoom {
+            Zoom::Tiles(width) => width.to_string(),
+            _ => format!("\"{AUTO}\""),
+        };
+        change(TILE_WIDTH, zoom == asked.tiles, written);
+    }
+    if let Some(on) = saved.auto_reload
+        && !config.read_after_autosave(&[AUTO_RELOAD])
+    {
+        change(AUTO_RELOAD, on == base.has(AUTO_RELOAD), on.to_string());
+    }
+    Ok(changes)
+}
+
 /// What is wrong with the template of a config in a build of `backends`, for a build's own tests.
 /// The template must set nothing as written. With the `# ` taken from every line that sets
 /// something, clv must take it, and it must give the same options and the same keymaps as no
@@ -1015,6 +1068,10 @@ fn view(args: &[String], backends: &'static [&'static dyn Backend]) -> Result<()
     // The config is read before anything is shown, when clv prints too: whatever is wrong with it
     // stops clv here.
     let config = config::Config::read(which(&typed)?, &catalog)?;
+    // What clv left out of the autosave file: said, and never a reason to stop.
+    for warning in &config.warnings {
+        note(&format!("warning: {warning}"));
+    }
     let options = configured(typed, &config)?;
     let keymaps = commands::Keymaps::bound(&settings, &config.keys).map_err(|(line, why)| config.wrong(line, &why))?;
     if options.has(PRINT_CONFIG) {
@@ -1137,9 +1194,17 @@ fn view(args: &[String], backends: &'static [&'static dyn Backend]) -> Result<()
     if paging {
         let tty = tty.as_ref().ok_or("--pager needs a terminal to read keys from")?;
         let said = said.or_else(|| instead.is_some().then(|| TEXT_INSTEAD_SHORT.to_owned()));
-        let later = pager::run(tty, shown, said, &terminal, zoom, first_id, &opener, first, keymaps, options.has(AUTO_RELOAD))?;
+        let (later, saved) = pager::run(tty, shown, said, &terminal, zoom, first_id, &opener, first, keymaps, options.has(AUTO_RELOAD))?;
         // Said once the screen is back: what the directories gone into left out.
         warn(&later, &[]);
+        // The pager quit, as the reader asked: what they set in it is saved.
+        if let Some(autosave) = &config.autosave {
+            let saving = changes(&saved, &config, &catalog, &settings, background)
+                .and_then(|changes| autosave::save(autosave, &changes, &catalog, &config.name));
+            if let Err(why) = saving {
+                note(&format!("warning: {why}"));
+            }
+        }
         return Ok(());
     }
     if let Some(why) = instead {

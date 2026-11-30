@@ -76,3 +76,43 @@ surprises, and what a later reader would want.
   the swap of `per-row` and `tile-width` taken away,
   `config_import_print_config_reads_back…`; `Parsed::type_in` not called,
   `config_import_a_width_that_yields…`.
+
+## `autosave-to`
+
+- `config.rs` reads `autosave-to` as a path or `false` (`AutosaveTo`), refuses `true`, and refuses it
+  in an imported file with `import` and the tables (`config::holds_no_option`). `Config::autosave`
+  is the file, and which import is it (`Autosave::imported`). Until task 4, clv saves only where the
+  config sets `autosave-to`.
+- "A file that the config imports other than the autosave file": an import that is the same file as
+  `autosave-to` (`config::same_file`) is the autosave file, read leniently. So the only target to
+  refuse is the config itself. An import that names the autosave file under another path is the
+  autosave file too, not a second file.
+- The record of what the reader set (`pager.rs`'s `Record`): `asked` and `held`, by setting.
+  `Settings::laid` runs at the top of `Pager::relayout`, on every pass, with what the document on
+  screen is laid out at: a value asked holds once it is laid out at it. So `72]` then `q` in one read
+  never reaches it, and `q` while the layout runs leaves the old layout's values. A tile's layout
+  (a document still opening for a list) is not counted.
+- The list's zoom saved is `Settings::tiles`, set by `Nav::keep_tiles` and by `0.`, whichever list
+  it was in. For it, `read_after_autosave` counts `per-row` too, since a `per-row` below the line pins
+  a count that a saved `tile-width` could not win over.
+- `view::changes` computes the bases through `view::configured`, `view::asked` and `view::starting`,
+  on the config without the autosave file (`Config::without_autosave`) and no command line, with
+  this run's background. So the theme's `auto` is what it gave in this run.
+- `autosave::merged` keeps a line it leaves as the whole lines it spans in the old file, from the
+  line of the key to the line where the value ends, a trailing comment too. It drops arrays of
+  tables as well as tables. A line of an option that a config may not set (`password`) is kept with
+  the unknown names, at the end: some build may take it, and the lenient read warns of it.
+- The messages at quit (a file that is the reader's, a write that failed, a text too large) go out
+  through `note` as warnings, after the pager's own. `ctrl-c` and Esc quit as `q` does, so they save
+  with no code of their own; a terminal that closes kills clv by its hang-up, or ends the pager on
+  an error, and neither saves. The test of `--no-config` has no fix to revert either: `Which::None`
+  reads no config, so there is no autosave file.
+- Seen failing, each with its fix reverted: the unknown names not kept and the `import` lines not
+  dropped (`autosave::` unit and property tests), the size check (`the_file_is_written…`), a value
+  at its base written rather than removed (`autosave_d_then_q…`), a width held at once
+  (`autosave_a_width…`), the save taken out (`autosave_ctrl_c…`), `read_after_autosave` always
+  false (`autosave_an_option_pinned…`), the check of the first line (`autosave_keeps…`), the list's
+  zoom not recorded (`autosave_a_lists_dot…`), `R` not recorded (`autosave_r_saves…`), and the
+  config itself and the lenient read (`autosave_to_naming…`). A failing property test wrote
+  `proptest-regressions/view/autosave.txt` during a revert, which was removed: it records only
+  the reverted code's failure.
