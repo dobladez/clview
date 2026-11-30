@@ -237,8 +237,9 @@ file that the config's `autosave-to` line names, when the pager quits
   default imports a file. The tests' shared config home holds `autosave-to = false`
   (`tests/it/bin.rs`'s `shared_config_home`), so that no test saves there for the next.
 - **Reading it.** `Config::autosave_at` joins the path to the config's directory, and refuses one
-  that is the config itself (`config::same_file`: the device and the inode where both are there,
-  else the path made absolute). `Config::read_imports` reads an import that is the same file
+  that is the config itself (`config::same_file`: each path followed through its links first, by
+  `config::target`, then the device and the inode where both are there, else the place, its
+  directory resolved). So a link that leads to a config not made yet is that config. `Config::read_imports` reads an import that is the same file
   with `config::leniently`, an option at a time: what it can't read goes to `Config::warnings`,
   which `view` says on stderr, and the rest is read; of `pager` and `no-pager` both on, the later.
   It marks its last place (`Autosave::imported`), which what is read after it wins over, and every
@@ -250,7 +251,8 @@ file that the config's `autosave-to` line names, when the pager quits
   document on screen is laid out at it (`Settings::laid`, from `Pager::relayout` and as soon as a
   new layout is put on screen, before the next key), and
   `Settings::put_back` takes back what a failed layout did not hold. `Nav::width_gives_way` leaves
-  the record. `Settings::tiles` is the list's zoom that a key set last (`Nav::keep_tiles`, `0.`),
+  the record. `Settings::tiles` is the list's zoom that a key set last: set by `Nav::zoom_to` at
+  once, a count as the width the last draw's window gives it, and again by `Nav::keep_tiles` as drawn,
   and `Settings::auto_turned` says that `R` turned auto-reload. `pager::run` returns them as a
   `pager::Saved`, only when the pager quits as asked: an error returns no record.
 - **What it saves.** `view::changes` works out each value's base: the config without the
@@ -263,9 +265,9 @@ file that the config's `autosave-to` line names, when the pager quits
   is `autosave::FIRST`, and merges (`autosave::merged`, pure): the options in the order of the
   catalog, a line this run leaves alone as it was, the lines whose names this build does not know
   at the end, and no `import`, `autosave-to` or table. A text past `config::MAX_SIZE` is not
-  written. A symbolic link is never replaced: `autosave::target` follows the last part of the path,
+  written. A symbolic link is never replaced: `config::target` follows the last part of the path,
   link by link (at most `MAX_LINKS`, 40), to the file it leads to, which is read, checked and
-  written. `autosave::write` writes `.<name>-<pid>-<n>` beside that file with `create_new`, renames
+  written; a file that is the config, by a link come since clv started, is not. `autosave::write` writes `.<name>-<pid>-<n>` beside that file with `create_new`, renames
   it over the file, and removes it on a failure only when it made it. With nothing changed, the
   file is not touched.
 

@@ -510,6 +510,9 @@ struct Nav {
     /// In a list, whether a zoom key set a count since the last draw: the draw keeps the width it
     /// gives the tiles from then on ([`Nav::keep_tiles`]), so a resize keeps their size.
     retile: bool,
+    /// From the last draw: the columns the pages or tiles went into, what a count a key sets in a
+    /// list makes the tiles' width ([`Nav::zoom_to`]).
+    window_cols: u16,
     /// From the last draw: pages to a row, rows of pages, and the most pages to a row the window
     /// takes. A zoom key sets the first two at once, so keys before the next draw step by them.
     per_row: u16,
@@ -998,6 +1001,7 @@ impl Nav {
             top: 0,
             zoom,
             retile: false,
+            window_cols: 0,
             // Until the first draw says how many it drew: as many as asked, so that a level made at a
             // count (a relayout's) is laid out and bounded in it from the start.
             per_row: if let Zoom::PerRow(n) = zoom { n.max(1) } else { 1 },
@@ -1642,10 +1646,18 @@ impl Nav {
         self.scroll = 0;
         self.per_row = if let Zoom::PerRow(n) = zoom { n.max(1) } else { 1 };
         self.grid_rows = 1;
-        // A list's count, set by a key, becomes the width it draws; `auto` stays `auto`.
+        // A list's count, set by a key, becomes the width it draws; `auto` stays `auto`. Saved as
+        // that width at once, as the last draw's window gives it: a quit before the next draw saves
+        // it too, and the draw keeps it again as it draws it ([`Nav::keep_tiles`]).
         self.retile = self.list && matches!(zoom, Zoom::PerRow(_));
-        if self.list && zoom == Zoom::Auto {
-            self.settings.tiles.set(Some(zoom));
+        match zoom {
+            Zoom::Auto if self.list => self.settings.tiles.set(Some(zoom)),
+            Zoom::PerRow(n) if self.list => {
+                let cols = self.window_cols;
+                let width = fit::per_row_cols(cols, n.clamp(1, fit::max_per_row(cols))).max(1);
+                self.settings.tiles.set(Some(Zoom::tiles(width)));
+            }
+            _ => {}
         }
     }
 
@@ -3046,6 +3058,7 @@ impl Pager<'_> {
             false => fit::grid(nav.zoom, nav.pages.len(), nav.at, |i| nav.pages.get(i).and_then(|p| page_size(source, *p)), area),
         };
         self.level.nav.grid(grid.per_row, grid.rows, grid.most);
+        self.level.nav.window_cols = area.cols;
         self.level.nav.keep_tiles(grid.cols);
         grid
     }

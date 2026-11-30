@@ -93,7 +93,11 @@ pub(super) fn save(autosave: &Autosave, changes: &[(&'static str, Change)], cata
     let shown = &autosave.shown;
     // Through a link, to the file it leads to: the link stays, as a reader who keeps the file in a
     // repository of dotfiles made it.
-    let path = target(&autosave.path).map_err(|e| format!("{shown}: can't follow its link ({})", e.kind()))?;
+    let path = config::target(&autosave.path).map_err(|e| format!("{shown}: can't follow its link ({})", e.kind()))?;
+    // Checked at startup too, but a link may have come since.
+    if config::same_file(&path, &autosave.config) {
+        return Err(format!("{shown}: not written: it leads to the config, which clv never writes"));
+    }
     let old = config::load(&path, false).map_err(|why| format!("{shown}: {why}: not written"))?;
     if old.as_deref().is_some_and(|old| old.lines().next() != Some(FIRST)) {
         return Err(format!("{shown}: not written: clv did not write it, so it is yours (its first line is not clv's)"));
@@ -105,29 +109,6 @@ pub(super) fn save(autosave: &Autosave, changes: &[(&'static str, Change)], cata
     write(&path, &text).map_err(|e| format!("{shown}: can't write it ({})", e.kind()))
 }
 
-/// The most links that [`target`] follows, one to the next: past them, a loop is likelier than a
-/// chain of the reader's.
-const MAX_LINKS: usize = 40;
-
-/// The file that `path` leads to, when it is a symbolic link, or a link to one, and so on: each
-/// link read where it is, a relative one from the link's own directory. Only the last part of each
-/// path is followed, so the file found is the one a read of `path` reaches. `path` itself where it is
-/// no link, or is not there. A link that leads nowhere leads to the path it names, where the file is
-/// made. Past [`MAX_LINKS`] links, the error.
-fn target(path: &Path) -> std::io::Result<std::path::PathBuf> {
-    let mut at = path.to_path_buf();
-    for _ in 0..MAX_LINKS {
-        match std::fs::symlink_metadata(&at) {
-            Ok(metadata) if metadata.file_type().is_symlink() => {
-                let to = std::fs::read_link(&at)?;
-                at = at.parent().map_or_else(|| to.clone(), |dir| dir.join(&to));
-            }
-            _ => return Ok(at),
-        }
-    }
-    Err(std::io::Error::other("too many links"))
-}
-
 /// The number of the next temporary file this process makes, for a name of its own.
 static NEXT: AtomicU64 = AtomicU64::new(0);
 
@@ -135,7 +116,7 @@ static NEXT: AtomicU64 = AtomicU64::new(0);
 /// `.<name>-<pid>-<n>`, made with `create_new`, then renamed over it, so that a reader of the file
 /// sees the old text or the new, never part of one. The new file is removed when the write fails,
 /// and only one that this call made. The directory is made when there is none. `path` is no link:
-/// [`save`] writes to the file a link leads to ([`target`]).
+/// [`save`] writes to the file a link leads to ([`config::target`]).
 pub(super) fn write(path: &Path, text: &str) -> std::io::Result<()> {
     let dir = path.parent().filter(|dir| !dir.as_os_str().is_empty()).unwrap_or(Path::new("."));
     std::fs::create_dir_all(dir)?;
@@ -155,6 +136,7 @@ mod tests {
     use super::*;
     use crate::args::{OptionSpec, Shape};
     use crate::source::Numbers;
+    use std::path::PathBuf;
 
     /// A catalog as a build's: a count, a theme, a width and a flag, and a password that a config
     /// may not set.
@@ -246,7 +228,8 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("clview-autosave-write-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         let path = dir.join("deep/a.toml");
-        let autosave = Autosave { shown: "a.toml".into(), path: path.clone(), imported: None, places: Vec::new() };
+        let autosave =
+            Autosave { shown: "a.toml".into(), path: path.clone(), imported: None, places: Vec::new(), config: PathBuf::from("/nonexistent/c.toml") };
         let theme = [("theme", Change::Write("\"dark\"".into()))];
         assert_eq!(save(&autosave, &[], &catalog(), "c.toml"), Ok(()));
         assert!(!path.exists(), "nothing changed: nothing written");
@@ -305,7 +288,13 @@ mod tests {
         std::fs::create_dir_all(dir.join("dotfiles")).unwrap();
         let (link, real) = (dir.join("auto.toml"), dir.join("dotfiles/auto.toml"));
         std::os::unix::fs::symlink("dotfiles/auto.toml", &link).unwrap();
-        let autosave = Autosave { shown: "auto.toml".into(), path: link.clone(), imported: None, places: Vec::new() };
+        let autosave = Autosave {
+            shown: "auto.toml".into(),
+            path: link.clone(),
+            imported: None,
+            places: Vec::new(),
+            config: PathBuf::from("/nonexistent/c.toml"),
+        };
         let theme = [("theme", Change::Write("\"dark\"".into()))];
         // A link that leads nowhere: the file is made where it leads.
         assert_eq!(save(&autosave, &theme, &catalog(), "c.toml"), Ok(()));
@@ -322,6 +311,16 @@ mod tests {
         std::fs::write(&real, "theme = \"light\"\n").unwrap();
         assert!(save(&autosave, &theme, &catalog(), "c.toml").is_err_and(|why| why.contains("not written")));
         assert_eq!(std::fs::read_to_string(&real).unwrap(), "theme = \"light\"\n");
+        // A link to the config, come since clv started, made or not: never written through.
+        let config = dir.join("config.toml");
+        let to_config = dir.join("to-config.toml");
+        std::os::unix::fs::symlink("config.toml", &to_config).unwrap();
+        let into = Autosave { path: to_config, config: config.clone(), ..autosave.clone() };
+        assert!(save(&into, &theme, &catalog(), "c.toml").is_err_and(|why| why.contains("it leads to the config")));
+        assert!(!config.exists(), "the config is never written");
+        std::fs::write(&config, "width = 72\n").unwrap();
+        assert!(save(&into, &theme, &catalog(), "c.toml").is_err_and(|why| why.contains("it leads to the config")));
+        assert_eq!(std::fs::read_to_string(&config).unwrap(), "width = 72\n");
         // A loop of links is no file to write.
         let (a, b) = (dir.join("a.toml"), dir.join("b.toml"));
         std::os::unix::fs::symlink(&b, &a).unwrap();
@@ -374,13 +373,23 @@ mod tests {
                     None => proptest::prop_assert!(now.is_empty(), "{}", text),
                 }
             }
-            if let Ok(table) = DeTable::parse(&old) {
-                let unknown = table.get_ref().iter().filter(|(key, value)| {
-                    let name = key.get_ref().as_ref();
-                    !["width", "theme", "per-row", "auto-reload"].contains(&name) && !config::holds_no_option(name, value.get_ref()) && !tables(value.get_ref())
-                });
-                for (key, _) in unknown {
-                    proptest::prop_assert!(names(&text).iter().any(|name| name == key.get_ref().as_ref()), "{} lost\n{}\n---\n{}", key.get_ref(), old, text);
+            if toml {
+                // Each line whose name this build does not know, as it was generated: its value and its
+                // comment too, a line of its own in the new text.
+                let unknown = |line: &str| {
+                    DeTable::parse(line).is_ok_and(|table| table.get_ref().iter().all(|(key, value)| {
+                        let name = key.get_ref().as_ref();
+                        !keys.contains(&name) && !config::holds_no_option(name, value.get_ref()) && !tables(value.get_ref())
+                    }))
+                };
+                let mut at = String::new();
+                for line in lines.iter().map(|(name, value, comment)| format!("{name} = {value}{}\n", comment.as_deref().map(|c| format!(" {c}")).unwrap_or_default())) {
+                    if unknown(&line) {
+                        at.clear();
+                        at.push('\n');
+                        at.push_str(&line);
+                        proptest::prop_assert!(format!("\n{text}").contains(&at), "{:?} not kept as written\n{}\n---\n{}", line, old, text);
+                    }
                 }
             }
         }

@@ -111,6 +111,9 @@ pub(super) struct Autosave {
     pub(super) path: PathBuf,
     pub(super) imported: Option<usize>,
     pub(super) places: Vec<usize>,
+    /// The config that saves to it, which clv never writes ([`super::autosave::save`] checks it
+    /// again at quit).
+    pub(super) config: PathBuf,
 }
 
 /// A file that a config imports: its path as `import` writes it, as a message names it, and as clv
@@ -177,19 +180,26 @@ impl Config {
                 None => return Ok(Self::default()),
             },
         };
-        let file = shown(&path, home.as_deref());
+        Self::read_at(&path, must, home.as_deref(), catalog)
+    }
+
+    /// The config at `path`, which `must` be there or else is one that sets nothing, with what it
+    /// imports and saves to, as [`Config::read`] reads it; messages name a file from `home`.
+    fn read_at(path: &Path, must: bool, home: Option<&Path>, catalog: &Catalog) -> Result<Self, String> {
+        let path = path.to_path_buf();
+        let file = shown(&path, home);
         // None there is a config that sets nothing, with the defaults of the two lines.
         let text = load(&path, must).map_err(|why| format!("{file}: {why}"))?.unwrap_or_default();
         let config = Self::parse(&text, catalog).map_err(|wrong| said(&file, &wrong))?;
         let name = path.file_name().map_or_else(|| file.clone(), |name| name.to_string_lossy().into_owned());
         let mut config = Self { file, name, ..config };
-        config.autosave = config.autosave_at(&path, home.as_deref())?;
+        config.autosave = config.autosave_at(&path, home)?;
         if config.import.is_none()
             && let Some(written) = config.saved_as()
         {
             config.import = Some(Import { paths: vec![written], line: 0 });
         }
-        config.read_imports(&path, home.as_deref(), catalog)?;
+        config.read_imports(&path, home, catalog)?;
         Ok(config)
     }
 
@@ -212,7 +222,7 @@ impl Config {
             let line = if let Some(AutosaveTo::Path(_, line)) = &self.autosave_to { Some(*line) } else { None };
             return Err(said(&self.file, &Wrong { line, why: format!("{AUTOSAVE_TO}: {written} is this config: name another file") }));
         }
-        Ok(Some(Autosave { shown: shown(&at, home), path: at, imported: None, places: Vec::new() }))
+        Ok(Some(Autosave { shown: shown(&at, home), path: at, imported: None, places: Vec::new(), config: path.to_path_buf() }))
     }
 
     /// The files that the config at `path` imports, read against `catalog`, their options put at
@@ -411,14 +421,51 @@ pub(super) fn leniently(text: &str, catalog: &Catalog, shown: &str) -> (Vec<Set>
     (sets, warnings)
 }
 
-/// Whether `a` and `b` name the same file: the same device and inode where both are there, and
-/// otherwise the same path, made absolute.
+/// Whether `a` and `b` name the same file: each followed through its links to the file it leads
+/// to ([`target`]), the same device and inode where both are there, and otherwise the same place,
+/// its directory as the system resolves it where that is there. So a link that leads nowhere is
+/// the file it names, made or not.
 pub(super) fn same_file(a: &Path, b: &Path) -> bool {
     use std::os::unix::fs::MetadataExt as _;
-    match (std::fs::metadata(a), std::fs::metadata(b)) {
+    let (a, b) = (target(a).unwrap_or_else(|_| a.to_path_buf()), target(b).unwrap_or_else(|_| b.to_path_buf()));
+    match (std::fs::metadata(&a), std::fs::metadata(&b)) {
         (Ok(a), Ok(b)) => a.dev() == b.dev() && a.ino() == b.ino(),
-        _ => whole(a) == whole(b),
+        _ => located(&a) == located(&b),
     }
+}
+
+/// Where `path` is, for [`same_file`] to compare a file that is not there: its directory as the
+/// system resolves it, `..` and links in it undone, and its name; or the path made absolute where
+/// the directory is not there either.
+fn located(path: &Path) -> PathBuf {
+    let dir = path.parent().filter(|dir| !dir.as_os_str().is_empty()).unwrap_or(Path::new("."));
+    match (std::fs::canonicalize(dir), path.file_name()) {
+        (Ok(dir), Some(name)) => dir.join(name),
+        _ => whole(path),
+    }
+}
+
+/// The most links that [`target`] follows, one to the next: past them, a loop is likelier than a
+/// chain of the reader's.
+const MAX_LINKS: usize = 40;
+
+/// The file that `path` leads to, when it is a symbolic link, or a link to one, and so on: each
+/// link read where it is, a relative one from the link's own directory. Only the last part of each
+/// path is followed, so the file found is the one a read of `path` reaches. `path` itself where it is
+/// no link, or is not there. A link that leads nowhere leads to the path it names, where the file is
+/// made. Past [`MAX_LINKS`] links, the error.
+pub(super) fn target(path: &Path) -> std::io::Result<PathBuf> {
+    let mut at = path.to_path_buf();
+    for _ in 0..MAX_LINKS {
+        match std::fs::symlink_metadata(&at) {
+            Ok(metadata) if metadata.file_type().is_symlink() => {
+                let to = std::fs::read_link(&at)?;
+                at = at.parent().map_or_else(|| to.clone(), |dir| dir.join(&to));
+            }
+            _ => return Ok(at),
+        }
+    }
+    Err(std::io::Error::other("too many links"))
 }
 
 /// The paths of an `import` line's `value`: an array of strings, at most [`MAX_IMPORTS`] of them.
@@ -1554,7 +1601,13 @@ mod tests {
         let read = read_in(&dir).unwrap();
         assert_eq!(
             read.autosave,
-            Some(Autosave { shown: named(&dir, AUTOSAVE_FILE), path: dir.join(AUTOSAVE_FILE), imported: Some(0), places: vec![0] })
+            Some(Autosave {
+                shown: named(&dir, AUTOSAVE_FILE),
+                path: dir.join(AUTOSAVE_FILE),
+                imported: Some(0),
+                places: vec![0],
+                config: dir.join("config.toml")
+            })
         );
         assert_eq!(read.import.as_ref().map(|import| import.paths.clone()), Some(vec![AUTOSAVE_FILE.to_owned()]));
         assert_eq!((options(&read).value("--width"), read.autosave_to.clone()), (Some("80"), None), "the saved value wins");
@@ -1572,6 +1625,22 @@ mod tests {
         let why = Config::read(Which::File(own.join(AUTOSAVE_FILE).to_str().unwrap()), &catalog()).unwrap_err();
         assert_eq!(why, format!("{}: autosave-to: config-autosave.toml is this config: name another file", named(&own, AUTOSAVE_FILE)));
         let _ = (std::fs::remove_dir_all(&dir), std::fs::remove_dir_all(&own));
+    }
+
+    /// A link where the autosave file goes that leads to the config, not made yet, is the config:
+    /// refused when clv starts. A link that leads to a file not made yet is that file: an import of
+    /// it is the autosave file.
+    #[test]
+    fn a_link_to_the_config_is_the_config_and_an_import_of_a_links_target_is_the_autosave_file() {
+        let dir = dir_of("import-link", &[]);
+        std::os::unix::fs::symlink("config.toml", dir.join(AUTOSAVE_FILE)).unwrap();
+        let why = Config::read_at(&dir.join("config.toml"), false, None, &catalog()).unwrap_err();
+        assert_eq!(why, format!("{}: autosave-to: config-autosave.toml is this config: name another file", dir.join("config.toml").display()));
+        let other = dir_of("import-link-target", &[("config.toml", "import = [\"real.toml\"]\nautosave-to = \"a.toml\"\n")]);
+        std::os::unix::fs::symlink("real.toml", other.join("a.toml")).unwrap();
+        let read = read_in(&other).unwrap();
+        assert_eq!(read.autosave.map(|autosave| autosave.imported), Some(Some(0)));
+        let _ = (std::fs::remove_dir_all(&dir), std::fs::remove_dir_all(&other));
     }
 
     /// The autosave file imported twice: what is read after its last place wins over it, and every

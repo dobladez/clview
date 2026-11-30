@@ -5851,6 +5851,12 @@ fn autosave_a_lists_dot_writes_tile_width() {
     assert!(view.finish().success());
     // Two to a row in 100 columns, a gap of 2 between: 49 columns each.
     assert_eq!(autosaved(&auto), Some(vec!["tile-width = 49".to_owned()]));
+    // `.` and `q` read at once, with no draw between them: one to a row, 100 columns, saved.
+    let mut view = Session::start_on(KITTY, &dir, &["--protocol", "kitty", "--config", &config], 100, 40);
+    view.wait_until("the list", |t| bar(t).contains(" 1/3 · 2 per row "));
+    view.press(".q");
+    assert!(view.finish().success());
+    assert_eq!(autosaved(&auto), Some(vec!["tile-width = 100".to_owned()]));
 }
 
 /// `R` then `q` saves `auto-reload = true`, and the next run reloads by itself; `R` then `q` there
@@ -5901,6 +5907,8 @@ fn autosave_no_config_writes_nothing() {
         view.press("q");
         assert!(view.finish().success());
         assert_eq!(auto.exists(), written, "{args:?}");
+        // Nor the default's file, which this config saves to no more than `--no-config` does.
+        assert!(!home.join("clv/config-autosave.toml").exists(), "{args:?}");
     }
 }
 

@@ -199,3 +199,25 @@ surprises, and what a later reader would want.
    `--print-config`'s comment. Seen failing with the lenient read dropping `per-row` silently.
 10. The test of a terminal that closes waits until `clv` itself is gone (`descendants_running`, then
     `ps -p`), not script(1). It is a change to the test alone, with nothing in clv to revert.
+
+## Codex review, round 2
+
+1. A link where the autosave file goes, that leads to a config not made yet, passed the check at
+   startup: `config::same_file` compared the paths as written when a file was missing. It now
+   follows each path through its links (`config::target`, moved here from `autosave.rs`) and
+   compares a missing file by its place, its directory resolved by the system (`config::located`).
+   So an import of a link's target is the autosave file too. `autosave::save` checks again at quit
+   that the file it would write is not the config (`Autosave::config`), for a link come since.
+   `Config::read_at` is `Config::read` past the choice of the file, for a test to give a config's
+   path that is not there. Seen failing with the links not followed
+   (`a_link_to_the_config_is_the_config…`) and with the check at quit taken out
+   (`a_link_is_kept_and_the_file_it_leads_to_written`).
+2. `.` and `q` in one read: the count changed, and the quit came before the draw that keeps the
+   width. `Nav::zoom_to` now records the width at once, as the last draw's window gives it
+   (`Nav::window_cols`), and `Nav::keep_tiles` records it again as drawn. `.q` written at once to the
+   pseudo-terminal saves `tile-width = 100`; seen failing (the file kept 49) with the record taken out.
+3. The `--no-config` test also checks that the default `config-autosave.toml` is not written. It is a
+   change to the test alone.
+4. The property test compares each generated line whose name this build does not know, its value
+   and comment too, with a line of the new text. Seen failing with the merge taking the space out
+   before a kept line's comment, which the old check, by the names alone, let through.

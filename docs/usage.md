@@ -207,7 +207,8 @@ the directory. With no `HOME` and no `XDG_CONFIG_HOME`, there is no such place, 
 nothing. `--no-config` imports nothing and saves nothing.
 
 A relative path starts from the directory of the config, as `import`'s do. `autosave-to = false`
-saves nothing. clv refuses an `autosave-to` that names the config itself. clv never edits the
+saves nothing. clv refuses an `autosave-to` that names the config itself, or a link that leads
+to it, made or not. clv never edits the
 config: it writes this file only. A config that saves to a file that it does not import still
 writes it, and `--print-config` says on stderr that the file is not read.
 
