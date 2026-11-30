@@ -123,7 +123,7 @@ struct Alive(&'static AtomicUsize);
 impl Alive {
     /// A place among `alive`, if fewer than `most` are taken.
     fn take(alive: &'static AtomicUsize, most: usize) -> Result<Self, Died> {
-        alive.fetch_update(Ordering::AcqRel, Ordering::Acquire, |n| (n < most).then(|| n.saturating_add(1))).map_err(|_| Died::TooMany)?;
+        alive.try_update(Ordering::AcqRel, Ordering::Acquire, |n| (n < most).then(|| n.saturating_add(1))).map_err(|_| Died::TooMany)?;
         Ok(Self(alive))
     }
 }

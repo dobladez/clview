@@ -407,8 +407,9 @@ fn placed(frame: Frame, width: u32, height: u32, behind: Behind) -> Frame {
 
 /// `from`, premultiplied pixels, drawn over `under`, as many opaque ones, which stay opaque.
 fn over(under: &mut [u8], from: &[u8]) {
-    for (under, pixel) in under.chunks_exact_mut(4).zip(from.chunks_exact(4)) {
-        let &[red, green, blue, alpha] = pixel else { continue };
+    // A part pixel at either end is left as it is, as `chunks_exact` left it.
+    for (under, pixel) in under.as_chunks_mut::<4>().0.iter_mut().zip(from.as_chunks::<4>().0) {
+        let [red, green, blue, alpha] = *pixel;
         let clear = 255 - u16::from(alpha);
         for (under, ink) in under.iter_mut().zip([red, green, blue]) {
             // At most 255 × 255 + 127, within a `u16`; and a pixel that isn't premultiplied, its ink

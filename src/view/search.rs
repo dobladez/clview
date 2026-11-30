@@ -315,7 +315,7 @@ pub(super) fn tint(rgba: &mut [u8], width: u32, height: u32, scale: (f32, f32), 
         if !any {
             continue;
         }
-        for (pixel, mark) in row.chunks_exact_mut(4).zip(row_marks.iter_mut()) {
+        for (pixel, mark) in row.as_chunks_mut::<4>().0.iter_mut().zip(row_marks.iter_mut()) {
             if *mark != 0 {
                 tinted(pixel, *mark == 2);
                 *mark = 0;

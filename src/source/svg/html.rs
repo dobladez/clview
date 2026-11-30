@@ -890,7 +890,7 @@ impl DataOnly {
         let bytes = data_url(data)?;
         // Counted in its total only when taken.
         let take = |total: &AtomicU64, size: u64, each: u64, all: u64| {
-            size <= each && total.fetch_update(Ordering::Relaxed, Ordering::Relaxed, |t| t.checked_add(size).filter(|n| *n <= all)).is_ok()
+            size <= each && total.try_update(Ordering::Relaxed, Ordering::Relaxed, |t| t.checked_add(size).filter(|n| *n <= all)).is_ok()
         };
         if let Some(size) = font_size(&bytes) {
             return take(&self.fonts, size, MAX_FONT, MAX_FONTS).then_some(bytes);
