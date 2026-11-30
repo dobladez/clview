@@ -273,3 +273,17 @@ the run without a save, and the test checks only that.
   `autosave_a_width_that_gives_way_to_a_count_leaves_the_file` (the user's case, `1.` then `2.`, and a
   config's `width = 72` giving `width = "window"`); `autosave_a_width_is_saved_once_it_is_laid_out`'s
   `72]` then `3.` now removes the width. All three failed with the record taken out.
+
+## The last boxes
+
+- The user ran the manual checks in kitty on 2026-11-30, and confirmed them: task 1's
+  (`--tile-width 30`, the window widened: more tiles to a row, each as wide), and the three of
+  Done. The optional one of the width that gives way was not reported on. They had no further
+  discoveries to record.
+- The gates: the two lints of rustc 1.100 that refused code outside this spec are fixed in their own
+  commit, `368a17c` (`fetch_update` to `try_update`, stable since 1.95, the `rust-version`;
+  `chunks_exact` to `as_chunks`, stable since 1.88). `cargo clippy --all-targets -j 2 -- -D warnings`
+  now passes with no `-A`, with `cargo fmt --check` and `cargo test -j 2` (718 unit, 13 docs,
+  377 integration).
+- Every box of Tasks and Done is ticked. The status stays `Implementing` until the owner confirms
+  `Done`.

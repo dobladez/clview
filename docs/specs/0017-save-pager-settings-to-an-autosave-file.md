@@ -403,7 +403,7 @@ saves a list's zoom as a `tile-width`, so a list in a bigger window next time sh
 
 ## Tasks
 
-- [ ] **`tile-width`** — the option, a list's zoom apart from a file's in `view`, `fit::tiles`
+- [x] **`tile-width`** — the option, a list's zoom apart from a file's in `view`, `fit::tiles`
   from a width, a list's keys switching it to the width drawn, nested lists inheriting it, a
   resize keeping it, printing a list by it, and `tile-width` against `per-row`. Usage's Options
   and Several files, architecture's Zoom and the grid, the changelog, and an ADR: a list's tiles
@@ -463,17 +463,17 @@ saves a list's zoom as a `tile-width`, so a list in a bigger window next time sh
 
 ## Done
 
-- [ ] The quality gates in [`CONTRIBUTING.md`](../../CONTRIBUTING.md#quality-gates) pass.
+- [x] The quality gates in [`CONTRIBUTING.md`](../../CONTRIBUTING.md#quality-gates) pass.
 - [x] Tests added, each seen failing without the change: the `fit::` property test of a width
   saved, the `config::` tests of `import`'s place, the `autosave::` property test, and the
   `tests/it` tests that the Tasks name.
-- [ ] Manual: in kitty, with a config from `--generate-config`, open a Markdown file, press `D`
+- [x] Manual: in kitty, with a config from `--generate-config`, open a Markdown file, press `D`
   and `]` twice, and `q`. `config-autosave.toml` holds `theme` and `width`. `clv` on the file
   again shows dark paper at that width. `--print-config` shows both, each with a comment that names
   the file.
-- [ ] Manual: in kitty, with no config, press `D` on a Markdown file and `q`:
+- [x] Manual: in kitty, with no config, press `D` on a Markdown file and `q`:
   `~/.config/clv/config-autosave.toml` is there, starts with clv's comment, and holds `theme`.
-- [ ] Manual: in kitty, open a directory of pictures in a window of 120 columns: four tiles to a
+- [x] Manual: in kitty, open a directory of pictures in a window of 120 columns: four tiles to a
   row. Press `.` once (three to a row, 38 columns each), and `q`. Open it again in a window of 240
   columns: six to a row, each 38 columns wide.
 - [x] The docs say what shipped ([When a spec is Done](README.md#when-a-spec-is-done)), the two
