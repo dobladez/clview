@@ -1280,10 +1280,11 @@ What the pager can do is apart from the keys that do it, as in Emacs
   backend, because a name that two backends declare is one setting. A setting on the zoom keys
   (`Keys::Zoom`) has none of its own: `zoom-in` and `zoom-out` hand over to it where it applies
   (`Nav::zoom_setting`, [Settings](#settings)). Each command says what it makes of the number typed
-  before it (`Command::count`: `Taken`, `Dropped`, or `Left` typed for the key that takes it), where
+  before it (`Command::count`: `Taken`, `Dropped`, or `Left`), where
   it means something (`Command::applies`: a file's pages, a list, or both, a `Mode`), and has its line
   in `?` (`Line`, in `PAGE_LINES`, `LIST_LINES`, `BACK_LINES`, `QUIT_LINES`), which two commands that
-  go together share, as down and up do.
+  go together share, as down and up do. `Nav::run` drops the number once any command has run, used
+  or not, so it never waits for a key further on; only `Step::Again` keeps it, for the run again.
 - **The keymaps.** A `Keymap` binds keys to commands, one for a file's pages and one for a list
   (`Keymaps`), built once a run, before any file opens: the viewer's
   defaults first (`PAGES`, `LIST`), then the keys each setting suggests (`Setting::keys`), in both

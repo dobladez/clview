@@ -111,12 +111,13 @@ pub(super) enum Turn {
 /// its signature, its line in `?` saying what it does with one and without.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Count {
-    /// Nothing: the number stays typed, for the key that takes it.
+    /// Nothing: the command runs as if none was typed, and the number goes once it has run.
     Left,
-    /// Nothing, and the number is dropped.
+    /// Nothing, and the number is dropped before it runs: a search or a filter typed after it has
+    /// none in it.
     Dropped,
     /// It takes it, where it has a use for one: `go-to` everywhere, `next` with a search kept, the
-    /// zoom on a document whose font size it sets. Where it has none, the number stays typed.
+    /// zoom on a document whose font size it sets. Where it has none, the number goes all the same.
     Taken,
 }
 

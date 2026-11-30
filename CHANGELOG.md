@@ -62,6 +62,12 @@ works today. A version's section becomes the notes of its
 - `?`, `--help` and the manual say what a margin is: the least space between the text and the
   window's edge or the next column. Before this release, they said only "side margins".
 
+
+### Fixed
+
+- A number typed before a key that has no use for it is dropped. Before this release it waited for
+  a later key, and took the digits typed after it: `2`, then `D`, then `0` and `]` set the width to
+  20.
 ## 0.6.0 (2026-11-20)
 
 ### Added

@@ -550,6 +550,9 @@ and does what it does.
 A file that has a place for its contents, a [book](#books), says the key that goes there the same
 way when it opens: `Contents: T`, on the whole status line, for a second.
 
+A number is for the next key only. A key that has no use for it drops it: `20D]` turns the theme
+and steps the width from where it is, and `2D0]` is not `20]`. Esc drops a number too.
+
 While you type a number, the status line says only the number and the keys that take it on this
 file: `7: g page · . per row` on a PDF, and `· n p match` after them with a search kept; on a Markdown
 or HTML file the settings with numbers too, by

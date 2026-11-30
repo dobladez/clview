@@ -1223,8 +1223,19 @@ impl Nav {
     }
 
     /// Do `command`, whichever key asked: what it does with the number typed before it and without
-    /// is the command's ([`Command::count`]). One that means nothing here does nothing.
+    /// is the command's ([`Command::count`]). One that means nothing here does nothing. A number it
+    /// had no use for goes with it: it never waits for a key further on, nor joins digits typed after
+    /// it. Only a command to be run again ([`Step::Again`]) keeps it, for that run.
     fn run(&mut self, command: Command) -> Step {
+        let step = self.run_command(command);
+        if !matches!(step, Step::Again(_)) {
+            self.typed.clear();
+        }
+        step
+    }
+
+    /// [`Nav::run`], but for what is left of the number typed.
+    fn run_command(&mut self, command: Command) -> Step {
         if !command.applies(self.mode()) {
             return Step::Continue;
         }
@@ -4734,7 +4745,7 @@ mod tests {
         assert!(nav.help_lines().contains(&("D".into(), "pale or deep".into())), "its line in `?` as it is: {:?}", nav.help_lines());
         let mut nav = declaring(reader(0, 12, 40, 40), true);
         press(&mut nav, &[Key::Char('4'), Key::Char('D')]);
-        assert_eq!((nav.typed.as_str(), shade(&nav)), ("4", Some(Value::Named("deep"))), "the number is still there");
+        assert_eq!((nav.typed.as_str(), shade(&nav)), ("", Some(Value::Named("deep"))), "the number goes with the key");
         // Shared: a level opened from this one, and this one gone back to, have the same.
         let other = Nav { has: vec![SHADE.name], settings: nav.settings.clone(), ..reader(0, 3, 40, 40) };
         assert_eq!(shade(&other), Some(Value::Named("deep")));
@@ -4797,6 +4808,40 @@ mod tests {
     /// typed width the last key wins: a count sets `width` back to `window`, a width key sets the count
     /// back to `auto` first and is pressed again once the bounds are asked again; `0.` and `0]` change
     /// only their own. In a list, with `--pages` and on a PDF, the count is the zoom alone.
+    /// A number typed goes with the next command, whether or not it takes it: it never waits for a
+    /// key further on, nor joins digits typed after it. The commands that take one still do, and a
+    /// command run again keeps it for that run.
+    #[test]
+    fn a_number_typed_goes_with_the_next_command() {
+        let pressed = |keys: &str| {
+            let mut nav = declaring_both(reader(0, 30, 40, 40), &["shade", "width"]);
+            nav.grid(1, 1, 8);
+            for key in keys.chars() {
+                if let Step::Again(command) = nav.key(Key::Char(key)) {
+                    nav.run(command);
+                }
+            }
+            nav
+        };
+        // `]` steps from `window` where it sits (83), whatever was typed before the key between.
+        for keys in ["20D]", "20j]"] {
+            let nav = pressed(keys);
+            assert_eq!((width(&nav).0, nav.typed.as_str()), (Some(Value::Number(84)), ""), "{keys}");
+        }
+        // `0]` alone, after `D` took the `2` away: the window's width, as it was.
+        assert_eq!(width(&pressed("2D0]")).0, None);
+        // `n` with no search turns a screen, without the number, and `72` after it is 72, not 572.
+        let next = pressed("5n72]");
+        assert_eq!((next.at, width(&next).0), (1, Some(Value::Number(72))));
+        // Taken where it has a use: a width, a count to a row, a page.
+        assert_eq!(width(&pressed("72]")).0, Some(Value::Number(72)));
+        assert_eq!(pressed("3.").zoom, Zoom::PerRow(3));
+        assert_eq!(pressed("12g").at, 11);
+        // Run again after the count goes back to `auto`: the number waits for that run alone.
+        let columns = pressed("3.72]");
+        assert_eq!((width(&columns).0, columns.zoom, columns.typed.as_str()), (Some(Value::Number(72)), Zoom::Auto, ""));
+    }
+
     /// A width that gives way to a count is the reader's, as the last key wins: its default is asked,
     /// and holds once the count is laid out, so the save follows what is on screen. Quit before
     /// that, the width that held before is what held.
@@ -5266,11 +5311,11 @@ mod tests {
         press(&mut nav, &[Key::Char('9'); 12]);
         press(&mut nav, &[Key::Char(']')]);
         assert_eq!((width(&nav).0, nav.typed.as_str()), (Some(Value::Number(200)), ""), "as long as can be typed");
-        // Before a setting without numbers, the count stays, and goes to a page after.
+        // Before a setting without numbers, the count goes with it: `g` after it goes to the first page.
         press(&mut nav, &[Key::Char('3'), Key::Char('D')]);
-        assert_eq!(nav.typed, "3");
+        assert_eq!(nav.typed, "");
         press(&mut nav, &[Key::Char('g')]);
-        assert_eq!((page(&nav), width(&nav).0), (2, Some(Value::Number(200))));
+        assert_eq!((page(&nav), width(&nav).0), (0, Some(Value::Number(200))));
         press(&mut nav, &[Key::Char('5'), Key::Enter]);
         assert_eq!(page(&nav), 4, "Enter too");
         // On what hasn't the setting, the count is used up all the same, and nothing changes.
@@ -5801,9 +5846,9 @@ mod tests {
         assert_eq!((nav.zoom, nav.message.as_deref()), (Zoom::PerRow(5), Some("fully zoomed out")));
         press(&mut nav, &chars("0."));
         assert_eq!(nav.zoom, Zoom::Auto);
-        // A number before `+` stays a tile's number, as it was.
+        // A number before `+`, which has no use for it in a list, goes with it.
         press(&mut nav, &chars("4+"));
-        assert_eq!(nav.typed, "4");
+        assert_eq!(nav.typed, "");
     }
 
     #[test]
@@ -5864,7 +5909,7 @@ mod tests {
         assert_eq!(press(&mut nav, &[Key::Backspace]), Step::Back);
         // `u` is a screen up, a number typed or not: it goes back nowhere.
         assert_eq!((press(&mut nav, &[Key::Char('u')]), page(&nav)), (Step::Continue, 3));
-        assert_eq!((press(&mut nav, &[Key::Char('4'), Key::Char('u')]), page(&nav), nav.typed.as_str()), (Step::Continue, 3, "4"));
+        assert_eq!((press(&mut nav, &[Key::Char('4'), Key::Char('u')]), page(&nav), nav.typed.as_str()), (Step::Continue, 3, ""));
         // Long numbers stop growing and simply name no page.
         let mut nav = reader(0, 12, 40, 40);
         press(&mut nav, &[Key::Char('9'); 30]);
