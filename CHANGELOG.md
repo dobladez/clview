@@ -6,68 +6,53 @@ works today. A version's section becomes the notes of its
 
 ## Unreleased
 
+## 0.7.0 (2026-11-30)
+
 ### Added
 
-- clv reads a config file when it starts: `$XDG_CONFIG_HOME/clv/config.toml`, or
-  `~/.config/clv/config.toml`, on macOS too. The file is TOML, and it sets options by their names
-  without the dashes: `per-row = "width"`, `theme = "dark"`, `width = 72`. An option on the command
-  line wins over the config. `--config FILE` reads another file, and `--no-config` reads none.
-  When the config is wrong, clv stops and names the file, the line and the problem.
-- The config binds keys to commands by name, under `[keys]`, or under `[keys.pages]` and
-  `[keys.list]` for one keymap: `ctrl-d = "screen-down"`, `x = "none"`. `?`, the status line and
-  the messages show the keys as you bound them. A number before `enter` and `ctrl-c` stay as
-  they are. The manual lists the commands.
-- `clv --generate-config` writes a config to start from, with each setting commented out: each
-  option with its default, and every key with its command. A key that a file's pages and a list
-  bind alike is there once, under `[keys]`. It never writes over a file.
-  `clv --print-config` prints the config in effect, from the file and the command line.
-- When the file shown changes on disk, the status line says `changed on disk, r reloads` in black
-  on yellow, or `gone from disk` when the file is deleted. `r` reads the file again and keeps your
-  place. Before, `r` only rendered the old pages again. When a document is laid out again for a new
-  width, font size, margin or window, `clv` first reads the file again if it changed.
-- A list warns the same way when a file is added to its directory, removed or renamed, or when the
-  file of a tile on screen changes. With `-r`, the subdirectories count too. `r` then makes the list
-  again: new files show, removed ones go, and only the files that changed are read again. The tile
-  you are on, the filter and the zoom stay.
-- Auto-reload: `R`, or `--auto-reload` (`auto-reload = true` in the config), reloads a file or
-  makes a list again by itself when it changes on disk, once the writes pause. The status line says
-  `auto` while it is on, and `reloaded` after a reload.
-- `--tile-width 30` (`tile-width = 30` in the config) gives a list's tiles a width in columns: a
-  wider window shows more tiles to a row, up to 8, not bigger ones. After `+`, `-`, `,` or `.` in a
-  list, the list keeps the width of its tiles when the window changes size.
-- `import = ["extra.toml"]` in the config reads other config files at its place: an option above
-  the line gives way to the files, and an option below it wins over them. `--print-config` prints
-  the options above and below the line, and says which file set a value.
-- clv saves the settings that you change in the pager, when you quit, to `config-autosave.toml`
-  beside the config, and reads them back the next time. The theme, a document's width, font and
-  margin, a list's tile width and auto-reload are saved. clv writes only what differs from the
-  config, and never edits the config itself. A config that leaves out the two lines saves too, as
-  does no config at all: `autosave-to = false` in the config turns it off. An option written below
-  the config's `import` line wins over the saved value. `--generate-config` writes both lines,
-  commented out.
+- clv reads a config file when it starts: `~/.config/clv/config.toml`, or the one under
+  `$XDG_CONFIG_HOME`, on macOS too. The config sets options by their names: `per-row = "width"`,
+  `theme = "dark"`. An option on the command line wins over the config, and `--no-config` reads
+  none. When the config is wrong, clv stops and names the file, the line and the problem.
+- The config binds keys to commands by name, under `[keys]`: `ctrl-d = "screen-down"`. `?`, the
+  status line and the messages show the keys as you bound them. The manual lists the commands.
+- A config can read other config files with `import`. An option above the `import` line gives way
+  to those files, and an option below it wins over them.
+- `clv --generate-config` writes a config to start from, with each setting commented out.
+  `clv --print-config` prints the config in effect, and says which file set each value.
+- clv saves the settings that you change in the pager when you quit, and reads them back the next
+  time: the theme, a document's width, font and margin, a list's tile width and auto-reload. clv
+  writes them to `config-autosave.toml`, beside the config, and never edits the config itself.
+  `autosave-to = false` in the config turns this off.
+- When the file shown changes on disk, the status line says `changed on disk, r reloads`, or
+  `gone from disk`. `r` reads the file again and keeps your place. Before this release, `r` only
+  rendered the old pages again.
+- A list warns the same way when a file is added to its directory, removed or renamed, or when a
+  file on screen changes. `r` then makes the list again, and keeps your tile, the filter and the
+  zoom.
+- `R`, or `--auto-reload`, reloads a file or a list by itself when it changes on disk. The status
+  line says `auto` while auto-reload is on.
+- `--tile-width 30` gives a list's tiles a width in columns. A wider window then shows more tiles in
+  a row, not bigger tiles. After `+`, `-`, `,` or `.`, a list keeps the width of its tiles when
+  the window changes size.
 
 ### Changed
 
-- A list of ebooks shows its tiles sooner. For a book's tile, clv lays out only the first page,
-  and it lays out the whole book when you open it. Before this release, clv laid out every book
-  whole for its tile.
-- A list of PDFs shows its tiles sooner. For a PDF's tile, clv reads only the page sizes, and it
-  opens the whole file when you open the PDF. So a tile does not show the comments and forms that
-  clv draws for a PDF itself.
-- A value that `--per-row`, `--protocol` or `--compression` does not take gets the same form of
-  message as a setting's: `--per-row: expected auto, width or 1–8, got 9`.
-- `?` and the status line write a key in lower case: `ctrl-v`, `alt-v`, `enter`, `esc`,
-  `backspace`, `pageup`, `pagedown`, `home` and `end`. Before this release, they wrote `Ctrl-V`,
-  `Enter` and `PageDown`. The arrows stay `↑ ↓ ← →`.
+- A list of ebooks or PDFs shows its tiles sooner. clv reads only what a tile shows, and reads the
+  whole file when you open it. So a PDF's tile does not show the comments and forms that clv draws
+  for a PDF itself.
+- A wrong value for `--per-row`, `--protocol` or `--compression` gets the same form of message as
+  a wrong setting: `--per-row: expected auto, width or 1–8, got 9`.
+- `?` and the status line write a key in lower case: `ctrl-v`, `enter`, `pagedown`. Before this
+  release, they wrote `Ctrl-V`, `Enter` and `PageDown`.
 - `?`, `--help` and the manual say what a margin is: the least space between the text and the
-  window's edge or the next column. Before this release, they said only "side margins".
-
+  window's edge or the next column.
 
 ### Fixed
 
-- A number typed before a key that has no use for it is dropped. Before this release it waited for
-  a later key, and took the digits typed after it: `2`, then `D`, then `0` and `]` set the width to
-  20.
+- clv drops a number typed before a key that does not use it. Before this release, the number
+  waited for a later key: `2`, then `D`, then `0` and `]` set the width to 20.
+
 ## 0.6.0 (2026-11-20)
 
 ### Added
