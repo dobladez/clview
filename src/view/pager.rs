@@ -1606,6 +1606,9 @@ impl Nav {
         for setting in widths {
             if values.get(setting.name).is_some_and(|value| value != setting.default) {
                 changed |= values.set(setting.name, setting.default);
+                // The reader sees the width go: it is theirs, as the last key wins, and holds once
+                // the count is laid out, as a width's key does ([`Settings::asked`]).
+                self.settings.asked(setting, setting.default);
             }
         }
         if changed {
@@ -4794,6 +4797,34 @@ mod tests {
     /// typed width the last key wins: a count sets `width` back to `window`, a width key sets the count
     /// back to `auto` first and is pressed again once the bounds are asked again; `0.` and `0]` change
     /// only their own. In a list, with `--pages` and on a PDF, the count is the zoom alone.
+    /// A width that gives way to a count is the reader's, as the last key wins: its default is asked,
+    /// and holds once the count is laid out, so the save follows what is on screen. Quit before
+    /// that, the width that held before is what held.
+    #[test]
+    fn a_width_that_gives_way_is_asked_at_its_default_and_held_once_laid_out() {
+        let mut nav = declaring_both(reader(0, 20, 40, 40), &["width"]);
+        nav.grid(1, 1, 8);
+        for key in "72]".chars() {
+            nav.key(Key::Char(key));
+        }
+        let has = nav.has.clone();
+        nav.settings.laid(&has, nav.settings.values.get());
+        assert_eq!(nav.settings.saved().settings, [("width", Value::Number(72))], "72, laid out");
+        for key in "3.".chars() {
+            nav.key(Key::Char(key));
+        }
+        assert_eq!(width(&nav).0, Some(Value::Named("window")), "given way");
+        assert_eq!(nav.settings.set.borrow().asked, [("width", Value::Named("window"))]);
+        assert_eq!(nav.settings.saved().settings, [("width", Value::Number(72))], "not laid out yet: 72 is what held");
+        nav.settings.laid(&has, nav.settings.values.get());
+        assert_eq!(nav.settings.saved().settings, [("width", Value::Named("window"))], "laid out at the count: the window's");
+        // A count on a width already at its default records nothing.
+        let mut fresh = declaring_both(reader(0, 20, 40, 40), &["width"]);
+        fresh.grid(1, 1, 8);
+        fresh.key(Key::Char(','));
+        assert!(fresh.settings.set.borrow().asked.is_empty());
+    }
+
     #[test]
     fn on_a_reflowed_document_a_count_is_columns_and_the_last_key_wins() {
         let chars = |text: &str| text.chars().map(Key::Char).collect::<Vec<_>>();

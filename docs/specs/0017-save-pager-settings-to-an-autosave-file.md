@@ -112,9 +112,10 @@ saves a list's zoom as a `tile-width`, so a list in a bigger window next time sh
   later) that the reader set with that setting's own command in this run: `cycle-theme`,
   `increase-width`, a number and `]`, `+` and `-` on a document's font. clv saves the last value
   that such a command set and that held:
-  - A value that changes as a side effect is not the reader's. When a count to a row makes a
-    document's width give way (`Nav::width_gives_way`), clv still saves the width that the
-    reader set last, if any.
+  - A count to a row that makes a document's width give way (`Nav::width_gives_way`) sets the
+    width, as the last key wins: the reader sees it go. clv saves the width's default then, which
+    holds once the count is laid out, as any width does: the line goes where the config gives
+    `window`, and `width = "window"` is written over a config's number.
   - A value put back after a failed layout (`Pager::put_back`) did not hold. clv saves the value
     that the reader set before it, or nothing when there was none.
   - A setting whose effect is a new layout (`Effect::Relayout`: a width, a font, a margin) holds
@@ -310,7 +311,7 @@ saves a list's zoom as a `tile-width`, so a list in a bigger window next time sh
   of the `Set`.
 - `src/view/pager.rs`: `Settings` keeps, for each setting, the last value that its own command set
   (`Nav::turn`, the zoom keys on a font), apart from `changed`, which is a flag for the redraw.
-  `put_back` puts that record back with the value. `width_gives_way` leaves it. A cell shared by
+  `put_back` puts that record back with the value. `width_gives_way` records the default of each width it sets back. A cell shared by
   the levels, beside `Settings`, holds the list's zoom that a key set last. `Settings` marks
   `auto_reload` turned when `Pager::toggle_auto_reload` runs. `pager::run` returns all three with
   its `later`.
@@ -439,9 +440,9 @@ saves a list's zoom as a `tile-width`, so a list in a bigger window next time sh
   written);
   `cargo test -j 2 --test it autosave`: `D` then `q` writes `theme`, and the next run starts on it;
   `D` back to the base removes it; `--theme dark` then `q` writes nothing; `72]` then `q` at once
-  saves no width; a run that saves nothing leaves a file with a line to drop as it was; `]` then
-  `3.` saves the
-  width set; `ctrl-c` writes, a terminal that closes does not; an option pinned below `import` is
+  saves no width; a run that saves nothing leaves a file with a line to drop as it was; `72]` then
+  `3.` removes the width, and a width from the autosave file that a count makes give way leaves the
+  file, or is written `"window"` over a config's number; `ctrl-c` writes, a terminal that closes does not; an option pinned below `import` is
   not saved; a name this build lacks is kept, and an `import` in the file is left out with a warning and dropped at quit; `autosave-to` naming the config is refused; a file
   without clv's comment is not written over; a list's `.` writes `tile-width`; `R` then `q` writes
   `auto-reload = true`, the next run reloads by itself, and `R` then `q` there removes the line,
@@ -484,3 +485,4 @@ saves a list's zoom as a `tile-width`, so a list in a bigger window next time sh
 - 2026-11-26 — Codex reviewed it in three rounds; its findings fixed. Ready.
 - 2026-11-29 — Implementing ([notes](0017-save-pager-settings-to-an-autosave-file-impl-20261129_2032.md)).
 - 2026-11-29 — Codex review, round 1: a link at the autosave path is written through and kept, which settles the open question "A link at the autosave path" ([notes](0017-save-pager-settings-to-an-autosave-file-impl-20261129_2032.md)).
+- 2026-11-30 — A count that makes the width give way saves the width's default, not the width set before: decided with the owner after a manual check, where a saved `width = 20` came back after the reader had seen it give way ([notes](0017-save-pager-settings-to-an-autosave-file-impl-20261129_2032.md)).

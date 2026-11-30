@@ -5765,11 +5765,47 @@ fn autosave_a_width_is_saved_once_it_is_laid_out() {
     view.wait_until("page 1", |t| t.contains("  page 1/"));
     view.press("72]");
     view.wait_until("laid out at 72", |t| last_bar(t).contains("· width 72 ·"));
+    // A count makes the width give way, the last key winning: the window's width, at its base, is
+    // no line of the file.
     view.press("3.");
     view.wait_until("three columns", |t| last_bar(t).contains("3 per row") && !last_bar(t).contains("…"));
     view.press("q");
     assert!(view.finish().success());
-    assert_eq!(autosaved(&auto), Some(vec!["width = 72".to_owned()]));
+    assert_eq!(autosaved(&auto), Some(Vec::new()));
+}
+
+/// A width from the autosave file that a count makes give way, as the last key wins: the reader
+/// sees the window's width, and the file doesn't keep the old one for the next run. Where the
+/// config gives a width in numbers, the window's is written over it.
+#[cfg(feature = "word")]
+#[test]
+fn autosave_a_width_that_gives_way_to_a_count_leaves_the_file() {
+    if !pty_works() {
+        return;
+    }
+    let md = long_markdown("autosave-gives-way", "long.md");
+    let run = |config: &str, auto: &Path, keys: &[&str]| {
+        std::fs::write(auto, format!("{AUTOSAVE_FIRST}\nwidth = 20\n")).unwrap();
+        let mut view = Session::start_on(KITTY, &md, &["--pager", "--config", config], 100, 60);
+        view.wait_until("laid out at 20", |t| last_bar(t).contains("· width 20 ·"));
+        for keys in keys {
+            let before = view.text().len();
+            view.press(keys);
+            let per_row = format!("{} per row", keys.trim_end_matches('.'));
+            let laid = |t: &str| last_bar(t).contains(&per_row) && !last_bar(t).contains("width") && !last_bar(t).contains("…");
+            view.wait_until("the width given way", |t| t.len() > before && laid(&t[before..]));
+        }
+        view.press("q");
+        assert!(view.finish().success());
+    };
+    // The user's: one to a row, then two, `q`, and the file no longer holds the width.
+    let (config, auto) = autosave_config("autosave-gives-way", "", "");
+    run(&config, &auto, &["1.", "2."]);
+    assert_eq!(autosaved(&auto), Some(Vec::new()), "the width the reader saw go is gone from the file");
+    // Over a config's width in numbers, above the import: the window's, written.
+    let (config, auto) = autosave_config("autosave-gives-way-config", "width = 72\n", "");
+    run(&config, &auto, &["2."]);
+    assert_eq!(autosaved(&auto), Some(vec!["width = \"window\"".to_owned()]));
 }
 
 /// `ctrl-c` quits as `q` does, and saves; a terminal that closes does not.

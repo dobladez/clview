@@ -253,3 +253,23 @@ surprises, and what a later reader would want.
 Dismissed by the team lead: keeping `clv` alive through the hang-up to see its error. The test of
 a terminal that closes can't tell a `SIGHUP` that kills `clv` from the pager's error path: both end
 the run without a save, and the test checks only that.
+
+## A width that gives way, saved as given way
+
+- A manual check in a real terminal found `width = 20` saved after the reader had seen the width go:
+  a count made it give way (`Nav::width_gives_way`), which recorded nothing, so the file kept the
+  width. The spec said so ("clv still saves the width that the reader set last"); the owner decided
+  on 2026-11-30 that the last key wins for the save too, and the spec says so now.
+- How 20 got in first: a number under 20 before `[` or `]` clamps to the least, "width 20, the
+  least" (`7]` for `7}`, reproduced on a pseudo-terminal), or digits left from keys that take no
+  count, which the next commit fixes. No key reaches 20 by itself: margin and font don't change the
+  width's value, a list's typed count doesn't reach a file, and a document opened from a list has
+  its own bounds, so `]` steps from where `window` sits.
+- `Nav::width_gives_way` now asks the default of each width it sets back (`Settings::asked`), which
+  holds once the count's layout lands, as any relayout value: a `q` during that layout keeps the
+  width held before. At quit, the default against the base is a line removed where the config gives
+  `window`, and `width = "window"` over a config's number.
+- Tests: `a_width_that_gives_way_is_asked_at_its_default_and_held_once_laid_out` (unit);
+  `autosave_a_width_that_gives_way_to_a_count_leaves_the_file` (the user's case, `1.` then `2.`, and a
+  config's `width = 72` giving `width = "window"`); `autosave_a_width_is_saved_once_it_is_laid_out`'s
+  `72]` then `3.` now removes the width. All three failed with the record taken out.

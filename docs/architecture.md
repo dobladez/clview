@@ -252,8 +252,9 @@ file that the config's `autosave-to` line names, when the pager quits
   setting that only redraws holds at once. One whose effect is a new layout holds once the
   document on screen is laid out at it (`Settings::laid`, from `Pager::relayout` and as soon as a
   new layout is put on screen, before the next key), and
-  `Settings::put_back` takes back what a failed layout did not hold. `Nav::width_gives_way` leaves
-  the record. `Settings::tiles` is the list's zoom that a key set last: set by `Nav::zoom_to` at
+  `Settings::put_back` takes back what a failed layout did not hold. `Nav::width_gives_way` asks
+  the default of each width it sets back (`Settings::asked`), which holds once the count is laid
+  out. `Settings::tiles` is the list's zoom that a key set last: set by `Nav::zoom_to` at
   once, a count as the width the last draw's window gives it, and again by `Nav::keep_tiles` as drawn
   (a list made again or gone into takes a count not yet kept with it, `Nav::zoomed_as`),
   and `Settings::auto_turned` says that `R` turned auto-reload. `pager::run` returns them as a

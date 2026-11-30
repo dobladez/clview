@@ -215,8 +215,9 @@ writes it, and `--print-config` says on stderr that the file is not read.
 - **What clv saves.** A setting that you set with its own key: `theme` with `D`, `width` with `[`
   and `]`, `font` with `+` and `-` on a document, `margin` and `fences`. clv saves the last value
   that held: a width holds once the document is laid out at it, so `72]` and `q` at once save no
-  width. A value that changed as a side effect is not yours: a count to a row that sets the width
-  back to `window` leaves the width that you set. A list's zoom, as `tile-width`, after `+`, `-`,
+  width. A count to a row that sets a document's width back to `window`
+  ([A page the window's size](#a-page-the-windows-size)) sets it for the save too, as the last key
+  wins: the next run is not at the width that you saw go. A list's zoom, as `tile-width`, after `+`, `-`,
   `,` or `.` in any list ([Several files](#several-files)). Auto-reload, when you turned it with
   `R`: `auto-reload = true` or `auto-reload = false`.
 - **What clv writes.** For each value, clv compares it with what the config gives without the
