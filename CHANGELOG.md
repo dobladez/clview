@@ -35,6 +35,9 @@ works today. A version's section becomes the notes of its
 - `--tile-width 30` (`tile-width = 30` in the config) gives a list's tiles a width in columns: a
   wider window shows more tiles to a row, up to 8, not bigger ones. After `+`, `-`, `,` or `.` in a
   list, the list keeps the width of its tiles when the window changes size.
+- `import = ["extra.toml"]` in the config reads other config files at its place: an option above
+  the line gives way to the files, and an option below it wins over them. `--print-config` prints
+  the options above and below the line, and says which file set a value.
 
 ### Changed
 

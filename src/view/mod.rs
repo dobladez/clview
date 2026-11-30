@@ -139,10 +139,10 @@ const PRINT_CONFIG: &str = "--print-config";
 const WIDTH: &str = "width";
 
 /// How many pages to a row (a list's tiles), and its old name, still taken, with a warning.
-const PER_ROW: &str = "--per-row";
+pub(super) const PER_ROW: &str = "--per-row";
 const ZOOM: &str = "--zoom";
 /// How wide a list's tiles are, which wins over `--per-row` in a list ([`tiles_given`]).
-const TILE_WIDTH: &str = "--tile-width";
+pub(super) const TILE_WIDTH: &str = "--tile-width";
 
 /// What an option given by its old name is told, once, before anything else.
 fn renamed(old: &str, new: &str) -> String {
@@ -588,20 +588,42 @@ fn widths(asked: &Asked, options: &Parsed<'_>) -> (Width, Width) {
     (width.filter(|_| yields.is_none()), yields)
 }
 
-/// `--print-config`: prints the config in effect, from the file and the command line, as a config
-/// that clv takes. So the options are checked first, as a run checks them ([`asked`]), and every
-/// other option that a config may set with them: what a run refuses is refused here, and nothing
-/// is printed. A width of the config that a count typed wins over is not in effect ([`widths`]),
-/// and is printed as not set. It takes no file.
-fn print_config(options: &Parsed<'_>, catalog: &Catalog, settings: &[&'static Setting], keymaps: &commands::Keymaps) -> Result<(), CliError> {
+/// `--print-config`: prints the config in effect, from `config`, the files it imports and the
+/// command line, as a config that clv takes. So the options are checked first, as a run checks them
+/// ([`asked`]), and every other option that a config may set with them: what a run refuses is
+/// refused here, and nothing is printed. A width of the config that a count typed wins over is not
+/// in effect ([`widths`]), and is printed as not set; where a file imported sets one in numbers,
+/// which would come back in, as the default below the `import` line. It takes no file.
+fn print_config(
+    options: &Parsed<'_>,
+    config: &config::Config,
+    catalog: &Catalog,
+    settings: &[&'static Setting],
+    keymaps: &commands::Keymaps,
+) -> Result<(), CliError> {
     asks_alone(options, PRINT_CONFIG)?;
     let asked = asked(options, catalog, settings)?;
     for entry in catalog.options().filter(|entry| entry.spec.config == Settable::Yes) {
         given(options, catalog, entry.spec.name)?;
     }
     let (_, yields) = widths(&asked, options);
-    let in_effect = yields.map_or_else(|| options.clone(), |(setting, _)| options.without_config(setting.option.name));
-    let written = config::written(catalog, &in_effect, settings, keymaps);
+    let default = yields.map(|(setting, _)| match setting.default {
+        Value::Named(named) => named.to_owned(),
+        Value::Number(number) => number.to_string(),
+    });
+    let in_effect = match (yields, &default) {
+        (Some((setting, _)), Some(default)) => {
+            let name = setting.option.name;
+            let mut without = options.without_config(name);
+            let numbered = |set: &config::Set| set.value.as_deref().is_some_and(|value| value.parse::<u32>().is_ok());
+            if config.options.iter().any(|set| set.name == name && matches!(set.from, config::From::Imported(_)) && numbered(set)) {
+                without.type_in(name, Some(default));
+            }
+            without
+        }
+        _ => options.clone(),
+    };
+    let written = config::written(catalog, &in_effect, config, settings, keymaps);
     let mut stdout = std::io::stdout().lock();
     stdout.write_all(printable_lines(&written).as_bytes()).and_then(|()| stdout.flush()).map_err(CliError::Stdout)
 }
@@ -612,7 +634,7 @@ fn print_config(options: &Parsed<'_>, catalog: &Catalog, settings: &[&'static Se
 fn generate(options: &Parsed<'_>, catalog: &Catalog, settings: &[&'static Setting]) -> Result<(), CliError> {
     asks_alone(options, GENERATE_CONFIG)?;
     let path = config::place(which(options)?).ok_or("no place for a config: HOME is not set (--config FILE names one)")?;
-    let template = config::written(catalog, &Parsed::default(), settings, &commands::Keymaps::new(settings));
+    let template = config::written(catalog, &Parsed::default(), &config::Config::default(), settings, &commands::Keymaps::new(settings));
     config::generate(&path, &template)?;
     crate::stdout_line(format_args!("{}", printable(&config::whole(&path).display().to_string())))
 }
@@ -629,18 +651,30 @@ fn asks_alone(options: &Parsed<'_>, asked: &str) -> Result<(), String> {
     }
 }
 
-/// `options`, the command line's, and then those `config` sets: an option on the command line
-/// wins over the same option in the config. `--pager` and `--no-pager` are one option for this,
-/// so either on the command line wins over both in the config; a config that sets both is refused.
+/// `options`, the command line's, and then those `config` sets, in the order it read them: an
+/// option on the command line wins over the same option in the config, and of the config's, the one
+/// read later wins. `--pager` and `--no-pager` are one option for this. Either on the command line
+/// wins over both in the config. Of the two, the one read later wins, so when both end up `true`,
+/// the other is left out. One file that sets both to `true` is refused, with its line.
 fn configured<'a>(mut options: Parsed<'a>, config: &'a config::Config) -> Result<Parsed<'a>, String> {
     let paging = |name: &str| name == PAGER || name == NO_PAGER;
-    if let [_, second, ..] = config.options.iter().filter(|set| paging(set.name)).collect::<Vec<_>>().as_slice() {
-        return Err(config.wrong(second.line, "pager and no-pager are both true: set one of them"));
+    let on: Vec<&config::Set> = config.options.iter().filter(|set| paging(set.name) && set.on).collect();
+    for (at, second) in on.iter().enumerate() {
+        if on.iter().take(at).any(|first| first.name != second.name && config::Config::one_file(first, second)) {
+            return Err(config.wrong_with(second, "pager and no-pager are both true: set one of them"));
+        }
     }
+    let last = |name: &str| config.options.iter().rposition(|set| set.name == name);
+    let ends_on = |name: &str| last(name).and_then(|at| config.options.get(at)).is_some_and(|set| set.on);
+    let left_out = match (ends_on(PAGER), ends_on(NO_PAGER)) {
+        (true, true) if last(PAGER) < last(NO_PAGER) => Some(PAGER),
+        (true, true) => Some(NO_PAGER),
+        _ => None,
+    };
     let typed_paging = options.has(PAGER) || options.has(NO_PAGER);
     for set in &config.options {
-        if !(paging(set.name) && typed_paging) {
-            options.configure(set.name, set.value.as_deref());
+        if !(paging(set.name) && (typed_paging || left_out == Some(set.name))) {
+            options.configure(set.name, set.value.as_deref(), set.on);
         }
     }
     Ok(options)
@@ -654,7 +688,7 @@ fn configured<'a>(mut options: Parsed<'a>, config: &'a config::Config) -> Result
 pub(crate) fn wrong_template(backends: &[&dyn Backend]) -> Vec<String> {
     let (catalog, settings) = (catalog(backends), settings(backends));
     let defaults = commands::Keymaps::new(&settings);
-    let template = config::written(&catalog, &Parsed::default(), &settings, &defaults);
+    let template = config::written(&catalog, &Parsed::default(), &config::Config::default(), &settings, &defaults);
     let mut wrong: Vec<String> = Vec::new();
     // A line is an explanation (`##`), or an example commented out (`# `), or empty, or one of the
     // three that start the tables of the keys, which set nothing by themselves.
@@ -984,7 +1018,7 @@ fn view(args: &[String], backends: &'static [&'static dyn Backend]) -> Result<()
     let options = configured(typed, &config)?;
     let keymaps = commands::Keymaps::bound(&settings, &config.keys).map_err(|(line, why)| config.wrong(line, &why))?;
     if options.has(PRINT_CONFIG) {
-        return print_config(&options, &catalog, &settings, &keymaps);
+        return print_config(&options, &config, &catalog, &settings, &keymaps);
     }
     let paths = file_args(&options)?;
     let asked = asked(&options, &catalog, &settings)?;

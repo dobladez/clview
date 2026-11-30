@@ -232,13 +232,22 @@ impl Catalog {
 pub(crate) struct Parsed<'a> {
     /// The arguments that are neither an option nor an option's value, in order.
     pub(crate) operands: Vec<&'a str>,
-    /// Each option given, with its value if it takes one: the command line's in order, then a
-    /// config's, the one set last first.
-    given: Vec<(&'static str, Option<&'a str>)>,
+    /// Each option given, with its value if it takes one, and whether it is on: the command line's
+    /// in order, then a config's, the one set last first. Only a config turns a flag off
+    /// (`recurse = false`); every other option given is on.
+    given: Vec<Given<'a>>,
     /// The options given by their alias, by their name: `--zoom` for `--per-row`.
     aliased: Vec<&'static str>,
     /// How many of `given` the command line gave: the first ones. The rest are a config's.
     typed: usize,
+}
+
+/// An option given: its name in the catalog, its value if it takes one, and whether it is on.
+#[derive(Clone, Copy, Debug)]
+struct Given<'a> {
+    name: &'static str,
+    value: Option<&'a str>,
+    on: bool,
 }
 
 impl<'a> Parsed<'a> {
@@ -270,34 +279,41 @@ impl<'a> Parsed<'a> {
                     by.push(spec.name);
                 }
             }
-            parsed.given.push((spec.name, value));
+            parsed.given.push(Given { name: spec.name, value, on: true });
         }
         parsed.typed = parsed.given.len();
         Ok(parsed)
     }
 
-    /// Option `name` as a config sets it, with its value if it takes one: after the command line's,
-    /// so the first value given still wins, and before the config's set until now, so that of the
-    /// config's, the one set last wins.
-    pub(crate) fn configure(&mut self, name: &'static str, value: Option<&'a str>) {
-        self.given.insert(self.typed.min(self.given.len()), (name, value));
+    /// Option `name` as a config sets it, with its value if it takes one, and whether it is `on` (a
+    /// flag set to `false` is not): after the command line's, so the first value given still wins,
+    /// and before the config's set until now, so that of the config's, the one set last wins.
+    pub(crate) fn configure(&mut self, name: &'static str, value: Option<&'a str>, on: bool) {
+        self.given.insert(self.typed.min(self.given.len()), Given { name, value, on });
+    }
+
+    /// Option `name` with `value`, as if the reader had typed it last on the command line: it wins
+    /// over every config.
+    pub(crate) fn type_in(&mut self, name: &'static str, value: Option<&'a str>) {
+        self.given.insert(self.typed.min(self.given.len()), Given { name, value, on: true });
+        self.typed = self.typed.saturating_add(1);
     }
 
     /// Which of `names` wins over the others: the one given first, the command line's before a
     /// config's ([`Parsed::configure`]); `None` when none of them is given.
     pub(crate) fn first_of(&self, names: &[&str]) -> Option<&'static str> {
-        self.given.iter().map(|(given, _)| *given).find(|given| names.contains(given))
+        self.given.iter().map(|given| given.name).find(|given| names.contains(given))
     }
 
     /// Whether option `name` goes by a config: it is given, and not on the command line.
     pub(crate) fn by_config(&self, name: &str) -> bool {
-        self.given.iter().position(|(given, _)| *given == name).is_some_and(|at| at >= self.typed)
+        self.given.iter().position(|given| given.name == name).is_some_and(|at| at >= self.typed)
     }
 
     /// These options, without what a config says of option `name`: as the reader typed it, or not
     /// given.
     pub(crate) fn without_config(&self, name: &str) -> Self {
-        let kept = |(at, (given, _)): &(usize, &(&'static str, Option<&'a str>))| *at < self.typed || *given != name;
+        let kept = |(at, given): &(usize, &Given<'a>)| *at < self.typed || given.name != name;
         Self { given: self.given.iter().enumerate().filter(kept).map(|(_, given)| *given).collect(), ..self.clone() }
     }
 
@@ -317,32 +333,39 @@ impl<'a> Parsed<'a> {
 
     /// The value option `name` was given, the first time, if it was.
     pub(crate) fn value(&self, name: &str) -> Option<&'a str> {
-        self.given.iter().find(|(given, _)| *given == name).and_then(|(_, value)| *value)
+        self.given.iter().find(|given| given.name == name).and_then(|given| given.value)
     }
 
+    /// Whether option `name` is on: given, and on where it was given first. A flag that the config
+    /// set to `false`, with nothing before it, is off.
     pub(crate) fn has(&self, name: &str) -> bool {
-        self.given.iter().any(|(given, _)| *given == name)
+        self.given.iter().find(|given| given.name == name).is_some_and(|given| given.on)
     }
 
-    /// The options given, each as often as it was.
+    /// Whether option `name` was given at all, on or off: a flag set to `false` was.
+    pub(crate) fn stated(&self, name: &str) -> bool {
+        self.given.iter().any(|given| given.name == name)
+    }
+
+    /// The options given and on, each as often as it was.
     pub(crate) fn names(&self) -> impl Iterator<Item = &'static str> + '_ {
-        self.given.iter().map(|(name, _)| *name)
+        self.given.iter().filter(|given| given.on).map(|given| given.name)
     }
 
     /// The options given, to outlast the command line: for a thread that opens files.
     pub(crate) fn owned(&self) -> OwnedOptions {
-        OwnedOptions(self.given.iter().map(|(name, value)| (*name, value.map(str::to_owned))).collect())
+        OwnedOptions(self.given.iter().map(|given| (given.name, given.value.map(str::to_owned), given.on)).collect())
     }
 }
 
-/// The options of a [`Parsed`], its own.
+/// The options of a [`Parsed`], its own: each one's name, value, and whether it is on.
 #[derive(Debug, Default)]
-pub(crate) struct OwnedOptions(Vec<(&'static str, Option<String>)>);
+pub(crate) struct OwnedOptions(Vec<(&'static str, Option<String>, bool)>);
 
 impl OwnedOptions {
     /// As they were read, without the files.
     pub(crate) fn parsed(&self) -> Parsed<'_> {
-        let given: Vec<_> = self.0.iter().map(|(name, value)| (*name, value.as_deref())).collect();
+        let given: Vec<_> = self.0.iter().map(|(name, value, on)| Given { name, value: value.as_deref(), on: *on }).collect();
         Parsed { operands: Vec::new(), typed: given.len(), given, aliased: Vec::new() }
     }
 }
@@ -538,9 +561,9 @@ mod tests {
         let given: Vec<String> = ["a.md", "--per-row", "2"].iter().map(|s| (*s).to_string()).collect();
         let mut parsed = Parsed::parse(&given, &catalog).unwrap();
         assert!(!parsed.by_config("--per-row") && !parsed.by_config("--width"), "not given is not from a config");
-        parsed.configure("--per-row", Some("3"));
-        parsed.configure("--width", Some("72"));
-        parsed.configure("--recurse", None);
+        parsed.configure("--per-row", Some("3"), true);
+        parsed.configure("--width", Some("72"), true);
+        parsed.configure("--recurse", None, true);
         assert_eq!((parsed.value("--per-row"), parsed.value("--width"), parsed.has("--recurse")), (Some("2"), Some("72"), true));
         assert_eq!(["--per-row", "--width", "--recurse"].map(|name| parsed.by_config(name)), [false, true, true]);
         // The command line's first, then the config's, the one set last first.
@@ -556,6 +579,20 @@ mod tests {
         // On a thread that opens files, they are all options alike.
         let owned = parsed.owned();
         assert_eq!((owned.parsed().value("--per-row"), owned.parsed().value("--width")), (Some("2"), Some("72")));
+        // A flag that a config turns off is off, stated all the same, until a config set later
+        // turns it on; the command line's wins over both, and it stays off on such a thread.
+        let mut flags = Parsed::default();
+        flags.configure("--recurse", None, false);
+        assert_eq!((flags.has("--recurse"), flags.stated("--recurse"), flags.names().count()), (false, true, 0));
+        assert!(!flags.owned().parsed().has("--recurse") && flags.owned().parsed().stated("--recurse"));
+        flags.configure("--recurse", None, true);
+        assert!(flags.has("--recurse"));
+        flags.configure("--recurse", None, false);
+        assert!(!flags.has("--recurse"));
+        let typed: Vec<String> = vec!["--recurse".into()];
+        let mut typed = Parsed::parse(&typed, &catalog).unwrap();
+        typed.configure("--recurse", None, false);
+        assert!(typed.has("--recurse"), "the command line wins");
         assert_eq!(specs.map(|spec| spec.key()), ["width", "per-row", "recurse"]);
         assert_eq!(Catalog::of(&[specs[0], specs[1], specs[0]]).options().map(|entry| entry.spec.name).collect::<Vec<_>>(), ["--width", "--per-row"]);
     }

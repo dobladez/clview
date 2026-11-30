@@ -40,3 +40,39 @@ surprises, and what a later reader would want.
 - Manual check pending, for the user at the end: in kitty, `clv --tile-width 30` on a directory of
   pictures, widen the window: more tiles to a row, each as wide as before. The task's box stays open
   until then.
+
+## `import`
+
+- `Config::parse` reads the `import` line and marks each `Set` with `config::From` (above, an
+  imported file by its place in the array, below). `Config::read` then reads the files
+  (`Config::read_imports`) and splices their `Set`s in at the place of the line. `Config::part`,
+  with `imported`, refuses `import`, `keys` and any table, an inline table as an option's value too
+  ("an imported file holds options only"). `autosave-to` is no option yet: task 3 adds it, and its
+  refusal in an imported file.
+- `Parsed` keeps each entry on or off (`args::Given`). `has` gives the first entry's state,
+  `stated` whether there is one, and `names` only the entries that are on. `OwnedOptions` carries
+  the state to the threads that open files. `Parsed::type_in` puts a value in as if typed last, for
+  `--print-config`'s `width = "window"` below `import`.
+- `pager` and `no-pager`: the spec says "of the two, the value read later wins". Taken as: each
+  flag ends at its own last value, and when both end on, the one read later wins and the other is
+  left out. A single file then means what it meant before: `no-pager = true` with `pager = false`
+  is still `no-pager`, where "the last of the two lines wins" would have made it neither.
+- `--print-config` writes a flag that a config set to `false` as set (`recurse = false`), not
+  commented out, since a config below may need it to win over an import. With no `import` line,
+  everything is in one group, as before: task 4 brings the default import and its commented lines.
+- The comment's "what the config gives without it" is the value read before the imported one, or
+  the default. The imported value is the last read, so nothing read after it could give it.
+- `config::written` takes the `Config`, to place the lines; the template passes
+  `Config::default()`. It names `view::PER_ROW` and `view::TILE_WIDTH`, now `pub(super)`.
+- The `pager` across files test is a unit test in `config.rs` that calls `view::configured`, so that
+  `cargo test --bin clv config::` runs it as the Verify says.
+- The width that yields to a typed count with an import is in `tests/it/wordcraft.rs`
+  (`config_import_a_width_…`), since `width` needs the `word` feature.
+- Seen failing, each with its fix reverted: the import's `Set`s put after the config's (always
+  winning), `an_import_is_read_at_its_place…`; a flag's `false` read as `true`,
+  `a_flag_set_to_false_in_an_import…`; the later of `pager` and `no-pager` never left out,
+  `pager_and_no_pager_read_later_wins…`; the imported file's refusals taken away,
+  `what_is_wrong_with_an_imported_file…`; nothing placed below `import`, both `config_import` tests;
+  the swap of `per-row` and `tile-width` taken away,
+  `config_import_print_config_reads_back…`; `Parsed::type_in` not called,
+  `config_import_a_width_that_yields…`.

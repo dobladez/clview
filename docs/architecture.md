@@ -157,14 +157,27 @@ no config.
   is not there is no config, unless `--config` named it.
 - **Parsing it.** `Config::parse` reads the text with `toml::de::DeTable`, which gives the place
   of every key and value. A table of `toml` keeps its keys by name, so `parse` sorts them by
-  where each is: the options come out in the order of the file. `config::option` finds the entry
+  where each is: the options come out in the order of the file. Each `config::Set` says where its
+  line is (`config::From`): the config above its `import` line, below it, or an imported file.
+- **Imports.** `parse` takes the `import` line out of the top level (`config::imports`: an array of
+  at most `MAX_IMPORTS`, 16, strings). `Config::read_imports` joins each path to the directory of the
+  config as opened, reads it with `load` and `Config::part` (which refuses `import` and any table in
+  an imported file), and splices its `Set`s in at the place of the line. So `Config::options` is in
+  the order clv reads them. `Parsed::configure` puts each before those of the config set until then,
+  so the one read later wins, and the command line still comes first
+  ([ADR-0046](adr/0046-the-place-of-import-sets-which-wins-and-clv-never-edits-the-config.md)).
+  `Config::wrong_with` names the file of a `Set`. `view::configured` keeps `pager` and `no-pager`
+  one option: one file that sets both on is refused, and of the two that end up on, the one read
+  later wins. `config::option` finds the entry
   of the catalog whose name without the dashes is the key (`OptionSpec::key`). It refuses an
   unknown name, an option that a config may not set (`Settable::No`, with why), and an old name
   (`zoom`).
 - **A value.** `config::given` turns a TOML value into the text that the command line would
   give: a string as it is, an integer in base ten. It then reads that text with `Entry::read`,
   the parser of the command line, so the two give the same message for the same bad value. A
-  flag is a boolean, and `false` sets nothing.
+  flag is a boolean: `Set::on` is `false` for `false`, and `Parsed::has` gives the state of the
+  first entry for the name, so a flag set to `false` turns it off (`Parsed::stated` says it was
+  set at all).
 - **Keys.** `config::bindings` reads the tables `[keys]`, `[keys.pages]` and `[keys.list]` into
   `commands::Binding`s: the keymap (`None` for `[keys]`), the key and the command as written,
   and the place. It checks only that each value is a string. `Keymaps::bound` knows the keys and
@@ -187,7 +200,15 @@ no config.
   each command every key bound to it without a number (`Keymap::all`, the keys that `?` doesn't
   list too). `ctrl-c` and the bindings with a number are left out, and two lines of help say so.
 
-A line gets `# ` before it unless something set it: an option that is given (`Parsed::has`), a
+With an `import` line, the options are in two groups (`config::option_written` says which): below
+the line what the command line typed (`Parsed::by_config`) and what the config sets below it, above
+it the rest, and the line between them. A value from an imported file gets a comment, through
+`printable`, with the file as written and the value read before it, or the default.
+`view::print_config` puts a width that yields to a typed count back as typed, at its default
+(`Parsed::type_in`), where an imported file sets one in numbers. `per-row` and `tile-width` in
+one group are printed so that the one that wins in a list is the later.
+
+A line gets `# ` before it unless something set it: an option that is given (`Parsed::stated`), a
 key bound otherwise than by default, and a key unbound (written `none` under the command that
 had it). An explanation is `## `, or `##` alone for an empty line of one. Each of the five
 parts (the options, the keys, and the three tables) starts with a banner (`config::banner`): a

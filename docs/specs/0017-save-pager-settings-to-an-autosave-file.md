@@ -415,7 +415,7 @@ saves a list's zoom as a `tile-width`, so a list in a bigger window next time sh
   tile_width` (a list resized keeps its tiles' width, on a pseudo-terminal through `stty`); manual:
   in kitty, `clv --tile-width 30` on a directory of pictures, widen the window: more tiles to a
   row, each as wide as before.
-- [ ] **`import`** — the directive read at its place, the imported files' errors with their file,
+- [x] **`import`** — the directive read at its place, the imported files' errors with their file,
   refusals and missing files, a flag set to `false`, and `--print-config`'s placement and
   comments. Usage's The config
   file, architecture's The config, the changelog, and an ADR: the place of `import` sets which

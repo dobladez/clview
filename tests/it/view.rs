@@ -516,6 +516,65 @@ fn print_config_prints_what_the_file_and_the_command_line_set() {
     );
 }
 
+/// `text` without the comments that `--print-config` writes after a value from an imported file.
+fn uncommented(text: &str) -> String {
+    text.lines().map(|line| format!("{}\n", line.split_once("  # from ").map_or(line, |(line, _)| line))).collect()
+}
+
+/// `--print-config` with an `import` line: what the command line typed and what the config sets
+/// below the line are printed below it, the rest above it, a value from an imported file with a
+/// comment that names the file and what the config gives without it. Read back with the same file
+/// beside it, it prints the same options. `import = []` is printed too, and a count and a tile
+/// width in one group are printed so that the one that wins in a list is the later.
+#[test]
+fn config_import_print_config_reads_back_with_the_same_files_beside_it() {
+    let config = "auto-reload = true\ncompression = \"small\"\nper-row = 2\nimport = [\"extra.toml\", \"none.toml\"]\nprotocol = \"kitty\"\n";
+    let extra = "compression = \"fast\"\nprotocol = \"ascii\"\nauto-reload = false\n";
+    let home = crate::bin::config_home("import-print", config);
+    std::fs::write(home.join("clv/extra.toml"), extra).unwrap();
+    let printed = |home: &Path, args: &[&str]| {
+        let out = clv_with_config_home(home, &[&["--print-config"], args].concat());
+        assert!(out.status.success() && out.stderr.is_empty(), "{args:?}: {}", text(&out.stderr));
+        text(&out.stdout)
+    };
+    let file = printed(&home, &["--per-row", "3"]);
+    let (above, below) = file.split_once("\nimport = [\"extra.toml\", \"none.toml\"]\n").unwrap_or_else(|| panic!("{file}"));
+    let below = below.split("\n####").next().unwrap();
+    let once = |text: &str, line: &str| text.lines().filter(|other| *other == line).count() == 1;
+    for line in
+        ["compression = \"fast\"  # from extra.toml; config.toml gives \"small\"", "auto-reload = false  # from extra.toml; config.toml gives true"]
+    {
+        assert!(once(above, line), "{line}\n{file}");
+    }
+    for line in ["per-row = 3", "protocol = \"kitty\""] {
+        assert!(once(below, line) && !above.contains(line), "{line}\n{file}");
+    }
+    assert!(once(above, "# recurse = false") && !below.contains("compression"), "{file}");
+    // Read back beside the same file, from another directory: the same options, the same places.
+    let again = crate::bin::config_home("import-print-again", &file);
+    std::fs::write(again.join("clv/extra.toml"), extra).unwrap();
+    assert_eq!(uncommented(&printed(&again, &[])), uncommented(&file));
+    // `import = []` is printed as it is, the command line's below it.
+    let empty = crate::bin::config_home("import-print-empty", "import = []\nper-row = 2\n");
+    let out = printed(&empty, &["--recurse"]);
+    let (_, below) = out.split_once("\nimport = []\n").unwrap_or_else(|| panic!("{out}"));
+    assert!(once(below, "per-row = 2") && once(below, "recurse = true"), "{out}");
+    // A count and a tile width: the one that wins in a list after the other, both ways.
+    for (config, args, first, then) in [
+        ("tile-width = 30\nper-row = 2\n", &[][..], "tile-width = 30", "per-row = 2"),
+        ("per-row = 2\ntile-width = 30\n", &[], "per-row = 2", "tile-width = 30"),
+        ("", &["--tile-width", "30", "--per-row", "2"], "per-row = 2", "tile-width = 30"),
+        ("tile-width = 30\nimport = [\"x.toml\"]\nper-row = 2\n", &[], "tile-width = 30", "per-row = 2"),
+    ] {
+        let home = crate::bin::config_home("import-print-pair", config);
+        let out = printed(&home, args);
+        let (Some(a), Some(b)) = (out.find(&format!("\n{first}\n")), out.find(&format!("\n{then}\n"))) else { panic!("{config:?}\n{out}") };
+        assert!(a < b, "{config:?} {args:?}\n{out}");
+        let again = crate::bin::config_home("import-print-pair-again", &out);
+        assert_eq!(printed(&again, &[]), out, "{config:?} {args:?}: read back, the same");
+    }
+}
+
 /// `--print-config` checks the options as a run does, before it prints them: a value that an
 /// option doesn't take, and `--pager` with `--no-pager`, are refused with the run's own message,
 /// and nothing is printed. So what it prints is always a config that clv takes.

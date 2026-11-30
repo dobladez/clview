@@ -922,6 +922,43 @@ fn print_config_with_a_settings_option_prints_what_is_in_effect() {
     assert!(has(&printed("width = 40\n", &["--per-row", "auto"]), "width = 40"));
 }
 
+/// A count typed over a width that an imported file sets: the width is not in effect, and
+/// `--print-config` prints `width = "window"` below the `import` line, which keeps the imported width
+/// out when the text is read back with the file beside it: the document shows as the run did.
+#[test]
+fn config_import_a_width_that_yields_to_a_typed_count_is_printed_below_import() {
+    let path = write(tmp("word-import-width", "long.md"), varied(200).as_bytes());
+    let home_of = |test: &str, config: &str| {
+        let home = crate::bin::config_home(test, config);
+        std::fs::write(home.join("clv/w.toml"), "width = 40\n").unwrap();
+        home
+    };
+    let run = |home: &Path, args: &[&str]| {
+        let out = crate::bin::clv()
+            .args(args)
+            .env("XDG_CONFIG_HOME", home)
+            .env("HOME", "/nonexistent")
+            .env("TERM", "dumb")
+            .env_remove("TMUX")
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{args:?}: {}", text(&out.stderr));
+        out
+    };
+    let home = home_of("word-import-width", "import = [\"w.toml\"]\n");
+    let printed = text(&run(&home, &["--print-config", "--per-row", "2"]).stdout);
+    let (_, below) = printed.split_once("\nimport = [\"w.toml\"]\n").unwrap_or_else(|| panic!("{printed}"));
+    let below = below.split("\n####").next().unwrap();
+    assert!(below.lines().any(|line| line == "width = \"window\"") && below.lines().any(|line| line == "per-row = 2"), "{printed}");
+    let shown = |home: &Path, args: &[&str]| {
+        let out = run(home, &[&[path.to_str().unwrap(), "--protocol", "kitty"], args].concat());
+        images(&out.stdout).iter().map(|d| png_size(&d.png)).collect::<Vec<_>>()
+    };
+    let again = home_of("word-import-width-again", &printed);
+    assert_eq!(shown(&again, &[]), shown(&home, &["--per-row", "2"]));
+    assert_ne!(shown(&again, &[]), shown(&home, &[]), "the imported width is another layout");
+}
+
 /// A protected Word document opens with its password, says it needs one without, and refuses a
 /// wrong one.
 #[test]

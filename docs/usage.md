@@ -136,7 +136,16 @@ prints is a config: you can save it and read it back with `--config`. So clv che
 first, as it does before it shows a file: `clv --print-config --protocol sixel` prints nothing
 and says what `--protocol` takes. clv writes a number as it read it: `--per-row 03` prints
 `per-row = 3`. A `width` of the config that a count on the command line wins over is not in
-effect, so clv prints it as not set (`# width = "window"`). It prints the keys as the template
+effect, so clv prints it as not set (`# width = "window"`).
+
+With an `import` line, clv prints the options in two groups, and the `import` line between them.
+Below the line go the values that you typed and the values of the config below the line. Above it
+go the rest. So the files imported don't win over a value that you typed when you read the output
+back. A value from an imported file has a comment after it, which names the file and what the
+config gives without it: `theme = "dark"  # from extra.toml; config.toml gives "auto"`. A width
+that yields to a count that you typed, where an imported file sets one, is printed as
+`width = "window"` below the line, which keeps that width out. Of `per-row` and `tile-width` in one
+group, the one that wins in a list is printed after the other. It prints the keys as the template
 has them: a key that both keymaps bind alike under `[keys]`, once, and any other key under the
 table of its keymap. A key that you unbound is `"none"` under the command that had it.
 
@@ -145,10 +154,10 @@ name without the dashes: `--per-row` is `per-row`. The value has one of these fo
 
 - A number is a TOML integer or a string: `width = 72`, `width = "72"`.
 - A named value is a string: `theme = "dark"`, `width = "window"`.
-- A flag is a boolean: `recurse = true`. A flag set to `false` is a flag that is not given.
+- A flag is a boolean: `recurse = true`. A flag set to `false` turns the flag off.
 
-A config may set `per-row`, `compression`, `protocol`, `recurse`, `pager`, `no-pager`, and the
-options that `--help` lists under a kind of file: `theme`, `width`, `font`, `margin` and `fences`.
+A config may set `per-row`, `tile-width`, `compression`, `protocol`, `recurse`, `auto-reload`,
+`pager`, `no-pager`, and the options that `--help` lists under a kind of file: `theme`, `width`, `font`, `margin` and `fences`.
 A config may not set these:
 
 | Option | Why not |
@@ -158,10 +167,28 @@ A config may not set these:
 | `config`, `no-config` | they say which config to read |
 | `zoom` | it is the old name of `per-row`: write `per-row` |
 
-**The command line wins.** An option on the command line wins over the same option in the config.
-`--pager` and `--no-pager` are one option for this: `--no-pager` wins over `pager = true`. clv
-refuses a config that sets both to `true`. A flag that has no opposite stays on: with
-`recurse = true` in the config, only `--no-config` turns it off.
+**Other files.** An `import` line reads other config files at its place in the config:
+
+```toml
+width = 72                  # above the line: extra.toml's width wins over it
+import = ["extra.toml"]     # read here, as if its lines were written here
+theme = "dark"              # below the line: it wins over extra.toml's theme
+```
+
+The value is an array of paths, at most 16. A relative path starts from the directory of the
+config, as clv opened it: when the config is a link, that is the link's directory. clv does not
+expand `~` or variables. clv reads the files in the order of the array, so of two files, the later
+one wins. A file that is not there sets nothing, and clv says nothing. An imported file holds
+options only: clv refuses `import` and any table there, `[keys]` too. clv reads an imported file as
+it reads a config, and a message about it names that file and its line.
+
+**The command line wins.** An option on the command line wins over the same option in the config
+and in the files that it imports. A flag set to `false` turns the flag off. It wins over a `true`
+read before it, and gives way to a value read after it: `auto-reload = false` in an imported file
+turns off an `auto-reload = true` above the `import` line. `--pager` and `--no-pager` are one
+option: `--no-pager` wins over `pager = true`, and of the two in the config, the one read later
+wins. clv refuses a file that sets both to `true`. The command line has no opposite of a flag:
+with `recurse = true` in the config, only `--no-config` turns it off.
 
 **A width and a count to a row.** `width` and `per-row` both say how wide a page is, and they
 disagree on a document that clv lays out for the window
@@ -183,7 +210,8 @@ clv: ~/.config/clv/config.toml:3: width: expected window or 20–200, got 300
 These are errors: text that is not TOML, a name that clv does not know, an option that a config
 may not set, a value that the option does not take, and a key or a command that cannot be bound.
 The message for a value is the same as the command line gives. clv refuses a config that is larger than 1 MiB, one that is not a regular
-file, and one that it cannot read. `--config FILE` with no such file is an error too.
+file, and one that it cannot read. `--config FILE` with no such file is an error too. An error in an
+imported file stops clv too, and the message names that file.
 
 A config written for a full build can stop a `clv` built without some backends: `width` is a name
 that a build with images alone does not know.

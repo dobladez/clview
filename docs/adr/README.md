@@ -57,6 +57,7 @@ Use [`template.md`](template.md) as the starting point.
 | 0043 | [A config in TOML, flat, keyed by the names of the catalogs](0043-a-config-in-toml-flat-keyed-by-the-names-of-the-catalogs.md) | Accepted |
 | 0044 | [Files and lists on disk polled with `stat`, not watched through the OS's notices](0044-files-and-lists-on-disk-polled-with-stat.md) | Accepted |
 | 0045 | [A list's tiles as a width, and the count from it](0045-a-lists-tiles-as-a-width-and-the-count-from-it.md) | Accepted |
+| 0046 | [The place of `import` sets which wins, and clv never edits the config](0046-the-place-of-import-sets-which-wins-and-clv-never-edits-the-config.md) | Accepted |
 
 ## When to write one
 

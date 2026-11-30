@@ -37,6 +37,16 @@ const KEYMAPS: [(&str, Mode); 2] = [("pages", Mode::Pages), ("list", Mode::List)
 /// What unbinds a key, in place of the name of a command.
 pub(super) const NONE: &str = "none";
 
+/// The line of a config that reads other files at its place, as if their lines were written there.
+const IMPORT: &str = "import";
+
+/// The most files that one `import` line names.
+const MAX_IMPORTS: usize = 16;
+
+/// Why a line of an imported file is refused when it is no option: an import never leads to
+/// another, and keys are the config's own.
+const OPTIONS_ONLY: &str = "an imported file holds options only";
+
 /// Which config to read.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Which<'a> {
@@ -49,12 +59,40 @@ pub(super) enum Which<'a> {
 }
 
 /// An option that a config sets: the option's name in the catalog (`--per-row`), its value as the
-/// command line would give it (none for a flag), and the line that sets it.
+/// command line would give it (none for a flag), whether it is on (a flag set to `false` is not),
+/// the line that sets it, and where that line is.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct Set {
     pub(super) name: &'static str,
     pub(super) value: Option<String>,
+    pub(super) on: bool,
     pub(super) line: usize,
+    pub(super) from: From,
+}
+
+/// Where the line of a [`Set`] is: in the config, above its `import` line (or in a config with
+/// none), in the file at this place of `import`'s array, or in the config below the line.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum From {
+    Above,
+    Imported(usize),
+    Below,
+}
+
+/// The `import` line of a config: the paths it names, as written, and its line.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct Import {
+    pub(super) paths: Vec<String>,
+    pub(super) line: usize,
+}
+
+/// A file that a config imports: its path as `import` writes it, as a message names it, and as clv
+/// opens it, from the directory of the config. Listed whether or not it is there.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct Imported {
+    pub(super) written: String,
+    pub(super) shown: String,
+    pub(super) path: PathBuf,
 }
 
 /// What is wrong with a config, and on which line, where a line says it.
@@ -76,11 +114,17 @@ impl Wrong {
 pub(super) struct Config {
     /// The file, as a message names it: `~/.config/clv/config.toml`. Empty where none was read.
     pub(super) file: String,
-    /// The options it sets, in the order of the file.
+    /// The file's own name, as `--print-config` says what it gives: `config.toml`.
+    pub(super) name: String,
+    /// The options it sets, in the order clv reads them: the file's, with what the files it imports
+    /// set at the place of its `import` line, in the order of the array.
     pub(super) options: Vec<Set>,
     /// The keys it binds, in the order of the file, as it writes them: the keymaps say which are
     /// keys and commands ([`super::commands::Keymaps::bound`]).
     pub(super) keys: Vec<Binding>,
+    /// Its `import` line, if it has one, and the files that the line names.
+    pub(super) import: Option<Import>,
+    pub(super) imported: Vec<Imported>,
 }
 
 impl Config {
@@ -98,10 +142,34 @@ impl Config {
         };
         let file = shown(&path, home.as_deref());
         let Some(text) = load(&path, must).map_err(|why| format!("{file}: {why}"))? else { return Ok(Self::default()) };
-        match Self::parse(&text, catalog) {
-            Ok(config) => Ok(Self { file, ..config }),
-            Err(wrong) => Err(said(&file, &wrong)),
+        let config = Self::parse(&text, catalog).map_err(|wrong| said(&file, &wrong))?;
+        let name = path.file_name().map_or_else(|| file.clone(), |name| name.to_string_lossy().into_owned());
+        let mut config = Self { file, name, ..config };
+        config.read_imports(&path, home.as_deref(), catalog)?;
+        Ok(config)
+    }
+
+    /// The files that the config at `path` imports, read against `catalog`, their options put at
+    /// the place of its `import` line. A path is relative to the config's directory, as clv opened
+    /// it. A file that is not there sets nothing, and says nothing. Whatever else is wrong with one
+    /// is the error, which names that file.
+    fn read_imports(&mut self, path: &Path, home: Option<&Path>, catalog: &Catalog) -> Result<(), String> {
+        let Some(import) = &self.import else { return Ok(()) };
+        let dir = path.parent().unwrap_or(Path::new(""));
+        let mut read = Vec::new();
+        for (at, written) in import.paths.iter().enumerate() {
+            // A whole path takes the place of the directory.
+            let path = dir.join(written);
+            let shown = shown(&path, home);
+            if let Some(text) = load(&path, false).map_err(|why| format!("{shown}: {why}"))? {
+                let sets = Self::part(&text, catalog, true).map_err(|wrong| said(&shown, &wrong))?.options;
+                read.extend(sets.into_iter().map(|set| Set { from: From::Imported(at), ..set }));
+            }
+            self.imported.push(Imported { written: written.clone(), shown, path });
         }
+        let below = self.options.iter().position(|set| set.from == From::Below).unwrap_or(self.options.len());
+        self.options.splice(below..below, read);
+        Ok(())
     }
 
     /// What is wrong on `line` of this config, as the reader is told.
@@ -109,9 +177,36 @@ impl Config {
         said(&self.file, &Wrong::at(line, why))
     }
 
-    /// `text` as a config, read against `catalog`: what its top level sets, and what `[keys]`,
-    /// `[keys.pages]` and `[keys.list]` bind.
+    /// What is wrong with what `set` sets, as the reader is told: in the file whose line it is.
+    pub(super) fn wrong_with(&self, set: &Set, why: &str) -> String {
+        said(self.file_of(set), &Wrong::at(set.line, why))
+    }
+
+    /// The file whose line `set` is, as a message names it.
+    pub(super) fn file_of(&self, set: &Set) -> &str {
+        match set.from {
+            From::Imported(at) => self.imported.get(at).map_or(&self.file, |imported| &imported.shown),
+            From::Above | From::Below => &self.file,
+        }
+    }
+
+    /// Whether `a` and `b` are lines of one file: the config's own, above and below its `import`
+    /// line, are.
+    pub(super) fn one_file(a: &Set, b: &Set) -> bool {
+        let file = |set: &Set| if let From::Imported(at) = set.from { Some(at) } else { None };
+        file(a) == file(b)
+    }
+
+    /// `text` as a config, read against `catalog`: what its top level sets, the files that its
+    /// `import` line names, and what `[keys]`, `[keys.pages]` and `[keys.list]` bind. The options
+    /// below the `import` line are [`From::Below`] it; the files are not read here.
     pub(super) fn parse(text: &str, catalog: &Catalog) -> Result<Self, Wrong> {
+        Self::part(text, catalog, false)
+    }
+
+    /// `text` as a config, or as a file that a config imports (`imported`), which holds options
+    /// only: no `import` line, and no table, `[keys]` or another, whatever is in it.
+    fn part(text: &str, catalog: &Catalog, imported: bool) -> Result<Self, Wrong> {
         let table = DeTable::parse(text).map_err(|e| Wrong { line: e.span().map(|span| line(text, span.start)), why: e.message().to_owned() })?;
         // A table is kept in the order of its keys' names: the order of the file is by where each is.
         let mut entries: Vec<_> = table.get_ref().iter().collect();
@@ -119,6 +214,13 @@ impl Config {
         let mut config = Self::default();
         for (key, value) in entries {
             let (name, at) = (key.get_ref().as_ref(), line(text, key.span().start));
+            if imported && (name == IMPORT || name == KEYS || matches!(value.get_ref(), DeValue::Table(_))) {
+                return Err(Wrong::at(at, format!("{name}: {OPTIONS_ONLY}")));
+            }
+            if name == IMPORT {
+                config.import = Some(Import { paths: imports(value.get_ref()).map_err(|why| Wrong::at(at, format!("{IMPORT}: {why}")))?, line: at });
+                continue;
+            }
             if name == KEYS {
                 let DeValue::Table(keys) = value.get_ref() else { return Err(Wrong::at(at, format!("{KEYS}: expected a table of keys"))) };
                 bindings(keys, None, text, catalog, &mut config.keys)?;
@@ -130,14 +232,24 @@ impl Config {
                 |why: String| if binds && why == unknown(name) { format!("{why}: {name} is a key, and a key is bound under [{KEYS}]") } else { why };
             let entry = option(catalog, name).map_err(|why| Wrong::at(at, misplaced(why)))?;
             let wrong = |why: String| Wrong::at(at, format!("{name}: {why}"));
-            if let Some(value) = given(entry, value.get_ref(), text.get(value.span()).unwrap_or_default()).map_err(wrong)? {
-                config.options.push(Set { name: entry.spec.name, value, line: at });
-            }
+            let (value, on) = given(entry, value.get_ref(), text.get(value.span()).unwrap_or_default()).map_err(wrong)?;
+            let from = if config.import.is_some() { From::Below } else { From::Above };
+            config.options.push(Set { name: entry.spec.name, value, on, line: at, from });
         }
         // In the order of the file, whichever table each is in.
         config.keys.sort_by_key(|binding| binding.at);
         Ok(config)
     }
+}
+
+/// The paths of an `import` line's `value`: an array of strings, at most [`MAX_IMPORTS`] of them.
+fn imports(value: &DeValue<'_>) -> Result<Vec<String>, String> {
+    let expected = "expected an array of paths, each a string";
+    let DeValue::Array(items) = value else { return Err(expected.into()) };
+    if items.len() > MAX_IMPORTS {
+        return Err(format!("expected at most {MAX_IMPORTS} paths, got {}", items.len()));
+    }
+    items.iter().map(|item| if let DeValue::String(path) = item.get_ref() { Ok(path.to_string()) } else { Err(expected.to_owned()) }).collect()
 }
 
 /// Into `into`, what the table `keys` binds in `mode` (`None`, in every keymap where the command
@@ -215,34 +327,49 @@ before enter goes to that page or tile.";
 ///
 /// A line that sets something is `# name = value` when it is the default, an example for the
 /// reader to take the `# ` from and edit, and has no `# ` when the config or the command line set
-/// it. A line of explanation starts with `##`. The three lines that
+/// it, a flag set to `false` too. A line of explanation starts with `##`. The three lines that
 /// start the tables of the keys are as they are, since an empty table sets nothing. So with
 /// nothing set, the file sets nothing, and one `# ` taken away sets one thing.
-pub(super) fn written(catalog: &Catalog, options: &Parsed<'_>, settings: &[&'static Setting], keymaps: &Keymaps) -> String {
+///
+/// Where `config` has an `import` line, the options are in two groups, above it and below it, as
+/// they are read: below it what the command line set and what the config sets below the line, so
+/// that the files imported don't win over them when the text is read back; above it the rest. A
+/// value that an imported file set says so after it, with what the config gives without it.
+pub(super) fn written(catalog: &Catalog, options: &Parsed<'_>, config: &Config, settings: &[&'static Setting], keymaps: &Keymaps) -> String {
     let mut out = String::new();
     help(&mut out, ABOUT);
     out.push('\n');
     banner(&mut out, OPTIONS_TITLE);
     help(&mut out, ABOUT_OPTIONS);
-    for entry in catalog.options().filter(|entry| entry.spec.config == Settable::Yes) {
-        out.push('\n');
-        // Each line of help it has: a setting that two backends declare has one from each.
-        let mut said: Vec<&str> = Vec::new();
-        for other in catalog.entries().iter().filter(|other| other.spec.name == entry.spec.name) {
-            if !said.contains(&other.spec.help) && !other.spec.help.is_empty() {
-                said.push(other.spec.help);
-            }
+    let entries: Vec<&Entry> = catalog.options().filter(|entry| entry.spec.config == Settable::Yes).collect();
+    let placed: Vec<(bool, String)> = entries.iter().map(|entry| option_written(catalog, entry, options, config)).collect();
+    let mut order: Vec<usize> = (0..entries.len()).collect();
+    // A count and a tile width in one group: the one that wins in a list goes after the other, so
+    // that it wins again when the text is read back.
+    let at = |name: &str| entries.iter().position(|entry| entry.spec.name == name);
+    if let (Some(count), Some(width)) = (at(super::PER_ROW), at(super::TILE_WIDTH)) {
+        let typed = |name: &str| options.stated(name) && !options.by_config(name);
+        let both = options.stated(super::PER_ROW) && options.stated(super::TILE_WIDTH);
+        let one_group = placed.get(count).map(|(below, _)| below) == placed.get(width).map(|(below, _)| below);
+        let count_wins =
+            !(typed(super::PER_ROW) && typed(super::TILE_WIDTH)) && options.first_of(&[super::PER_ROW, super::TILE_WIDTH]) == Some(super::PER_ROW);
+        if both && one_group && count_wins && count < width {
+            order.retain(|at| *at != count);
+            let after = order.iter().position(|at| *at == width).map_or(order.len(), |at| at.saturating_add(1));
+            order.insert(after, count);
         }
-        said.iter().for_each(|said| help(&mut out, said));
-        let takes = if entry.is_flag() { "true or false".to_owned() } else { entry.takes() };
-        help(&mut out, &format!("Takes {takes}."));
-        let (key, given) = (entry.spec.key(), options.has(entry.spec.name));
-        let value = match (entry.is_flag(), options.value(entry.spec.name)) {
-            (true, _) => given.to_string(),
-            (false, Some(value)) => value_written(entry, value),
-            (false, None) => value_written(entry, &entry.default().unwrap_or_default()),
-        };
-        out.push_str(&format!("{}{key} = {value}\n", if given { "" } else { "# " }));
+    }
+    let group = |out: &mut String, below: bool| {
+        for (_, text) in order.iter().filter_map(|at| placed.get(*at)).filter(|(under, _)| *under == below) {
+            out.push('\n');
+            out.push_str(text);
+        }
+    };
+    group(&mut out, false);
+    if let Some(import) = &config.import {
+        let paths: Vec<String> = import.paths.iter().map(|path| quoted(path)).collect();
+        out.push_str(&format!("\n{IMPORT} = [{}]\n", paths.join(", ")));
+        group(&mut out, true);
     }
     out.push('\n');
     banner(&mut out, KEYS_TITLE);
@@ -250,6 +377,46 @@ pub(super) fn written(catalog: &Catalog, options: &Parsed<'_>, settings: &[&'sta
     out.push('\n');
     out.push_str(&keys_written(settings, keymaps, &Keymaps::new(settings)));
     out
+}
+
+/// Option `entry` as [`written`] writes it, under its lines of help, and whether it goes below the
+/// `import` line of `config`.
+fn option_written(catalog: &Catalog, entry: &Entry, options: &Parsed<'_>, config: &Config) -> (bool, String) {
+    let mut out = String::new();
+    // Each line of help it has: a setting that two backends declare has one from each.
+    let mut said: Vec<&str> = Vec::new();
+    for other in catalog.entries().iter().filter(|other| other.spec.name == entry.spec.name) {
+        if !said.contains(&other.spec.help) && !other.spec.help.is_empty() {
+            said.push(other.spec.help);
+        }
+    }
+    said.iter().for_each(|said| help(&mut out, said));
+    let takes = if entry.is_flag() { "true or false".to_owned() } else { entry.takes() };
+    help(&mut out, &format!("Takes {takes}."));
+    let name = entry.spec.name;
+    let (key, given) = (entry.spec.key(), options.stated(name));
+    let written_as = |value: Option<&str>, on: bool| match (entry.is_flag(), value) {
+        (true, _) => on.to_string(),
+        (false, Some(value)) => value_written(entry, value),
+        (false, None) => value_written(entry, &entry.default().unwrap_or_default()),
+    };
+    let value = written_as(options.value(name), options.has(name));
+    // The config's line that the value in effect comes from, where it comes from the config.
+    let read = (given && options.by_config(name)).then(|| config.options.iter().rposition(|set| set.name == name)).flatten();
+    let set = read.and_then(|at| config.options.get(at));
+    let below = config.import.is_some() && given && set.is_none_or(|set| set.from == From::Below);
+    // From an imported file: which, and what the config gives without it, the value read before it.
+    let comment = match set.map(|set| set.from) {
+        Some(From::Imported(at)) => {
+            let before = read.and_then(|read| config.options.get(..read)).and_then(|before| before.iter().rev().find(|set| set.name == name));
+            let without = before.map_or_else(|| written_as(None, false), |set| written_as(set.value.as_deref(), set.on));
+            let file = config.imported.get(at).map_or("", |imported| imported.written.as_str());
+            format!("  # {}", super::printable(&format!("from {file}; {} gives {without}", config.name)))
+        }
+        _ => String::new(),
+    };
+    out.push_str(&format!("{}{key} = {value}{comment}\n", if given { "" } else { "# " }));
+    (below, out)
 }
 
 /// Into `out`, the banner that starts a part of the template: a rule of [`RULE`] `#`, the part's
@@ -551,11 +718,11 @@ fn unknown(name: &str) -> String {
     format!("unknown option {name}")
 }
 
-/// What `value`, written `written` in the file, gives the option `entry`: `None` for a flag set
-/// to `false`, which is a flag not given; a flag's `None`, or the value as the command line would
-/// give it, read by the parser of the command line's, so that the two say the same of a bad one.
-/// A flag is a boolean, a number is an integer or a string, and a named value is a string.
-fn given(entry: &Entry, value: &DeValue<'_>, written: &str) -> Result<Option<Option<String>>, String> {
+/// What `value`, written `written` in the file, gives the option `entry`, and whether it is on: a
+/// flag's `None`, on as `true` and off as `false`, or the value as the command line would give it,
+/// read by the parser of the command line's, so that the two say the same of a bad one. A flag is
+/// a boolean, a number is an integer or a string, and a named value is a string.
+fn given(entry: &Entry, value: &DeValue<'_>, written: &str) -> Result<(Option<String>, bool), String> {
     // What a value of the wrong kind is said as: a short one as it is written.
     let got = || match value {
         DeValue::Array(_) => "an array".to_owned(),
@@ -564,8 +731,7 @@ fn given(entry: &Entry, value: &DeValue<'_>, written: &str) -> Result<Option<Opt
     };
     if entry.is_flag() {
         return match value {
-            DeValue::Boolean(true) => Ok(Some(None)),
-            DeValue::Boolean(false) => Ok(None),
+            DeValue::Boolean(on) => Ok((None, *on)),
             _ => Err(format!("expected true or false, got {}", got())),
         };
     }
@@ -579,7 +745,7 @@ fn given(entry: &Entry, value: &DeValue<'_>, written: &str) -> Result<Option<Opt
         _ => return Err(format!("expected {}, got {}", entry.takes(), got())),
     };
     entry.read(&text)?;
-    Ok(Some(Some(text)))
+    Ok((Some(text), true))
 }
 
 #[cfg(test)]
@@ -612,6 +778,7 @@ mod tests {
             OptionSpec { alias: Some("--zoom"), ..option("--per-row", Some("N"), COUNT) },
             option("--recurse", None, Shape::Flag),
             option("--pager", None, Shape::Flag),
+            option("--no-pager", None, Shape::Flag),
             OptionSpec { config: Settable::No("it belongs to one run"), ..option("--pages", Some("1,3-5"), Shape::Pages) },
         ];
         let password = OptionSpec { config: Settable::No("a secret"), ..option("--password", Some("PW"), Shape::Text) };
@@ -636,8 +803,17 @@ mod tests {
         let value = |text: &str| Some(text.to_owned());
         assert_eq!(
             sets(text),
-            Ok(vec![("--width", value("72"), 2), ("--theme", value("dark"), 3), ("--recurse", None, 5), ("--per-row", value("3"), 6)])
+            Ok(vec![
+                ("--width", value("72"), 2),
+                ("--theme", value("dark"), 3),
+                ("--recurse", None, 5),
+                ("--per-row", value("3"), 6),
+                ("--pager", None, 7)
+            ])
         );
+        // A flag is on as `true`, off as `false`; every other option is on.
+        let on: Vec<bool> = Config::parse(text, &catalog()).unwrap().options.iter().map(|set| set.on).collect();
+        assert_eq!(on, [true, true, true, true, false]);
         assert_eq!(sets(""), Ok(Vec::new()));
         assert_eq!(sets("\n# Only this.\n"), Ok(Vec::new()));
         // An integer in another base, or with its digits apart, is the number it is.
@@ -730,7 +906,7 @@ mod tests {
     /// The options that `config` sets, as given.
     fn options(config: &Config) -> Parsed<'_> {
         let mut options = Parsed::default();
-        config.options.iter().for_each(|set| options.configure(set.name, set.value.as_deref()));
+        config.options.iter().for_each(|set| options.configure(set.name, set.value.as_deref(), set.on));
         options
     }
 
@@ -758,7 +934,7 @@ mod tests {
     #[test]
     fn the_template_writes_a_key_that_both_keymaps_bind_alike_once_under_keys() {
         let (catalog, settings): (Catalog, [&'static Setting; 2]) = (catalog(), [&SETTINGS[0], &SETTINGS[1]]);
-        let template = written(&catalog, &Parsed::default(), &settings, &Keymaps::new(&settings));
+        let template = written(&catalog, &Parsed::default(), &Config::default(), &settings, &Keymaps::new(&settings));
         let headers = ["[keys]", "[keys.pages]", "[keys.list]"];
         let sets_nothing = |line: &str| line.is_empty() || line.starts_with("##") || line.starts_with("# ") || headers.contains(&line);
         assert!(template.lines().all(sets_nothing), "{template}");
@@ -860,7 +1036,7 @@ mod tests {
         let text = "width = 72\ntheme = \"dark\"\nrecurse = true\n[keys]\nx = \"quit\"\nq = \"none\"\nD = \"quit\"\n[keys.list]\nJ = \"list-tile-down\"\n[keys.pages]\nenter = \"next\"\n";
         let config = Config::parse(text, &catalog).unwrap();
         let keymaps = Keymaps::bound(&settings, &config.keys).unwrap();
-        let effective = written(&catalog, &options(&config), &settings, &keymaps);
+        let effective = written(&catalog, &options(&config), &config, &settings, &keymaps);
         for line in ["width = 72", "theme = \"dark\"", "recurse = true", "# per-row = \"auto\"", "[keys]", "[keys.pages]", "[keys.list]"] {
             assert_eq!(effective.lines().filter(|other| *other == line).count(), 1, "{line}\n{effective}");
         }
@@ -880,7 +1056,7 @@ mod tests {
         let read = Keymaps::bound(&settings, &again.keys).unwrap();
         assert_eq!(keys_of(&read, &settings), keys_of(&keymaps, &settings));
         assert_ne!(keys_of(&read, &settings), keys_of(&defaults, &settings));
-        assert_eq!(written(&catalog, &options(&again), &settings, &read), effective, "written again, it is the same file");
+        assert_eq!(written(&catalog, &options(&again), &again, &settings, &read), effective, "written again, it is the same file");
     }
 
     /// A command's keys keep their order through the file. `[keys]` comes first, so of the keys
@@ -896,7 +1072,7 @@ mod tests {
             (keymaps.of(Mode::Pages).each(&[Command::Quit]), keymaps.of(Mode::List).each(&[Command::Quit])),
             ("a  b  q  ctrl-c".to_owned(), "b  q  ctrl-c".to_owned())
         );
-        let effective = written(&catalog, &Parsed::default(), &settings, &keymaps);
+        let effective = written(&catalog, &Parsed::default(), &Config::default(), &settings, &keymaps);
         let [both, pages, list] = tables(&effective);
         // `b` is behind `a` in a file's pages: under `[keys]` it would come before it.
         let has = |table: &str, line: &str| table.lines().any(|other| other == line);
@@ -960,10 +1136,10 @@ mod tests {
         let keymaps = Keymaps::new(&settings);
         for (count, width) in [("3", "72"), ("03", "072"), ("+3", "+72"), ("0003", "00072")] {
             let mut options = Parsed::default();
-            options.configure("--per-row", Some(count));
-            options.configure("--width", Some(width));
-            options.configure("--theme", Some("dark"));
-            let text = written(&catalog, &options, &settings, &keymaps);
+            options.configure("--per-row", Some(count), true);
+            options.configure("--width", Some(width), true);
+            options.configure("--theme", Some("dark"), true);
+            let text = written(&catalog, &options, &Config::default(), &settings, &keymaps);
             for line in ["per-row = 3", "width = 72", "theme = \"dark\""] {
                 assert_eq!(text.lines().filter(|other| *other == line).count(), 1, "{count} {width}: {line}\n{text}");
             }
@@ -1071,6 +1247,186 @@ mod tests {
         assert_eq!(line("", 0), 1);
     }
 
+    /// A directory of `test`'s own, `files` written in it, each its name and its text.
+    fn dir_of(test: &str, files: &[(&str, &str)]) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("clview-config-{test}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        for (name, text) in files {
+            std::fs::write(dir.join(name), text).unwrap();
+        }
+        dir
+    }
+
+    /// The config `config.toml` in `dir`, with what it imports.
+    fn read_in(dir: &Path) -> Result<Config, String> {
+        Config::read(Which::File(dir.join("config.toml").to_str().unwrap()), &catalog())
+    }
+
+    /// `dir`'s file `name` as a message names it.
+    fn named(dir: &Path, name: &str) -> String {
+        shown(&dir.join(name), std::env::var_os("HOME").map(PathBuf::from).as_deref())
+    }
+
+    /// `import` reads its files at its place, in the order of its array: an option of the config
+    /// above the line gives way to the same option in a file, one below it wins, and of two files
+    /// the later wins. A file that is not there sets nothing. A path is from the config's
+    /// directory, or whole.
+    #[test]
+    fn an_import_is_read_at_its_place_so_an_option_above_gives_way_and_one_below_wins() {
+        let whole = dir_of("import-whole", &[("c.toml", "recurse = true\n")]);
+        let config =
+            format!("width = 72\nimport = [\"a.toml\", \"b.toml\", \"none.toml\", \"{}\"]\ntheme = \"light\"\n", whole.join("c.toml").display());
+        let dir = dir_of(
+            "import-place",
+            &[("config.toml", &config), ("a.toml", "theme = \"dark\"\nwidth = 80\nper-row = 2\n"), ("b.toml", "per-row = 3\n")],
+        );
+        let read = read_in(&dir).unwrap();
+        let from: Vec<(&str, From)> = read.options.iter().map(|set| (set.name, set.from)).collect();
+        assert_eq!(
+            from,
+            [
+                ("--width", From::Above),
+                ("--theme", From::Imported(0)),
+                ("--width", From::Imported(0)),
+                ("--per-row", From::Imported(0)),
+                ("--per-row", From::Imported(1)),
+                ("--recurse", From::Imported(3)),
+                ("--theme", From::Below),
+            ]
+        );
+        let options = options(&read);
+        let values = ["--width", "--theme", "--per-row"].map(|name| options.value(name));
+        assert_eq!((values, options.has("--recurse")), ([Some("80"), Some("light"), Some("3")], true));
+        // Each file, there or not, as written, as a message names it, and as opened.
+        let imported: Vec<(&str, String)> = read.imported.iter().map(|imported| (imported.written.as_str(), imported.shown.clone())).collect();
+        assert_eq!(imported.len(), 4);
+        assert_eq!(imported[..3], [("a.toml", named(&dir, "a.toml")), ("b.toml", named(&dir, "b.toml")), ("none.toml", named(&dir, "none.toml"))]);
+        assert_eq!(read.imported[3].path, whole.join("c.toml"));
+        assert_eq!((read.import.map(|import| import.line), read.name.as_str()), (Some(2), "config.toml"));
+        // None imported, or an empty array: the config alone, all of it above.
+        let alone = read_in(&dir_of("import-none", &[("config.toml", "import = []\nwidth = 72\n")])).unwrap();
+        assert_eq!(alone.options.iter().map(|set| set.from).collect::<Vec<_>>(), [From::Below]);
+        let _ = (std::fs::remove_dir_all(&dir), std::fs::remove_dir_all(&whole));
+    }
+
+    /// A flag set to `false` turns it off: in an imported file, it turns off a `true` above the
+    /// `import` line, and gives way to a `true` below it.
+    #[test]
+    fn a_flag_set_to_false_in_an_import_turns_off_one_above_and_gives_way_to_one_below() {
+        let on = |config: &str| {
+            let dir = dir_of("import-flag", &[("config.toml", config), ("off.toml", "recurse = false\n")]);
+            let on = options(&read_in(&dir).unwrap()).has("--recurse");
+            let _ = std::fs::remove_dir_all(&dir);
+            on
+        };
+        assert!(!on("recurse = true\nimport = [\"off.toml\"]\n"));
+        assert!(on("import = [\"off.toml\"]\nrecurse = true\n"));
+        assert!(on("recurse = true\n"), "nothing imported");
+        assert!(!on("recurse = false\n") && !on("import = [\"off.toml\"]\n"));
+    }
+
+    /// What is wrong with an imported file is said with that file and its line. It holds options
+    /// only: `import` and any table are refused, whatever is in them. An `import` line that is no
+    /// array of strings, or names more than 16 files, is refused in the config.
+    #[test]
+    fn what_is_wrong_with_an_imported_file_says_that_file_and_its_line() {
+        let wrong = |config: &str, imported: &str| {
+            let dir = dir_of("import-wrong", &[("config.toml", config), ("x.toml", imported)]);
+            let why = read_in(&dir).unwrap_err();
+            let _ = std::fs::remove_dir_all(&dir);
+            (why, named(&dir, "x.toml"), named(&dir, "config.toml"))
+        };
+        let import = "import = [\"x.toml\"]\n";
+        for (imported, said) in [
+            ("theme = \"dark\"\nwidth = 300\n", "2: width: expected window or 20–200, got 300"),
+            ("[keys]\nx = \"quit\"\n", "1: keys: an imported file holds options only"),
+            ("\nkeys = {}\n", "2: keys: an imported file holds options only"),
+            ("import = []\n", "1: import: an imported file holds options only"),
+            ("[other]\n", "1: other: an imported file holds options only"),
+            ("width = { most = 3 }\n", "1: width: an imported file holds options only"),
+            ("frobnicate = 1\n", "1: unknown option frobnicate"),
+        ] {
+            let (why, file, _) = wrong(import, imported);
+            assert_eq!(why, format!("{file}:{said}"), "{imported:?}");
+        }
+        let (why, file, _) = wrong(import, "theme = ");
+        assert!(why.starts_with(&format!("{file}:1: ")), "no TOML: {why}");
+        for (config, said) in [
+            ("import = \"x.toml\"\n", "1: import: expected an array of paths, each a string"),
+            ("width = 72\nimport = [1]\n", "2: import: expected an array of paths, each a string"),
+            ("import = [[\"x.toml\"]]\n", "1: import: expected an array of paths, each a string"),
+        ] {
+            let (why, _, file) = wrong(config, "");
+            assert_eq!(why, format!("{file}:{said}"), "{config:?}");
+        }
+        let many = format!("import = [{}]\n", vec!["\"x.toml\""; 17].join(", "));
+        let (why, _, file) = wrong(&many, "");
+        assert_eq!(why, format!("{file}:1: import: expected at most 16 paths, got 17"));
+        // One that is no regular file is refused as a config is.
+        let dir = dir_of("import-dir", &[("config.toml", "import = [\"sub\"]\n")]);
+        std::fs::create_dir_all(dir.join("sub")).unwrap();
+        assert_eq!(read_in(&dir).unwrap_err(), format!("{}: not a regular file", named(&dir, "sub")));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// `pager` and `no-pager` are one option: of the two, the one read later wins, across files;
+    /// one file that sets both to `true` is refused, with that file and its line.
+    #[test]
+    fn pager_and_no_pager_read_later_wins_across_files_and_one_file_sets_one() {
+        let run = |config: &str, imported: &str| {
+            let dir = dir_of("import-pager", &[("config.toml", config), ("x.toml", imported)]);
+            let read = read_in(&dir).unwrap();
+            let paging = super::super::configured(Parsed::default(), &read).map(|options| (options.has("--pager"), options.has("--no-pager")));
+            let _ = std::fs::remove_dir_all(&dir);
+            (paging, named(&dir, "x.toml"), named(&dir, "config.toml"))
+        };
+        assert_eq!(run("pager = true\nimport = [\"x.toml\"]\n", "no-pager = true\n").0, Ok((false, true)));
+        assert_eq!(run("import = [\"x.toml\"]\npager = true\n", "no-pager = true\n").0, Ok((true, false)));
+        assert_eq!(run("no-pager = true\nimport = [\"x.toml\"]\n", "no-pager = false\n").0, Ok((false, false)));
+        assert_eq!(run("pager = true\nimport = [\"x.toml\"]\n", "pager = false\nno-pager = false\n").0, Ok((false, false)));
+        let (both, file, _) = run("import = [\"x.toml\"]\n", "pager = true\nno-pager = true\n");
+        assert_eq!(both, Err(format!("{file}:2: pager and no-pager are both true: set one of them")));
+        let (both, _, file) = run("pager = true\nimport = [\"x.toml\"]\nno-pager = true\n", "");
+        assert_eq!(both, Err(format!("{file}:3: pager and no-pager are both true: set one of them")));
+    }
+
+    /// What clv writes of the config in effect places each value where it was read: what the
+    /// command line typed and what the config sets below `import` under the line, the rest above
+    /// it; a value from an imported file says so, with what the config gives without it. Read
+    /// back, with the same files beside it, it gives the same options.
+    #[test]
+    fn the_config_in_effect_places_each_value_above_or_below_import_and_reads_back() {
+        let (catalog, settings): (Catalog, [&'static Setting; 2]) = (catalog(), [&SETTINGS[0], &SETTINGS[1]]);
+        let keymaps = Keymaps::new(&settings);
+        let config = "theme = \"light\"\nrecurse = true\nimport = [\"x.toml\"]\nwidth = 72\n";
+        let dir = dir_of("import-written", &[("config.toml", config), ("x.toml", "theme = \"dark\"\nrecurse = false\nwidth = 80\n")]);
+        let read = read_in(&dir).unwrap();
+        let typed: Vec<String> = ["--per-row", "2"].map(str::to_owned).to_vec();
+        let typed = Parsed::parse(&typed, &catalog).unwrap();
+        let in_effect = super::super::configured(typed.clone(), &read).unwrap();
+        let text = written(&catalog, &in_effect, &read, &settings, &keymaps);
+        let (above, below) = text.split_once("\nimport = [\"x.toml\"]\n").unwrap();
+        // Below the line, the options until the banner of the keys.
+        let below = below.split(&"#".repeat(RULE)).next().unwrap_or_default();
+        assert!(above.contains("\ntheme = \"dark\"  # from x.toml; config.toml gives \"light\"\n"), "{text}");
+        assert!(above.contains("\nrecurse = false  # from x.toml; config.toml gives true\n"), "{text}");
+        assert!(below.contains("\nper-row = 2\n") && below.contains("\nwidth = 72\n") && !below.contains("theme"), "{text}");
+        assert!(!above.contains("per-row = 2") && !above.contains("width = 72"), "{text}");
+        // Read back beside the same file, with nothing typed: the same options in effect.
+        std::fs::write(dir.join("config.toml"), &text).unwrap();
+        let back = read_in(&dir).unwrap();
+        let again = super::super::configured(Parsed::default(), &back).unwrap();
+        for name in ["--theme", "--width", "--per-row"] {
+            assert_eq!(again.value(name), in_effect.value(name), "{name}\n{text}");
+        }
+        assert_eq!(again.has("--recurse"), in_effect.has("--recurse"));
+        // A flag that nothing sets is commented out still; with no `import` line, one group.
+        let none = written(&catalog, &Parsed::default(), &Config::default(), &settings, &keymaps);
+        assert!(none.contains("\n# recurse = false\n") && !none.contains("import ="), "{none}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     proptest::proptest! {
         /// Whatever keys a config binds and unbinds, in one keymap and in both, what clv writes of
         /// the keymaps reads back to the same keymaps: the same keys for each command, in the same
@@ -1097,14 +1453,14 @@ mod tests {
                 }
             }
             if let Ok(keymaps) = Keymaps::bound(&settings, &given) {
-                let text = written(&catalog, &Parsed::default(), &settings, &keymaps);
+                let text = written(&catalog, &Parsed::default(), &Config::default(), &settings, &keymaps);
                 let config = Config::parse(&text, &catalog);
                 proptest::prop_assert!(config.is_ok(), "{:?}\n{}", config, text);
                 let read = Keymaps::bound(&settings, &config.map(|config| config.keys).unwrap_or_default());
                 proptest::prop_assert!(read.is_ok(), "{:?}\n{}", read, text);
                 let read = read.unwrap_or_default();
                 proptest::prop_assert_eq!(keys_of(&read, &settings), keys_of(&keymaps, &settings), "{}", text);
-                proptest::prop_assert_eq!(&written(&catalog, &Parsed::default(), &settings, &read), &text);
+                proptest::prop_assert_eq!(&written(&catalog, &Parsed::default(), &Config::default(), &settings, &read), &text);
                 let [both, pages, list] = tables(&text);
                 let keys = |table: &str| {
                     let bound = table.lines().filter(|line| !line.starts_with("##") && !line.is_empty());
@@ -1123,9 +1479,9 @@ mod tests {
         fn no_text_of_a_config_panics(
             lines in proptest::collection::vec(
                 (
-                    "(width|theme|per-row|recurse|pager|pages|password|zoom|keys|keys.x|keys.pages.enter|keys.list.\"/\"|keys.ctrl-c|\\[keys\\]|\\[\\[a\\]\\]|[a-z.\"' -]{0,8})",
+                    "(width|theme|per-row|recurse|pager|pages|password|zoom|import|autosave-to|keys|keys.x|keys.pages.enter|keys.list.\"/\"|keys.ctrl-c|\\[keys\\]|\\[\\[a\\]\\]|[a-z.\"' -]{0,8})",
                     "( = |=| |\\.x = )",
-                    "(72|300|-1|0x48|1e9|true|false|\"dark\"|\"auto\"|'window'|\"quit\"|\"none\"|\"list-open\"|\\[1, 2\\]|\\{ a = 1 \\}|1979-05-27|\"\"\"|[\\PC]{0,6})",
+                    "(72|300|-1|0x48|1e9|true|false|\"dark\"|\"auto\"|'window'|\"quit\"|\"none\"|\"list-open\"|\\[1, 2\\]|\\[\"a.toml\"\\]|\\[\\]|\\{ a = 1 \\}|1979-05-27|\"\"\"|[\\PC]{0,6})",
                 ),
                 0..12,
             ),
