@@ -1,6 +1,6 @@
 # Spec-0017: Save the settings changed in the pager to a file that the config imports
 
-- **Status:** Implementing
+- **Status:** Done
 - **Date:** 2026-11-26
 - **Related:** [Spec-0015](0015-read-options-and-keys-from-a-config-file.md), which this builds
   on, and which left out "Settings saved from the pager" and includes;
@@ -486,3 +486,4 @@ saves a list's zoom as a `tile-width`, so a list in a bigger window next time sh
 - 2026-11-29 — Implementing ([notes](0017-save-pager-settings-to-an-autosave-file-impl-20261129_2032.md)).
 - 2026-11-29 — Codex review, round 1: a link at the autosave path is written through and kept, which settles the open question "A link at the autosave path" ([notes](0017-save-pager-settings-to-an-autosave-file-impl-20261129_2032.md)).
 - 2026-11-30 — A count that makes the width give way saves the width's default, not the width set before: decided with the owner after a manual check, where a saved `width = 20` came back after the reader had seen it give way ([notes](0017-save-pager-settings-to-an-autosave-file-impl-20261129_2032.md)).
+- 2026-11-30 — Done.
