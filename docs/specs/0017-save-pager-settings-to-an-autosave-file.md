@@ -463,7 +463,7 @@ saves a list's zoom as a `tile-width`, so a list in a bigger window next time sh
 ## Done
 
 - [ ] The quality gates in [`CONTRIBUTING.md`](../../CONTRIBUTING.md#quality-gates) pass.
-- [ ] Tests added, each seen failing without the change: the `fit::` property test of a width
+- [x] Tests added, each seen failing without the change: the `fit::` property test of a width
   saved, the `config::` tests of `import`'s place, the `autosave::` property test, and the
   `tests/it` tests that the Tasks name.
 - [ ] Manual: in kitty, with a config from `--generate-config`, open a Markdown file, press `D`
@@ -475,7 +475,7 @@ saves a list's zoom as a `tile-width`, so a list in a bigger window next time sh
 - [ ] Manual: in kitty, open a directory of pictures in a window of 120 columns: four tiles to a
   row. Press `.` once (three to a row, 38 columns each), and `q`. Open it again in a window of 240
   columns: six to a row, each 38 columns wide.
-- [ ] The docs say what shipped ([When a spec is Done](README.md#when-a-spec-is-done)), the two
+- [x] The docs say what shipped ([When a spec is Done](README.md#when-a-spec-is-done)), the two
   ADRs are written, and the backlog's bullet "Settings saved from the pager" is gone.
 
 ## Changelog

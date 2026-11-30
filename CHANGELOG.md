@@ -41,7 +41,7 @@ works today. A version's section becomes the notes of its
 - clv saves the settings that you change in the pager, when you quit, to `config-autosave.toml`
   beside the config, and reads them back the next time. The theme, a document's width, font and
   margin, a list's tile width and auto-reload are saved. clv writes only what differs from the
-  config, and never edits the config itself. A config written before this release saves too, as
+  config, and never edits the config itself. A config that leaves out the two lines saves too, as
   does no config at all: `autosave-to = false` in the config turns it off. An option written below
   the config's `import` line wins over the saved value. `--generate-config` writes both lines,
   commented out.

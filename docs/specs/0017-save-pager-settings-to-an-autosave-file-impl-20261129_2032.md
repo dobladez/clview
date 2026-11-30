@@ -148,3 +148,15 @@ surprises, and what a later reader would want.
   (`generate_config_…`, `the_template_uncommented_is_no_config`); no warning for a file saved to and
   not read (`autosave_by_default_print_config_…`); the shared home without its config
   (`autosave_never_reaches_the_tests_shared_config_home`).
+
+## The Done checklist
+
+- The changelog's line says "a config that leaves out the two lines saves too", not "a config
+  written before this release": the config itself is new under `## Unreleased`, so no release has
+  a config to be written before this one.
+- Ticked: the tests seen failing (each task's notes say how), and the docs (usage, architecture, the
+  changelog, ADR-0045 and ADR-0046 in the index, the backlog's bullet gone; README's Plans had
+  none to take out).
+- Open: the quality gates, whose clippy fails on this machine's toolchain (rustc 1.100.1) for lints
+  in code this spec doesn't touch; with those two lints allowed, it is clean. And the three manual
+  checks in kitty, with task 1's, for the user.
