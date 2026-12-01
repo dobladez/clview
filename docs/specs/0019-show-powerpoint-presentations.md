@@ -2,178 +2,264 @@
 
 - **Status:** Ready
 - **Date:** 2026-11-30
-- **Related:** [ADR-0005](../adr/0005-word-documents-through-wordcrafts-readers-layout-and-renderer.md)
-  (wordcraft's readers and renderer, the pattern this follows);
-  [ADR-0006](../adr/0006-spreadsheets-printed-by-gridcraft-to-a-pdf-the-pdf-backend-shows.md)
-  (gridcraft, a git dependency the same way);
-  [ADR-0008](../adr/0008-no-vectorcraft-backend-for-its-own-format-alone.md) (a backend weighed by
-  what it adds to the binary); [ADR-0019](../adr/0019-a-list-opens-its-files-when-their-tiles-are-wanted.md)
-  (a deck opened when its tile is wanted);
-  [ADR-0028](../adr/0028-matches-tinted-into-the-pages-pixels.md) (a match tinted into the pixels);
-  [ADR-0038](../adr/0038-an-epub-as-one-document-its-package-read-by-rbook-in-a-worker.md) (a
-  library in a capped worker process, one way this may go);
-  [ADR-0039](../adr/0039-a-backend-sure-of-a-file-wins-over-one-that-finds-a-mark-in-it.md) (which
-  backend opens a file). In the manual: [Spreadsheets](../usage.md#spreadsheets),
-  [Searching a document's text](../usage.md#searching-a-documents-text),
-  [Following links](../usage.md#following-links) and [Limits](../usage.md#limits). In the
-  architecture: [Backends](../architecture.md#backends),
-  [How each opens](../architecture.md#how-each-opens-and-what-it-keeps),
-  [Searching a file's text](../architecture.md#searching-a-files-text-searchrs-pagerrs) and
-  [Following a file's links](../architecture.md#following-a-files-links-hintsrs-linkrs-pagerrs).
-  It delivers none of README's Plans. Spec-0020, to be written next, adds a deck's animation steps
-  and speaker notes on top of it.
+- **Related:**
+  - [ADR-0005](../adr/0005-word-documents-through-wordcrafts-readers-layout-and-renderer.md):
+    wordcraft's readers and renderer, the pattern that this spec follows.
+  - [ADR-0006](../adr/0006-spreadsheets-printed-by-gridcraft-to-a-pdf-the-pdf-backend-shows.md):
+    gridcraft, a git dependency pinned the same way.
+  - [ADR-0008](../adr/0008-no-vectorcraft-backend-for-its-own-format-alone.md): a backend weighed
+    by what it adds to the binary.
+  - [ADR-0019](../adr/0019-a-list-opens-its-files-when-their-tiles-are-wanted.md): a file opened
+    when its tile is wanted.
+  - [ADR-0028](../adr/0028-matches-tinted-into-the-pages-pixels.md): a match tinted into the
+    page's pixels.
+  - [ADR-0038](../adr/0038-an-epub-as-one-document-its-package-read-by-rbook-in-a-worker.md): a
+    library in a worker process with caps, one way that this spec can go.
+  - [ADR-0039](../adr/0039-a-backend-sure-of-a-file-wins-over-one-that-finds-a-mark-in-it.md):
+    which backend opens a file.
+  - The manual: [Spreadsheets](../usage.md#spreadsheets),
+    [Searching a document's text](../usage.md#searching-a-documents-text),
+    [Following links](../usage.md#following-links), [Limits](../usage.md#limits).
+  - The architecture: [Backends](../architecture.md#backends),
+    [How each opens](../architecture.md#how-each-opens-and-what-it-keeps),
+    [Searching a file's text](../architecture.md#searching-a-files-text-searchrs-pagerrs),
+    [Following a file's links](../architecture.md#following-a-files-links-hintsrs-linkrs-pagerrs).
+  - It delivers none of README's Plans.
 
 ## Summary
 
-PowerPoint decks are as common as Word documents and workbooks, but clv shows a `.pptx` as a zip's
-folder and refuses a `.ppt`. This spec adds a backend for presentations, a slide a page: `.pptx`
-and its kin (`.pptm`, `.potx`, `.potm`, `.ppsx`, `.ppsm`), and PowerPoint 97-2003's `.ppt`, `.pot`
-and `.pps`. The backend reads a deck with the readers of
-[deckcraft](https://github.com/storytold/deckcraft) (`deckcraft-pptx`, `deckcraft-ppt`), and draws
-each slide to pixels with `deckcraft-render`, as the Word backend draws through wordcraft's
-renderer, with no PDF between them as a spreadsheet has. deckcraft is a git dependency pinned to
-one commit, as wordcraft and gridcraft are, and only the backend's file names it. A slide shows as
-PowerPoint's editor shows it: its master, layout, theme, pictures, shapes, tables and charts, every
-shape in place and no animation run. A hidden slide shows in its place, marked as hidden, and a
-slide with animations is marked too. The reader searches a deck's text with `/` and follows its
-links with `f`. A deck shows anywhere a file does: alone, in a list (its first slide as the tile),
-in an archive, through a pipe, and as text cells.
-
-A probe on 2026-11-30 (deckcraft at `7c5bbeda349105b332b4174e7177c07a95f97796`, craft-libs at
-`82ae5969349f2f70175011e01983eea32e4ae905`, a release build on an Apple M3 Max) built the three
-crates in 1 min 13 s, with no egui, winit or krilla. It read five real decks (three `.pptx` of
-4–12 MB and 27–53 slides, two `.ppt`) in 2–40 ms, and drew a slide at 1440 × 810 in 1–130 ms. The
-slides matched their content: themes, backgrounds, logos, accented text. The probe binary was
-11.9 MB.
+PowerPoint presentations are as common as Word documents and workbooks. Today clv shows a `.pptx`
+as the folder of a zip, and it refuses a `.ppt`. This spec adds a backend that shows a presentation
+as pages, one page for each slide. The backend reads a presentation with the readers of
+[deckcraft](https://github.com/storytold/deckcraft), and it draws each slide to pixels with
+deckcraft's renderer. deckcraft is a git dependency pinned to one commit, as wordcraft and
+gridcraft are. A slide shows as PowerPoint's editor shows it, with no animation run. The reader
+can search the text of a presentation with `/` and follow its links with `f`.
 
 ## Requirements
 
-### Which files
+### The formats
 
-- A `.pptx` and its kin: a zip with a file in `ppt/` among the names its first 1024 bytes hold, or
-  a zip with one of their names. The backend is asked before the epub and zip backends, after the
-  Word and spreadsheet backends ([Backends](../architecture.md#backends)).
-- A `.ppt`, `.pot` or `.pps`: a compound file (`D0 CF 11 E0`), by its name only, since Word
-  documents and workbooks are compound files too.
-- A compound file with a name of the `.pptx` kind is a deck protected with a password. clv refuses
-  it and says that it is protected: deckcraft detects the encryption (`deckcraft_pptx::is_encrypted`)
-  but does not decrypt it.
-- A file the readers refuse costs that file alone, with deckcraft's reason in the reader's words.
+- PowerPoint presentations: `.pptx`, `.pptm`, `.ppsx` and `.ppsm`, and the templates `.potx` and
+  `.potm`. deckcraft reads them with `deckcraft-pptx`.
+- PowerPoint 97-2003 presentations: `.ppt`, `.pps` and `.pot`. deckcraft reads them with
+  `deckcraft-ppt`. This reader keeps text, shapes, pictures and hidden slides. It reads no
+  hyperlinks, no actions, no animations, and no tables or charts of their own kind. So the
+  requirements below on links and animations apply to the first group only.
+
+### Which files the backend opens
+
+The backend is asked before the Word backend, so that it sees a presentation before the Word and
+spreadsheet backends claim it by a name ([Backends](../architecture.md#backends)).
+
+- A zip with a file in `ppt/` among the names that its first 1024 bytes hold is a presentation,
+  whatever its name.
+- A zip with the name of a presentation is a presentation, but not when its first file is a
+  `mimetype` file, or when the names in its first 1024 bytes include `word/` or `xl/`. An epub, an
+  OpenDocument file, or a Word or Excel package with a wrong name then goes to its own backend.
+- A compound file (`D0 CF 11 E0 A1 B1 1A E1`) with the name of a PowerPoint 97-2003 presentation
+  is one. A compound file without such a name is not, since Word documents and workbooks are
+  compound files too. Thus a `.ppt` through a pipe, which has no name, does not open.
+- A compound file with the name of a `.pptx` and its group:
+  - If `deckcraft_pptx::is_encrypted` says it is an encrypted package, clv says that the
+    presentation is protected with a password. deckcraft cannot decrypt it.
+  - Otherwise, clv says that it is not a presentation.
+- A presentation that deckcraft refuses (a zip without `ppt/presentation.xml`, broken XML) costs
+  that file alone. clv gives deckcraft's reason.
+- A presentation with no slides does not open: clv says that it has no slides.
+- The tests cover names in upper case, the macro-enabled names with their own content types, a
+  presentation with a Word name, a Word document with a presentation name, an epub with a
+  presentation name, and a zip whose first file is a stored PDF.
 
 ### Pages
 
-- A page for each slide, in the deck's order, at the slide's size in points.
-- Each slide is drawn at rest, as the editor shows it: every shape in place, no animation run, no
-  placeholder prompts or dashed outlines (`RenderOpts { edit: false, state: None }`). Date fields
-  show today's date.
+- clv shows one page for each slide, in the order of the presentation, at the size of the slide in
+  points.
+- clv draws each slide at rest, as the editor shows it: every shape in place, no animation run, no
+  placeholder prompts or dashed outlines (`RenderOpts { edit: false, ..Default::default() }`).
+  Date fields show the date of the day.
 - A hidden slide keeps its place, with the page warning `hidden slide`.
-- A slide with animations has a page warning that says how many clicks it has (`3 clicks of
-  animation`).
-- What deckcraft says when it reads the deck (`import_checked`'s warnings, slides it could not
-  find) comes with the first page's warnings.
-- `render_slide` catches its own panics and gives an empty image. The backend gives a failed page
-  for an empty image, never a blank one.
+- A slide with animations that the reader starts by clicks has a page warning that says how many
+  clicks it has: `3 clicks of animation`. The count is the number of steps of the main sequence that
+  wait for a click. A first step that starts by itself is not a click, and an animation started by
+  a trigger is not one. A slide whose animations all start by themselves has no warning.
+- deckcraft's warnings on reading the file come with the warnings of the first page:
+  `import_report` for the first group of formats, `import_checked` for the second. They include
+  slides that deckcraft could not find and content that it cut at its limits. When `--pages` leaves
+  out the first page, clv does not show them, as for a spreadsheet.
+- clv shows the warnings only through `printable`, as it shows every page's warnings.
+- On a panic, `render_slide` gives an opaque white image the size of the slide, and adds one to
+  `deckcraft_render::panics_caught()`. The backend reads that counter before and after each render.
+  When the counter went up and every pixel of the image is white, the backend gives a failed page,
+  not a white slide: `deckcraft could not draw this slide`. A white slide that is drawn while
+  another slide panics is the one case that this reads wrongly. Then clv shows a failed page where
+  a white page was correct.
 
-### Search and links
+### Search
 
-- `/` searches a deck's text: every text body on each slide, a table's cells included, hidden
-  slides too. A match is tinted where the slide shows it, as on a PDF's page and a document's
+- `/` searches the text that each slide shows: the text of each shape, the cells of a table, the
+  text in groups, and the text that the slide's layout and master put on it (a footer, a slide
+  number). The text of hidden slides is searched too.
+- The text of a chart is not searched: `place_slide_with` does not place charts.
+- A chunk is one paragraph that `place_slide_with` places, in the order of the slides, then in the
+  order of placement. `chunks_on(page)` is a range of chunks that does not break.
+- Positions in a text body are characters (Unicode scalar values), as `TextLayout` counts them.
+- The rectangles of a match come from `TextLayout::selection_rects`, moved onto the slide by the
+  `PlacedText`'s transform. clv takes the bounds of each, square to the page, and clips them to the
+  slide.
+- The search places the text with the same `RenderOpts` as the render, so a date field says the
+  same date in both.
+- clv tints a match into the slide's pixels, as on the page of a PDF or a document
   ([Searching a document's text](../usage.md#searching-a-documents-text)).
-- `f` labels a slide's links: a text's hyperlink and a shape's own action.
-  - A URL goes the way a PDF's URL goes, and `F` copies it.
-  - A link to a slide goes to that slide's page. Backspace comes back.
-  - The next, previous, first and last slide go where they say.
-  - An action clv does not run (a program, a macro, a sound, a custom show) is named on the status
+- The tests search text that wraps, text that turns, text in a group, and text in a table.
+
+### Links
+
+These apply to the first group of formats alone.
+
+- `f` labels the links of a slide: a hyperlink on text, and the action of a shape.
+- `place_slide_with` gives a box for each line of a hyperlink that wraps. clv joins the boxes of one
+  hyperlink into one `Link`, with a rectangle for each line, and keeps the limits of the `Links`
+  contract (`MAX_LINKS`, `MAX_LINK_RECTS`).
+- Where each link goes:
+  - A web address goes as the web address of a PDF goes. `F` copies it.
+  - A path to a file goes as the path in a document goes (`Target::File`).
+  - A link to a slide goes to the page of that slide. `backspace` comes back.
+  - The next, the previous, the first and the last slide go to that page. A hidden slide counts,
+    since it has a page. A link past the first or the last slide says that there is no slide there.
+  - The end of the show, the last slide seen, a custom show and a program are named on the status
     line, as an Org document's `elisp:` link is.
+- deckcraft drops the macro actions and the links to slides that do not exist when it reads the file.
+  clv names only the actions that deckcraft keeps.
+- clv never plays a sound, not even a sound on a link that it follows.
 
 ### Everywhere a file goes
 
-- A deck shows alone, through a pipe, inside a zip or a tar, and as text cells.
-- In a list, the backend defers a deck (`Backend::deferred`), and its tile is its first slide.
+- A presentation shows by itself, through a pipe, in a zip or a tar, and as text cells, through
+  the paths that every page takes for printing and for the pager.
+- In a list, the backend defers a presentation (`Backend::deferred`). Its tile is its first slide,
+  through the same source as when it is opened by itself, even when that slide is hidden. A
+  presentation that fails keeps its tile, as ADR-0019 says.
 
-### Costs and the pin
+### What a presentation can cost
 
-- clv refuses a deck larger than a cap of its own. A measurement sets the cap, in an ADR.
-- A hostile deck costs that deck, never the viewer. The same ADR measures hostile decks (a zip
-  bomb, 10,000 slides, groups nested deep, a picture that decodes to a very large size, broken
-  XML) and decides from them: in-process with `catch_unwind`, as the Word backend reads, or in a
-  worker process capped on its CPU time and heap, as the epub backend reads.
-- The same ADR measures what the backend adds to the release binary, as ADR-0008 did for
-  vectorcraft.
-- Every deckcraft crate comes from one `rev`. `tests/it/deckcraft.rs` checks that the `rev`s
-  agree. It checks that no crate deckcraft patches is built here, except `epaint_default_fonts`:
-  deckcraft's fork of it holds the same font files as crates.io's 0.37.0, and differs only in
-  code for wasm. It checks that nothing else names deckcraft.
+- clv reads at most a cap of bytes from a presentation, through `Input::at_most`, before it holds
+  the file in memory. Thus a pipe and the file of an archive are bounded too. A measurement sets
+  the cap.
+- A hostile presentation costs that presentation, never the viewer. `catch_unwind` alone cannot
+  stop too much CPU time, a heap that grows too far, or a stack that overflows. So before the
+  backend is built on, an ADR measures each part of the work on hostile files: the read, the
+  decode of pictures, the render, the placement of text and links, and the count of animations.
+  The hostile files include a zip bomb, 10,000 slides, groups nested deep, a picture that decodes
+  very large, and broken XML. The ADR decides from the measurements:
+  - In-process: the work stays in clv, with `catch_unwind` around each part, as in the Word
+    backend, and with the limits that the measurements set.
+  - In a worker process with caps on its CPU time and its heap, as the epub backend reads
+    ([ADR-0038](../adr/0038-an-epub-as-one-document-its-package-read-by-rbook-in-a-worker.md)), for
+    each part whose cost cannot be bounded before it is spent.
+- The ADR also measures what the backend adds to the release binary: the default build with and
+  without the `slides` feature, as ADR-0008 did for vectorcraft.
+
+### The pin
+
+- Every deckcraft crate comes from one `rev` of `storytold/deckcraft`.
+- deckcraft builds its own fork of `epaint_default_fonts`. clv builds `epaint_default_fonts`
+  0.37.0 from crates.io instead. The fork holds the same font files, and its code differs only for
+  wasm.
+- `tests/it/deckcraft.rs` checks the graph that clv resolves, as `tests/it/wordcraft.rs` does:
+  - every deckcraft crate at the same `rev`;
+  - `epaint_default_fonts` from crates.io at 0.37.0;
+  - no other crate that deckcraft patches;
+  - no other file that names deckcraft.
 
 ## Out of scope
 
-- A deck's animation steps as pages, and its speaker notes beside each slide: Spec-0020, with the
-  label a page needs for "slide 7, step 2 of 3".
-- Slide transitions, timed or triggered animations, video and audio played. A video shows what
-  deckcraft draws for it at rest.
-- A deck protected with a password opened.
+- The steps of a slide's animations as pages, and the speaker notes beside each slide. A later
+  spec can add them, with a label for a page such as "slide 7, step 2 of 3".
+- Transitions, animations that start by time or by a trigger, video and audio played. A video
+  shows what deckcraft draws for it at rest.
+- A presentation protected with a password opened.
 - Dark paper (`D`): a slide has colors of its own.
-- Keynote, OpenDocument presentations (`.odp`) and the other formats deckcraft does not read at
+- The text of a chart searched.
+- Keynote, OpenDocument presentations (`.odp`), and other formats that deckcraft does not read at
   the pin.
-- deckcraft's own `.deckcraft` format: only its app makes these files (ADR-0008's reason).
-- A prefix for a format's own keys: in the [backlog](../backlog.md#a-prefix-for-a-formats-own-keys).
+- deckcraft's own `.deckcraft` format: only its app makes these files (the reason of ADR-0008).
+- A `.ppt` through a pipe.
+- A prefix for the keys of a format: in the [backlog](../backlog.md#a-prefix-for-a-formats-own-keys).
 
 ## Approach
 
+**Evidence so far:** a probe on 2026-11-30, with deckcraft at
+`7c5bbeda349105b332b4174e7177c07a95f97796` and craft-libs at
+`82ae5969349f2f70175011e01983eea32e4ae905`, on an Apple M3 Max. It built `deckcraft-pptx`,
+`deckcraft-ppt` and `deckcraft-render` in release in 1 min 13 s, without egui, winit or krilla. It
+read five real presentations (three `.pptx` of 4 to 12 MB and 27 to 53 slides, and two `.ppt`)
+in 2 to 40 ms, and it drew the first three slides of each at 1440 × 810 in 1 to 130 ms. The probe
+did not try search or links. The probe's binary was 11.9 MB by itself, which is not what the
+backend adds to clv's.
+
 **Files:**
 
-- `Cargo.toml`: `deckcraft-pptx`, `deckcraft-ppt`, `deckcraft-render`, `deckcraft-model` and
-  `deckcraft-text`, every one from the same `rev`, each with a comment that says what it is for.
-  A `slides` feature, on by default. `deckcraft-pptx` as a dev-dependency too, so the tests write
-  their decks.
+- `Cargo.toml`: `deckcraft-pptx`, `deckcraft-ppt`, `deckcraft-render`, `deckcraft-anim`,
+  `deckcraft-model` and `deckcraft-text`, from the same `rev`, each with a comment that says what
+  it is for. A `slides` feature, on by default.
 - `src/source/deckcraft.rs` (new): the backend.
-  - `Kind::of(path, head)`, as `gridcraft.rs` tells its kinds, with `head.rs`'s `Names`, `ZIP` and
-    `COMPOUND`.
-  - `deferred` and `open_tile`; `catch_unwind` around the readers.
-  - The markers as page warnings.
-  - `Texts` and `Links` from `deckcraft_render::place_slide`. It gives each text body as a
-    `TextLayout` and its transform onto the slide, and each link as a `PlacedLink`: its rectangle
-    on the slide and its `Hyperlink`. `TextLayout::selection_rects` gives a match's rectangles.
-- `src/source.rs`: the backend's line in `BACKENDS`.
-- `tests/it/deckcraft.rs` (new): decks through the viewer, the pin, and that nothing else names
-  deckcraft.
-- `tests/it/view_pager.rs`: `/` and `f` on a deck, on a pseudo-terminal.
-- `tests/data/`: one `.ppt` and its line in the folder's README.
-- The docs, at `Done`: usage (a Presentations section, and its row in the formats' table),
-  architecture (its row in the backends' table, its bullet in "How each opens", its text and
-  links), `CONTRIBUTING.md` (the pin, the rule "A backend's library is its own", Tests), README,
-  CHANGELOG, and the ADR.
+  - `Kind::of(path, head)`, as `gridcraft.rs` reads the kind of a workbook, with `head.rs`'s
+    `Names`, `ZIP`, `COMPOUND` and `mimetype`.
+  - `deferred`; `catch_unwind` around each call into deckcraft, or the worker, as the ADR decides.
+  - The page warnings, and the failed page after a panic.
+  - `Texts` and `Links` from `deckcraft_render::place_slide_with`. It gives each text body as a
+    `PlacedText` (a `TextLayout` and its transform onto the slide), and each link as a
+    `PlacedLink` (its box on the slide and its `Hyperlink`).
+- `src/source.rs`: the backend's line in `BACKENDS`, before the Word backend, and the `slides`
+  feature in the `cfg` of the modules that it uses (`head`, and `worker` if the ADR picks a
+  worker, with its line in `WORKERS`).
+- `tests/it/deckcraft.rs` (new), and its line in `tests/it/main.rs`: presentations through the
+  viewer, the pin, and the files that name deckcraft. It writes its presentations with
+  `deckcraft_pptx::export`, from a dev-dependency. It gives `tests/it/view_pager.rs` the
+  presentations that it needs, so that only this file names deckcraft among the tests.
+- `tests/it/view_pager.rs`: `/` and `f` on a presentation, on a pseudo-terminal.
+- `tests/data/`: one `.ppt`, and its line in the folder's README.
+- The docs, at `Done`: usage (a Presentations section, and its row in the table of formats),
+  architecture (its row in the table of backends, with the new order, and its item in "How each
+  opens"), `CONTRIBUTING.md` (the pin, the rule "A backend's library is its own", the Tests),
+  README, CHANGELOG, and the ADR.
 
 **Patterns to follow:**
 
-- Open the deck to count its slides and keep their sizes, then let it go. The pool reads it again
-  on its first render and keeps it while it lives: `wordcraft.rs`, as ADR-0005 decided, so an idle
-  list holds no deck.
+- Open the presentation to count its slides and to keep their sizes, then let it go. The pool reads
+  it again on its first render. One lazy read is shared by the render, the search and the links,
+  and is kept while one of them lives. `wordcraft.rs` does this for a document's layout (ADR-0005),
+  so an idle list holds no presentation.
+- Keep the bytes as the Word backend keeps them: where they are on disk, or in memory for a pipe or
+  an archive's file, within the cap.
 - Draw on `source/threads.rs`, as the image and SVG backends do.
-- `Texts` and `Links` as `wordcraft.rs` gives them; a URL and a place as `pdfcraft.rs` gives them.
-- The pin's test as `tests/it/wordcraft.rs` writes it.
-- The tests write their `.pptx` decks with `deckcraft_pptx::export`, as the other backends' tests
-  write their files.
+- Give `Texts` and `Links` as `wordcraft.rs` gives them, and a web address and a place as
+  `pdfcraft.rs` gives them.
+- Write the test of the pin as `tests/it/wordcraft.rs` writes it.
 
 **Decided:**
 
-- A slide goes to pixels through `deckcraft-render`, not through deckcraft's PDF export, which
-  brings `craft-pdf` and deckcraft's patch of krilla.
-- The ADR's measurements come before the backend is built on: they decide the cap and where the
-  readers run.
-- The `.ppt` fixture is made once by LibreOffice (`soffice --headless --convert-to ppt`) from a
-  `.pptx` that a test writes. deckcraft writes no `.ppt`. The folder's README says how, and
-  LibreOffice is needed only to make the file again.
+- A slide goes to pixels through `deckcraft-render`, not through deckcraft's PDF export. The PDF
+  export brings `craft-pdf` and deckcraft's patch of krilla.
+- The ADR's measurements come first. They set the cap, the limits, and where the work runs.
+- A failed render is read from the counter and an image that is all white, in-process. A
+  fallible render in deckcraft (a `try_render_slide`) would be better. That is for deckcraft to
+  add, and the backend can move to it at a later pin.
+- LibreOffice makes the `.ppt` fixture once (`soffice --headless --convert-to ppt`), from a
+  `.pptx` that a test writes. deckcraft writes no `.ppt`. The folder's README says how. Only a new
+  fixture needs LibreOffice.
 
 ## Open questions
 
 🔴 blocks it · 🟡 to keep in mind.
 
-- 🟡 **The binary's cost** — if the backend adds about as much as vectorcraft did (16 MB), ask the
-  owner before going on. PowerPoint is a common format and vectorcraft's was not, but the cost
+- 🟡 **The cost to the binary.** If the backend adds about as much as vectorcraft did (16 MB), ask
+  the owner before going on. PowerPoint is a common format and vectorcraft's was not, but the cost
   still needs a yes.
-- 🟡 **The markers' words** — `hidden slide` and `3 clicks of animation` are drafts. Spec-0020 will
-  add `--steps` to the second.
+- 🟡 **A worker changes the Approach.** If the ADR picks a worker process, update this spec
+  (`/spec-update`) before more is built on it.
+- 🟡 **The words of the warnings.** `hidden slide` and `3 clicks of animation` are drafts.
 
 ## Tasks
 
@@ -191,3 +277,5 @@ One checkbox each: a session's work, and a commit that builds and passes on its 
 ## Changelog
 
 - 2026-11-30 — Ready (spec-new).
+- 2026-11-30 — Revised after a review by Codex: the panic's white slide, the reader of `.ppt`,
+  which files the backend opens, the search's chunks and the links, the caps, the pin, the writing.
