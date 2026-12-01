@@ -320,3 +320,14 @@ document also draws pictures from beside it: images, SVG drawings, and Mermaid f
 A change to one of them doesn't count today. A reader who edits a document and its diagram side by
 side would expect it to. The backend knows which files a document read; the contract would have to
 hand their paths to the pager, as `Listing` hands a list's directories.
+
+### A prefix for a format's own keys
+
+A setting suggests a key of one letter (`D`, `s`, `[`), and a key means one setting in every
+backend (`a_settings_keys_are_its_own_in_every_backend`). Each new format with settings of its own
+takes another letter, and few are free: a presentation's animation steps found `s` taken by a
+document's fenced blocks. A prefix key could put a format's own keys behind it, as Emacs puts a
+mode's keys behind `C-c`: the prefix, then a letter that may mean another setting in another
+format. `?` and the status line's reminder would show what follows the prefix. The keymaps
+([Spec-0013](specs/0013-bind-keys-to-named-commands.md)) and the config's `[keys]` would need to
+read two keys as one binding.
