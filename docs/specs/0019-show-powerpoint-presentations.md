@@ -1,6 +1,6 @@
 # Spec-0019: Show PowerPoint presentations, a slide a page
 
-- **Status:** Ready
+- **Status:** Implementing
 - **Date:** 2026-11-30
 - **Related:**
   - [ADR-0005](../adr/0005-word-documents-through-wordcrafts-readers-layout-and-renderer.md):
@@ -265,13 +265,49 @@ backend adds to clv's.
 
 One checkbox each: a session's work, and a commit that builds and passes on its own.
 
-- [ ] **Noun phrase** — what gets built. *Files:* `src/...`, `tests/it/...`. *Verify:* `cargo test -j 2 ...`, or `Manual: in kitty, press X, see Y`.
+- [ ] **Measure deckcraft, and its ADR** — `docs/adr/0047-measure/`, a crate of its own with
+  deckcraft at the pin. It writes hostile presentations (a zip bomb, 10,000 slides, groups nested
+  deep, a picture that decodes very large, broken XML). It reads, renders, places and counts the
+  animations of those and of real ones, and it times each part and counts its heap. What the
+  backend adds to the release binary comes from a build with a backend that links deckcraft's
+  readers, renderer and placement, against one without. ADR-0047 sets the cap on a file's bytes,
+  the limits, and where each part runs. Stop and ask if the binary grows by about 16 MB, or if a
+  worker is picked. *Files:* `docs/adr/0047-*.md`, `docs/adr/0047-measure/`, `docs/adr/README.md`.
+  *Verify:* `cargo test -j 2 --test docs`, and the ADR's commands give its numbers again.
+- [ ] **A presentation as pages** — the dependencies and the `slides` feature, and the backend:
+  which files it opens, a page for each slide at the slide's size, drawn at rest, the cap, a
+  presentation with no slides or one that deckcraft refuses costing that file alone, and a
+  presentation deferred in a list, its tile its first slide. Through a pipe, in a zip and a tar,
+  as text cells. The pin's test, the files that name deckcraft, and the `.ppt` fixture. The docs:
+  usage's Presentations section and its row in the formats, architecture's backends,
+  `CONTRIBUTING.md`'s pin, rule and Tests, README, CHANGELOG. *Files:* `Cargo.toml`,
+  `src/source/deckcraft.rs`, `src/source.rs`, `tests/it/deckcraft.rs`, `tests/it/main.rs`,
+  `tests/data/`, the docs. *Verify:* `cargo test -j 2 --test it deckcraft::`, and
+  `cargo test -j 2 --bin clv deckcraft`.
+- [ ] **A slide's warnings** — `hidden slide`, the clicks of a slide's animations, deckcraft's
+  warnings on reading the file with the first page's, and a failed page for a slide whose render
+  panicked. *Files:* `src/source/deckcraft.rs`, `tests/it/deckcraft.rs`, `docs/usage.md`.
+  *Verify:* `cargo test -j 2 --test it deckcraft::`, and `cargo test -j 2 --bin clv deckcraft`.
+- [ ] **Search a presentation's text** — `Texts` from `place_slide_with`: a paragraph a chunk, a
+  match's rectangles from `selection_rects` moved onto the slide, the match tinted. Text that
+  wraps, that turns, in a group and in a table. *Files:* `src/source/deckcraft.rs`,
+  `tests/it/deckcraft.rs`, `tests/it/view_pager.rs`, the docs. *Verify:*
+  `cargo test -j 2 --test it view_pager::slides_`, and `cargo test -j 2 --bin clv deckcraft`.
+- [ ] **Follow a presentation's links** — `Links` from `place_slide_with`: the boxes of a hyperlink
+  that wraps joined, a shape's action, and each target as Links says. *Files:*
+  `src/source/deckcraft.rs`, `tests/it/deckcraft.rs`, `tests/it/view_pager.rs`, the docs.
+  *Verify:* `cargo test -j 2 --test it view_pager::slides_`, and
+  `cargo test -j 2 --bin clv deckcraft`.
 
 ## Done
 
 - [ ] The quality gates in [`CONTRIBUTING.md`](../../CONTRIBUTING.md#quality-gates) pass.
 - [ ] Tests added, each seen failing without the change: name them.
-- [ ] Manual: …
+- [ ] Manual: in kitty, open a real `.pptx` of several slides: a page for each slide, at the
+  slide's shape, as PowerPoint's editor shows it at rest. Press `/` and type a word of a later
+  slide: the slide shows with the word tinted. On a slide with a link to another slide, press `f`
+  and its label: that slide shows; `Backspace` comes back. Open a directory that holds the
+  `.pptx` and a `.ppt`: each tile is its first slide.
 - [ ] The docs say what shipped ([When a spec is Done](README.md#when-a-spec-is-done)).
 
 ## Changelog
@@ -279,3 +315,4 @@ One checkbox each: a session's work, and a commit that builds and passes on its 
 - 2026-11-30 — Ready (spec-new).
 - 2026-11-30 — Revised after a review by Codex: the panic's white slide, the reader of `.ppt`,
   which files the backend opens, the search's chunks and the links, the caps, the pin, the writing.
+- 2026-12-03 — Implementing ([notes](0019-show-powerpoint-presentations-impl-20261203_1559.md)).
