@@ -230,3 +230,17 @@ Each test, with what was reverted and how it failed:
 | `links_written_read_back_and_an_answer_cut_anywhere_is_refused` | the check that a rectangle's sides are numbers | a `NaN` rectangle read |
 | `f_follows_a_slides_links_to_slides_and_files_and_says_the_shows_own` | `Slides::links` | no labels |
 | same | the boxes of one hyperlink joined | never 7 labels: the hyperlink that wraps is two links |
+
+## Done, checked
+
+- The gates passed before the last task's commit, each under a `timeout`: `cargo fmt --check`,
+  `cargo clippy --all-targets -j 2 -- -D warnings`, and `cargo test -j 2` (734 unit tests, 13 of
+  the docs, 398 of `tests/it`).
+- The branch adds 37 tests. Each is in a table above, with what was reverted and how it failed.
+- The manual check in kitty is the owner's, and stays open. So the spec stays `Implementing`.
+- The docs: `CHANGELOG.md` has one line for presentations, and `docs/usage.md` says what clv does
+  with them (Presentations, the search, the links, which files, Limits). `docs/architecture.md`
+  names the code, and ADR-0047 is in the ADR index. README's Plans had no bullet for
+  presentations, so none comes out.
+- Not done, for a later spec or the backlog: a total time for a presentation's search, as a
+  PDF's search has (Task 4).

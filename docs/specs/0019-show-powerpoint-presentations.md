@@ -396,14 +396,14 @@ One checkbox each: a session's work, and a commit that builds and passes on its 
 
 ## Done
 
-- [ ] The quality gates in [`CONTRIBUTING.md`](../../CONTRIBUTING.md#quality-gates) pass.
-- [ ] Tests added, each seen failing without the change: name them.
+- [x] The quality gates in [`CONTRIBUTING.md`](../../CONTRIBUTING.md#quality-gates) pass.
+- [x] Tests added, each seen failing without the change: name them.
 - [ ] Manual: in kitty, open a real `.pptx` of several slides: a page for each slide, at the
   slide's shape, as PowerPoint's editor shows it at rest. Press `/` and type a word of a later
   slide: the slide shows with the word tinted. On a slide with a link to another slide, press `f`
   and its label: that slide shows; `Backspace` comes back. Open a directory that holds the
   `.pptx` and a `.ppt`: each tile is its first slide.
-- [ ] The docs say what shipped ([When a spec is Done](README.md#when-a-spec-is-done)).
+- [x] The docs say what shipped ([When a spec is Done](README.md#when-a-spec-is-done)).
 
 ## Changelog
 
