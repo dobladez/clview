@@ -1,6 +1,6 @@
 # Spec-0019: Show PowerPoint presentations, a slide a page
 
-- **Status:** Implementing
+- **Status:** Done
 - **Date:** 2026-11-30
 - **Related:**
   - [ADR-0005](../adr/0005-word-documents-through-wordcrafts-readers-layout-and-renderer.md):
@@ -402,7 +402,7 @@ One checkbox each: a session's work, and a commit that builds and passes on its 
 
 - [x] The quality gates in [`CONTRIBUTING.md`](../../CONTRIBUTING.md#quality-gates) pass.
 - [x] Tests added, each seen failing without the change: name them.
-- [ ] Manual: in kitty, open a real `.pptx` of several slides: a page for each slide, at the
+- [x] Manual: in kitty, open a real `.pptx` of several slides: a page for each slide, at the
   slide's shape, as PowerPoint's editor shows it at rest. Press `/` and type a word of a later
   slide: the slide shows with the word tinted. On a slide with a link to another slide, press `f`
   and its label: that slide shows; `Backspace` comes back. Open a directory that holds the
@@ -435,3 +435,4 @@ One checkbox each: a session's work, and a commit that builds and passes on its 
   bounds are taken, so a turned line past a corner of the slide is off it. A match on text that a
   WordArt warp bends is the box the warp bends it within, since deckcraft keeps the warp's mapping
   to its renderer.
+- 2026-12-04 — Done.
