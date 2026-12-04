@@ -84,6 +84,9 @@ pub(super) enum Command {
     /// Clear the search or the filter kept; then out of the file or the folder, and where there is
     /// nowhere to go back to, quit.
     Leave,
+    /// In a file opened from a list, the list's next file, or its previous one.
+    NextFile,
+    PreviousFile,
     Quit,
     Help,
     TileLeft,
@@ -148,6 +151,8 @@ pub(super) const VIEWER: &[Command] = &[
     Command::ToggleAutoReload,
     Command::Back,
     Command::Leave,
+    Command::NextFile,
+    Command::PreviousFile,
     Command::Quit,
     Command::Help,
     Command::TileLeft,
@@ -207,6 +212,8 @@ impl Command {
             Self::ToggleAutoReload => "toggle-auto-reload",
             Self::Back => "back",
             Self::Leave => "leave",
+            Self::NextFile => "next-file",
+            Self::PreviousFile => "previous-file",
             Self::Quit => "quit",
             Self::Help => "help",
             Self::TileLeft => "list-tile-left",
@@ -229,6 +236,7 @@ impl Command {
             Self::ZoomIn | Self::ZoomOut | Self::MorePerRow | Self::FewerPerRow => Count::Taken,
             Self::Setting(setting, _) if setting.numbers.is_some() => Count::Taken,
             Self::Search | Self::Filter | Self::Follow | Self::CopyLink | Self::Contents => Count::Dropped,
+            Self::NextFile | Self::PreviousFile => Count::Dropped,
             _ => Count::Left,
         }
     }
@@ -239,7 +247,7 @@ impl Command {
             Self::ScrollDown | Self::ScrollUp | Self::Next | Self::Previous | Self::NextPage | Self::PreviousPage | Self::PreviousMatch => {
                 mode == Mode::Pages
             }
-            Self::Search | Self::Follow | Self::CopyLink | Self::Contents => mode == Mode::Pages,
+            Self::Search | Self::Follow | Self::CopyLink | Self::Contents | Self::NextFile | Self::PreviousFile => mode == Mode::Pages,
             Self::TileLeft | Self::TileRight | Self::TileUp | Self::TileDown | Self::Open | Self::Filter => mode == Mode::List,
             _ => true,
         }
@@ -305,6 +313,8 @@ const PAGES: &[(Command, &[Chord])] = &[
     (Command::ToggleAutoReload, &[ch('R')]),
     (Command::Back, &[key(Key::Backspace)]),
     (Command::Leave, &[key(Key::Escape)]),
+    (Command::NextFile, &[ch('L')]),
+    (Command::PreviousFile, &[ch('H')]),
     (Command::Quit, &[ch('q'), key(Key::Interrupt)]),
     (Command::Help, &[ch('?')]),
 ];
@@ -840,7 +850,7 @@ pub(super) const CONTENTS_LINE: Line = line(&[Command::Contents], "to the conten
 
 /// The zoom's line in a file's pages: a setting on the zoom keys has its own in its place, where
 /// the keys are its own.
-const ZOOM_LINE: Line = pair(&ZOOM, "zoom in, as far as the window's width; out, to rows of pages");
+const ZOOM_LINE: Line = pair(&ZOOM, "zoom in, up to the window's width; out, to rows of pages");
 /// The commands of the zoom, in and out.
 pub(super) const ZOOM: [Command; 2] = [Command::ZoomIn, Command::ZoomOut];
 /// The commands of the pages to a row, more and fewer.
@@ -870,9 +880,13 @@ pub(super) const LIST_LINES: &[Line] = &[
 ];
 
 /// The ways out, after the settings: gone into from a list or through a link, where there is
-/// somewhere to go back to; or not, where leaving quits.
+/// somewhere to go back to; or not, where leaving quits. A list gone into shows them too, but no
+/// key binds the commands of the next file there, and a line with no key isn't listed.
 pub(super) const BACK_LINES: &[Line] =
-    &[line(&[Command::Leave, Command::Back], "back to the list, or to the file a link led from"), line(&[Command::Quit], "quit")];
+    &[line(&[Command::Leave, Command::Back], "back to the list, or to the file a link led from"), FILES_LINE, line(&[Command::Quit], "quit")];
+/// The line of the commands that go to the list's next file and its previous one: idle in a file
+/// that no list opened.
+pub(super) const FILES_LINE: Line = pair(&[Command::NextFile, Command::PreviousFile], "the next or the previous file of the list");
 pub(super) const QUIT_LINES: &[Line] = &[line(&[Command::Quit, Command::Leave], "quit")];
 /// And `?` itself, last.
 pub(super) const HELP_LINE: Line = line(&[Command::Help], "these keys: any key goes back");
@@ -910,6 +924,7 @@ const SCREENS: Hint = hint(&[Command::ScreenDown, Command::ScreenUp], Says::Noth
 const MOVES: Hint = hint(&[Command::ScreenDown, Command::ScreenUp, Command::ScrollDown, Command::ScrollUp], Says::Nothing);
 const TURNS: Hint = hint(&[Command::Next, Command::Previous], Says::Nothing);
 const ENDS: Hint = hint(&[Command::GoTo, Command::Last], Says::Nothing);
+const FILES: Hint = hint(&[Command::NextFile, Command::PreviousFile], Says::Word("file"));
 const GOES: Hint = Hint { commands: &[Command::GoTo], counted: true, says: Says::Nothing };
 
 /// The reminders the status line starts with, until the first key: shorter and shorter, for a
@@ -920,9 +935,18 @@ pub(super) const LIST_HINTS: [&[Hint]; 4] = [
     &[hint(&TILES, Says::Nothing), OPENS, QUITS],
     &[OPENS, QUITS],
 ];
-/// In a file's pages, gone into from a list or through a link:
+/// In a file's pages, gone into through a link:
 pub(super) const OPENED_HINTS: [&[Hint]; 4] =
     [&[LEAVES, SCREENS, TURNS, ZOOMS, PER_ROWS, QUITS], &[LEAVES, SCREENS, TURNS, ZOOMS, QUITS], &[LEAVES, TURNS, QUITS], &[LEAVES, QUITS]];
+/// In a file's pages, opened from a list: its next file and its previous one too, in every form but
+/// the shortest, before the pages' turns go.
+pub(super) const LISTED_HINTS: [&[Hint]; 5] = [
+    &[LEAVES, SCREENS, TURNS, FILES, ZOOMS, PER_ROWS, QUITS],
+    &[LEAVES, SCREENS, TURNS, FILES, ZOOMS, QUITS],
+    &[LEAVES, TURNS, FILES, QUITS],
+    &[LEAVES, FILES, QUITS],
+    &[LEAVES, QUITS],
+];
 /// And in a file's pages otherwise.
 pub(super) const PAGE_HINTS: [&[Hint]; 4] =
     [&[MOVES, TURNS, ENDS, GOES, ZOOMS, PER_ROWS, QUITS], &[MOVES, TURNS, ENDS, GOES, ZOOMS, QUITS], &[TURNS, ZOOMS, QUITS], &[TURNS, QUITS]];
@@ -985,7 +1009,9 @@ mod tests {
             for command in VIEWER {
                 let bound = keymap.bindings.iter().any(|(_, bound)| bound == command);
                 assert_eq!(bound, command.applies(mode), "{} in {mode:?}", command.name());
-                let listed = lines(mode).iter().any(|line| line.commands.contains(command));
+                // The ways out are in both, but a line whose commands don't apply has no keys there,
+                // and isn't shown.
+                let listed = lines(mode).iter().any(|line| line.commands.contains(command) && line.commands.iter().all(|c| c.applies(mode)));
                 assert_eq!(listed, command.applies(mode), "{} in {mode:?}'s `?`", command.name());
             }
             assert!(keymap.bindings.iter().all(|(_, command)| VIEWER.contains(command)), "{mode:?}");
@@ -1271,8 +1297,9 @@ mod tests {
         assert_eq!(shown(pages, &[COLUMNS_LINE, HELP_LINE]), [", .  3.", "?"]);
         assert_eq!(
             (shown(pages, BACK_LINES), shown(list, QUIT_LINES)),
-            (vec!["esc  backspace".to_owned(), "q  ctrl-c".to_owned()], vec!["q  esc  ctrl-c".to_owned()])
+            (vec!["esc  backspace".to_owned(), "L H".to_owned(), "q  ctrl-c".to_owned()], vec!["q  esc  ctrl-c".to_owned()])
         );
+        assert_eq!(shown(list, BACK_LINES), ["esc  backspace", "", "q  ctrl-c"], "no key for the next file in a list");
         // What a line says names keys through the keymap too.
         assert_eq!(pages.fill(PER_ROW_LINE.says), "one more page to a row, or one fewer, then the width; 3. sets 3, 0. auto");
         assert_eq!(pages.fill("{next} {previous-match}{go-to} {nothing}{"), "n Ng ");
@@ -1287,9 +1314,9 @@ mod tests {
                 }
             }
         }
-        let reminders = |keymap: &Keymap, hints: [&[Hint]; 4]| hints.map(|hints| keymap.reminder(hints, "zoom"));
+        let reminders = |keymap: &Keymap, hints: &[&[Hint]]| hints.iter().map(|hints| keymap.reminder(hints, "zoom")).collect::<Vec<_>>();
         assert_eq!(
-            reminders(list, LIST_HINTS),
+            reminders(list, &LIST_HINTS),
             [
                 "arrows move · ⏎ open · + - zoom · , . per row · q quit",
                 "arrows move · ⏎ open · + - zoom · q quit",
@@ -1298,7 +1325,7 @@ mod tests {
             ]
         );
         assert_eq!(
-            reminders(pages, OPENED_HINTS),
+            reminders(pages, &OPENED_HINTS),
             [
                 "esc back · space b · n p · + - zoom · , . per row · q quit",
                 "esc back · space b · n p · + - zoom · q quit",
@@ -1307,7 +1334,17 @@ mod tests {
             ]
         );
         assert_eq!(
-            reminders(pages, PAGE_HINTS),
+            reminders(pages, &LISTED_HINTS),
+            [
+                "esc back · space b · n p · L H file · + - zoom · , . per row · q quit",
+                "esc back · space b · n p · L H file · + - zoom · q quit",
+                "esc back · n p · L H file · q quit",
+                "esc back · L H file · q quit",
+                "esc back · q quit"
+            ]
+        );
+        assert_eq!(
+            reminders(pages, &PAGE_HINTS),
             [
                 "space b j k · n p · g G · 12⏎ · + - zoom · , . per row · q quit",
                 "space b j k · n p · g G · 12⏎ · + - zoom · q quit",

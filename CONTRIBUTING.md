@@ -301,7 +301,9 @@ CodeQL's default setup scans the Rust and the workflows.
   again with its tile, its filter and a file named on the command line kept, and an emptied list
   kept; a tile gone into opened again; `R` and `--auto-reload` (a config's too), reloading once the
   writes pause, waiting while a search is typed, and not trying a failed reload again until the file
-  changes.
+  changes. `L` and `H` in a file opened from a list (`next_file_…`): past a folder, among a
+  filter's matches, past files that did not open and waiting for one that is opening, the ends
+  said, and `?` at 80 columns with their line, faint in a file that a link led to.
 - **`tests/it/view_tmux.rs`**: the pager in a private tmux server (`tmux -L`, killed at the end), its
   clients on script(1) pseudo-terminals. It covers flips, a hidden pane, a second client, a page
   tinted for a search reaching a client that attaches later, and

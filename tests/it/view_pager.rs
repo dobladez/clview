@@ -1450,7 +1450,7 @@ fn several_files_are_a_list_and_enter_opens_one() {
     view.press("\x1b[C");
     view.wait_until("b chosen", |t| bar(t).contains(" b.pdf 2/2 · 2 per row ") && chosen(t).as_deref() == Some("b.pdf"));
     view.press("\r");
-    view.wait_until("b opened", |t| bar(t).contains(" b.pdf esc back · space b · n p · + - zoom · q quit") && drawn(t, "page 1/2"));
+    view.wait_until("b opened", |t| bar(t).contains(" b.pdf esc back · space b · n p · L H file · + - zoom · q quit") && drawn(t, "page 1/2"));
     view.press("n");
     view.wait_until("b's second page", |t| drawn(t, "page 2/2"));
     std::thread::sleep(Duration::from_millis(200));
@@ -4231,6 +4231,135 @@ fn a_file_that_turns_out_broken_keeps_its_tile_and_says_why() {
     view.wait_until("b opened", |t| bar(t).contains(" b.pdf esc back"));
     view.press("q");
     assert!(view.finish().success());
+}
+
+/// `L` and `H` in a file opened from a list show the list's next file and its previous one, from any
+/// page, on its first page: past a folder, and with a filter kept, among its matches. The list's
+/// tile follows, and Esc goes back to it. At the ends they stay, and say so, and in a file given
+/// alone they say why they do nothing.
+#[cfg(feature = "image")]
+#[test]
+fn next_file_and_previous_file_go_through_a_lists_files_past_its_folders() {
+    if !pty_works() {
+        return;
+    }
+    let dir = crate::view::tmp("next-file", "list");
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(dir.join("c")).unwrap();
+    save(&dir.join("a.png"), 800, 600);
+    std::fs::write(dir.join("b.pdf"), crate::fixtures::letter("Second", 3)).unwrap();
+    save(&dir.join("c/inside.png"), 400, 300);
+    save(&dir.join("d.png"), 400, 300);
+    let mut view = Session::start(&dir, &["--protocol", "kitty"], 100, 60);
+    let file = |view: &Session, what: &str, name: &str, page: &str| {
+        view.wait_until(what, |t| last_bar(t).starts_with(&format!(" {name} ")) && drawn(t, page));
+    };
+    view.wait_until("the list", |t| bar(t).contains(" a.png ") && drawn(t, "1/4"));
+    view.press("\r");
+    file(&view, "a opened", "a.png", "page 1/1");
+    view.press("L");
+    file(&view, "b, on its first page", "b.pdf", "page 1/3");
+    view.press("n");
+    file(&view, "b's second page", "b.pdf", "page 2/3");
+    // A number before it is dropped: not the third file on.
+    view.press("3L");
+    file(&view, "d, past the folder", "d.png", "page 1/1");
+    view.press("L");
+    view.wait_until("the last", |t| last_bar(t).starts_with(" d.png last file "));
+    view.press("HH");
+    file(&view, "a, past the folder and b", "a.png", "page 1/1");
+    view.press("H");
+    view.wait_until("the first", |t| last_bar(t).starts_with(" a.png first file "));
+    view.press("LL\x1b");
+    view.wait_until("the list, on d", |t| last_bar(t).contains(" d.png 4/4 ") && chosen(t).as_deref() == Some("d.png"));
+    // A filter kept: among its matches.
+    view.press("/png\rg\r");
+    file(&view, "a, from the filter", "a.png", "page 1/1");
+    view.press("L");
+    file(&view, "d, the next match", "d.png", "page 1/1");
+    view.press("q");
+    assert!(view.finish().success());
+    let mut alone = Session::start(&dir.join("a.png"), &["--protocol", "kitty", "--pager"], 100, 60);
+    alone.wait_until("a alone", |t| drawn(t, "page 1/1"));
+    alone.press("L");
+    alone.wait_until("said", |t| last_bar(t).starts_with(" a.png not opened from a list "));
+    alone.press("q");
+    assert!(alone.finish().success());
+    std::fs::remove_dir_all(dir.parent().unwrap()).unwrap();
+}
+
+/// `L` and `H` pass over a list's files that did not open, and say so: the last of them, and how
+/// many. They wait for a file still opening over the file on screen, saying so, and pass over it too
+/// if it does not open. When those run to the end of the list, the reader stays.
+#[test]
+fn next_file_passes_over_files_that_did_not_open_and_waits_for_those_opening() {
+    if !pty_works() {
+        return;
+    }
+    let dir = crate::view::tmp("next-file-broken", "list");
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    for (name, fine) in [("a.pdf", false), ("b.pdf", true), ("c.pdf", false), ("d.pdf", false), ("e.pdf", true), ("f.pdf", false)] {
+        let bytes = if fine { crate::fixtures::letter(name, 1) } else { b"%PDF-1.7 and nothing a PDF has".to_vec() };
+        std::fs::write(dir.join(name), bytes).unwrap();
+    }
+    // A tile to a screen, and two worked on ahead: e is not opened before it is gone to.
+    let mut view = Session::start(&dir, &["--protocol", "kitty", "--per-row", "1"], 200, 60);
+    view.wait_until("the list", |t| drawn(t, "1/6 · 1 per row"));
+    view.press("l\r");
+    view.wait_until("b opened", |t| last_bar(t).starts_with(" b.pdf ") && drawn(t, "page 1/1"));
+    view.press("H");
+    view.wait_until("a skipped, and the first", |t| last_bar(t).starts_with(" b.pdf skipped a.pdf: ") && last_bar(t).contains(" · first file "));
+    let before = view.text().len();
+    view.press("L");
+    view.wait_until("e, past c and d", |t| last_bar(t).starts_with(" e.pdf skipped 2 files, the last d.pdf: ") && drawn(t, "page 1/1"));
+    assert!(bar(&view.text()[before..]).contains(" b.pdf opening e.pdf… "), "the wait wasn't said");
+    view.press("L");
+    view.wait_until("f skipped, and the last", |t| last_bar(t).starts_with(" e.pdf skipped f.pdf: ") && last_bar(t).contains(" · last file "));
+    view.press("\x1b");
+    view.wait_until("the list, on e", |t| last_bar(t).contains(" e.pdf 5/6 ") && chosen(t).as_deref() == Some("e.pdf"));
+    view.press("q");
+    assert!(view.finish().success());
+    std::fs::remove_dir_all(dir.parent().unwrap()).unwrap();
+}
+
+/// `?` in a file opened from a list, 80 columns wide, cuts no line, and lists `L` and `H` among the
+/// keys that go back; in a file that a link led to, faint, where they say why they do nothing. The
+/// status line's reminder names them in a file from a list.
+#[test]
+fn next_file_is_listed_in_the_keys_of_a_file_from_a_list_and_faint_in_one_a_link_led_to() {
+    if !pty_works() {
+        return;
+    }
+    let pdf = linked("next-file-keys");
+    let other = pdf.with_file_name("other.pdf");
+    std::fs::write(&other, crate::fixtures::linked()).unwrap();
+    let mut view = Session::start_on(KITTY, &pdf, &[other.to_str().unwrap()], 80, 40);
+    view.wait_until("the list", |t| drawn(t, "1/2"));
+    view.press("\r");
+    view.wait_until("the file", |t| last_bar(t).contains(" · L H file · ") && drawn(t, "page 1/3"));
+    let from = view.text().len();
+    let shown = keys_shown(&mut view, from);
+    assert!(!shown.contains('…'), "a line cut: {shown:?}");
+    assert!(bar(&shown).contains(" L H the next or the previous file of the list"), "{shown:?}");
+    assert!(!bar(&shown).contains("\x1b[2m L H "), "faint in a file from a list: {shown:?}");
+    view.press("qq");
+    assert!(view.finish().success());
+    // As tall as the links' own tests: `f`, the fourth label, leads to other.pdf.
+    let mut view = Session::start_on(KITTY, &pdf, &[other.to_str().unwrap()], 100, 60);
+    view.wait_until("the list", |t| drawn(t, "1/2"));
+    view.press("\r");
+    view.wait_until("the file", |t| drawn(t, "page 1/3"));
+    let before = follow(&mut view, 14, "f");
+    view.wait_until("the other PDF", |t| last_bar(t).contains(" other.pdf ") && drawn(&t[before..], "page 3/3"));
+    let from = view.text().len();
+    let shown = keys_shown(&mut view, from);
+    assert!(bar(&shown).contains("\x1b[2m L H the next or the previous file of the list"), "not faint: {shown:?}");
+    view.press(" L");
+    view.wait_until("said", |t| last_bar(t).contains(" other.pdf not opened from a list "));
+    view.press("q");
+    assert!(view.finish().success());
+    std::fs::remove_dir_all(pdf.parent().unwrap()).unwrap();
 }
 
 /// `c` copies the page as it is shown.

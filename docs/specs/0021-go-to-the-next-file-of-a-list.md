@@ -337,7 +337,7 @@ that a list is behind the file. Esc goes back to the list, on the file now shown
 
 One checkbox each: a session's work, and a commit that builds and passes on its own.
 
-- [ ] **`next-file` and `previous-file`** — the two commands on `L` and `H`, with their `?` line
+- [x] **`next-file` and `previous-file`** — the two commands on `L` and `H`, with their `?` line
   and the reminder of a file from a list. The tile found in the parent list: folders and files that
   did not open passed over, a file still opening waited for over the file on screen (Esc stops it),
   `last file`, `first file` and `not opened from a list`. The list's chosen tile follows. A copy's

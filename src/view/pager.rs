@@ -80,6 +80,8 @@ const NO_TEXT: &str = "no text to search";
 const NO_SEARCH: &str = "no search: {search} starts one";
 /// What the command that goes to the contents says of what declares no such place.
 const NO_CONTENTS: &str = "no contents to go to here";
+/// What `next-file` and `previous-file` say in a file that no list opened.
+const NOT_FROM_A_LIST: &str = "not opened from a list";
 /// The most places the reader comes back to with `back`, the links followed last: an older one is
 /// forgotten.
 const MAX_JUMPS: usize = 100;
@@ -177,6 +179,7 @@ pub(super) fn run(
         room,
         reading: None,
         going_into: None,
+        to_file: None,
         levels: 1,
         later: Vec::new(),
         output: terminal.output,
@@ -248,7 +251,7 @@ pub(super) fn run(
             Duration::ZERO
         } else if pager.reading.is_some() {
             PROGRESS_EVERY.min(TICK)
-        } else if pager.going_into.is_some() || pager.relayout.is_under_way() || pager.reloading.is_some() {
+        } else if pager.going_into.is_some() || pager.to_file.is_some() || pager.relayout.is_under_way() || pager.reloading.is_some() {
             POLL
         } else if let Some(wait) = pager.copier.wait() {
             wait
@@ -308,9 +311,9 @@ pub(super) fn run(
                 pager.moment.key();
                 // A key says where the reader wants to be: the place a link named is no longer waited for.
                 pager.stop_seeking();
-                // Reading a container gone into: the keys that leave or go back stop it, and
-                // the keys that quit, quit. Nothing else moves meanwhile.
-                if pager.reading.is_some() || pager.going_into.is_some() {
+                // Reading a container gone into, or waiting for a file to open: the keys that leave
+                // or go back stop it, and the keys that quit, quit. Nothing else moves meanwhile.
+                if pager.reading.is_some() || pager.going_into.is_some() || pager.to_file.is_some() {
                     let relisting = pager.reading.as_ref().is_some_and(|reading| reading.relist.is_some());
                     match pager.level.nav.command(key) {
                         Some(Command::Quit) => quit = true,
@@ -342,6 +345,7 @@ pub(super) fn run(
                     Step::Leave if pager.parents.is_empty() => quit = true,
                     Step::Leave | Step::Back => pager.back()?,
                     Step::Open(at) => pager.open(at, opener)?,
+                    Step::File(forward) => pager.go_to_file(forward, opener)?,
                     Step::ToClipboard(page) => pager.copy(page)?,
                     Step::Launch(page) => pager.launch(page),
                     // Its text is read from here on, by the source, and let go of with the search.
@@ -375,6 +379,7 @@ pub(super) fn run(
             redraw |= pager.read_on(opener)?;
         }
         redraw |= pager.go_on_into()?;
+        redraw |= pager.file_on(opener)?;
         redraw |= pager.notice_on(Instant::now());
         redraw |= pager.watch_room();
         redraw |= pager.watch_disk(Instant::now());
@@ -416,6 +421,9 @@ enum Step {
     Back,
     /// Open the list's item at this place.
     Open(usize),
+    /// In a file opened from a list, the list's next file (`true`), or its previous one
+    /// ([`Pager::go_to_file`]).
+    File(bool),
     /// Copy this page of the source to the clipboard: in a list, this tile's picture.
     ToClipboard(usize),
     /// Open the file in another app, the one the desktop opens it with, the reader on this page.
@@ -502,6 +510,9 @@ struct Nav {
     list: bool,
     /// Whether this was gone into from a list, which Esc goes back to.
     nested: bool,
+    /// In a file opened from a list: the tile it was opened from, in the whole list, and how many
+    /// tiles the list has. None for a file given alone, or one that a link led to.
+    in_list: Option<(usize, usize)>,
     /// In a list, the first tile on screen, as the last move left it: the screen moves only when
     /// the tile chosen leaves it.
     top: usize,
@@ -998,6 +1009,7 @@ impl Nav {
             count,
             list: false,
             nested: false,
+            in_list: None,
             top: 0,
             zoom,
             retile: false,
@@ -1071,7 +1083,12 @@ impl Nav {
         });
         let settings = self.settings.declared.iter().copied();
         let settings = settings.filter_map(|setting| Some((setting_keys(keymap, setting)?, self.settings.help(setting, keymap), self.idle(setting))));
-        let all = own.chain(settings).chain(leave.iter().map(said)).chain([said(&commands::HELP_LINE)]);
+        // The next file's line is idle in a file that no list opened.
+        let leave = leave.iter().map(|line| match said(line) {
+            (keys, says, _) if line.commands == commands::FILES_LINE.commands => (keys, says, self.in_list.is_none()),
+            row => row,
+        });
+        let all = own.chain(settings).chain(leave).chain([said(&commands::HELP_LINE)]);
         all.filter(|(keys, ..)| !keys.is_empty()).collect()
     }
 
@@ -1256,6 +1273,8 @@ impl Nav {
             Command::Back | Command::Leave if self.filter.is_some() => self.unfilter(self.chosen()),
             Command::Back | Command::Leave if self.search.is_some() => self.search = None,
             Command::Leave => return Step::Leave,
+            Command::NextFile | Command::PreviousFile if self.in_list.is_some() => return Step::File(command == Command::NextFile),
+            Command::NextFile | Command::PreviousFile => self.message = Some(NOT_FROM_A_LIST.into()),
             // The links followed are gone back through before the file is left.
             Command::Back => return self.back_step(),
             Command::GoTo if typing => self.go_typed(),
@@ -1959,10 +1978,11 @@ impl Nav {
             // The keys leave the name room for its first characters at least.
             None if self.hint => {
                 let fits = |keys: &String| chars(keys).saturating_add(chars(name).min(16)).saturating_add(5) <= room;
-                let hints = match (self.list, self.nested) {
-                    (true, _) => commands::LIST_HINTS,
-                    (false, true) => commands::OPENED_HINTS,
-                    (false, false) => commands::PAGE_HINTS,
+                let hints: &[&[commands::Hint]] = match (self.list, self.nested) {
+                    (true, _) => &commands::LIST_HINTS,
+                    (false, true) if self.in_list.is_some() => &commands::LISTED_HINTS,
+                    (false, true) => &commands::OPENED_HINTS,
+                    (false, false) => &commands::PAGE_HINTS,
                 };
                 // The zoom keys are a setting's here: the hint says which.
                 let zoom = self.zoom_setting().map_or("zoom", |setting| setting.name);
@@ -2299,6 +2319,9 @@ struct Pager<'a> {
     reading: Option<Reading>,
     /// A file of a list chosen, waited for until it is opened.
     going_into: Option<GoingInto>,
+    /// The list's next file or its previous one, from a file opened from the list, waited for until
+    /// it is opened, over the file on screen ([`Pager::file_on`]).
+    to_file: Option<ToFile>,
     /// Levels made so far, for their ids.
     levels: u64,
     /// What the reader should know once the screen is back.
@@ -2450,6 +2473,44 @@ struct GoingInto {
     later: Rc<Later>,
     /// The file on disk, which its pages keep.
     on_disk: Place,
+}
+
+/// The file of a list that `next-file` or `previous-file` goes to, waited for until it is opened
+/// ([`Pager::file_on`]): which way it went, its tile's place among those the list shows, its name from
+/// the first list, and the files passed over before it.
+struct ToFile {
+    forward: bool,
+    index: usize,
+    name: String,
+    later: Rc<Later>,
+    on_disk: Place,
+    skipped: Skipped,
+}
+
+/// The files of a list that `next-file` or `previous-file` passed over as they did not open: how
+/// many, and the last, with why.
+#[derive(Debug, Default)]
+struct Skipped {
+    count: usize,
+    last: Option<(String, String)>,
+}
+
+impl Skipped {
+    /// `name` passed over too, as it did not open, for `why`.
+    fn add(&mut self, name: String, why: String) {
+        self.count = self.count.saturating_add(1);
+        self.last = Some((name, why));
+    }
+
+    /// What the status line says of them: `skipped notes.pdf: why`, or `skipped 3 files, the last
+    /// notes.pdf: why`. Nothing for none.
+    fn said(&self) -> Option<String> {
+        let (name, why) = self.last.as_ref()?;
+        Some(match self.count {
+            1 => format!("skipped {name}: {why}"),
+            count => format!("skipped {count} files, the last {name}: {why}"),
+        })
+    }
 }
 
 /// A page ready to send.
@@ -3267,12 +3328,101 @@ impl Pager<'_> {
         Ok(true)
     }
 
+    /// `next-file` (`forward`) or `previous-file`, in a file opened from a list: the file after or
+    /// before the tile it was opened from, among the tiles the list shows ([`Pager::go_to_file_from`]).
+    fn go_to_file(&mut self, forward: bool, opener: &Opener<'_, '_>) -> Result<(), String> {
+        let Some(from) = self.parents.last().filter(|parent| parent.nav.list).map(|parent| parent.nav.at) else {
+            self.level.nav.message = Some(NOT_FROM_A_LIST.into());
+            return Ok(());
+        };
+        self.go_to_file_from(forward, from, Skipped::default(), opener)
+    }
+
+    /// On from the tile at `from` among those the list shows, `forward` or back, past its folders and
+    /// the files that did not open (`skipped`): into the first file that is open, opened again first
+    /// if it changed on disk, as Enter opens it; or waiting for one still opening, over the file on
+    /// screen ([`Pager::file_on`]). Past the end of the list, the reader stays where they are, and the
+    /// status line says what was skipped, and `last file` or `first file`.
+    fn go_to_file_from(&mut self, forward: bool, from: usize, mut skipped: Skipped, opener: &Opener<'_, '_>) -> Result<(), String> {
+        let mut index = from;
+        loop {
+            let next = if forward { index.checked_add(1) } else { index.checked_sub(1) };
+            let Some(parent) = self.parents.last() else { return Ok(()) };
+            let tile = next.and_then(|at| parent.nav.pages.get(at)).and_then(|tile| parent.items.get(*tile));
+            let (Some(at), Some(item)) = (next, tile.cloned()) else {
+                let end = if forward { "last file" } else { "first file" };
+                self.level.nav.message = Some(skipped.said().map_or_else(|| end.to_owned(), |said| format!("{said} · {end}")));
+                return Ok(());
+            };
+            index = at;
+            let name = format!("{}{}", parent.name, item.name());
+            let again = opener.again(&item);
+            match again.unwrap_or(item) {
+                Item::Container { .. } => {}
+                Item::File(pages) => return self.go_into_file(at, Shown::file(Pages { name, ..pages }), &skipped),
+                Item::Later { later, on_disk, .. } => match later.outcome() {
+                    Some(Ok(source)) => return self.go_into_file(at, Shown::file(Pages::all(source, name, on_disk)), &skipped),
+                    Some(Err(why)) => skipped.add(name, why),
+                    None => {
+                        let said = format!("opening {name}…");
+                        self.to_file = Some(ToFile { forward, index: at, name, later, on_disk, skipped });
+                        return self.say(said);
+                    }
+                },
+            }
+        }
+    }
+
+    /// Show `shown`, the file of the tile at `index` among those the list shows, in place of the file
+    /// on screen: back to the list, that tile chosen there, and into it, with no draw between, as Esc
+    /// and Enter would. The next file says what the left file's copy said, if it was still running,
+    /// and the files `skipped`. Its keys aren't reminded of: the reader has pressed some.
+    fn go_into_file(&mut self, index: usize, shown: Shown, skipped: &Skipped) -> Result<(), String> {
+        if let Some(parent) = self.parents.last_mut() {
+            parent.nav.message = None;
+        }
+        self.back()?;
+        let copied = self.level.nav.message.take();
+        self.level.nav.select(index);
+        let mut level = Level::new(self.levels, shown, Zoom::Auto, true, self.settings.clone(), self.room);
+        level.nav.hint = false;
+        let said: Vec<String> = [skipped.said(), copied].into_iter().flatten().collect();
+        level.nav.message = (!said.is_empty()).then(|| said.join(" · "));
+        self.enter(level);
+        Ok(())
+    }
+
+    /// Go on to the file that `next-file` or `previous-file` waits for, if one does: into it once it
+    /// is opened, or past it if it did not open, to the one after it. Whether that happened.
+    fn file_on(&mut self, opener: &Opener<'_, '_>) -> Result<bool, String> {
+        let Some(to) = &self.to_file else { return Ok(false) };
+        let Some(outcome) = to.later.outcome() else {
+            let said = format!("opening {}…", to.name);
+            if self.level.nav.message.as_deref() == Some(said.as_str()) {
+                return Ok(false);
+            }
+            return self.say(said).map(|()| false);
+        };
+        let Some(ToFile { forward, index, name, on_disk, mut skipped, .. }) = self.to_file.take() else { return Ok(false) };
+        match outcome {
+            Ok(source) => self.go_into_file(index, Shown::file(Pages::all(source, name, on_disk)), &skipped)?,
+            Err(why) => {
+                skipped.add(name, why);
+                self.go_to_file_from(forward, index, skipped, opener)?;
+            }
+        }
+        Ok(true)
+    }
+
     /// Stop reading the container gone into, if one is: it lets go of what it read. Or waiting for a
     /// file to go into, which, begun, goes on opening for its tile.
     fn stop_reading(&mut self) {
         self.arriving = None;
         self.auto_reloading = false;
         if let Some(GoingInto { name, .. }) = self.going_into.take() {
+            self.level.nav.message = Some(format!("stopped opening {name}"));
+        }
+        if let Some(ToFile { name, .. }) = self.to_file.take() {
             self.level.nav.message = Some(format!("stopped opening {name}"));
         }
         if let Some(Reading { name, making, relist, .. }) = self.reading.take() {
@@ -3312,9 +3462,14 @@ impl Pager<'_> {
         self.tty.write_all(&out)
     }
 
-    /// Show `level`, opened from this one, which waits to be gone back to.
+    /// Show `level`, opened from this one, which waits to be gone back to. A file opened from a list
+    /// knows the tile it was opened from ([`Nav::in_list`]).
     fn enter(&mut self, mut level: Level) {
         self.levels = self.levels.wrapping_add(1);
+        let list = &self.level.nav;
+        if list.list && !level.nav.list {
+            level.nav.in_list = list.pages.get(list.at).map(|tile| (*tile, list.count));
+        }
         // One deeper, for a level a link led into ([`Pager::arrive`] takes where it leads).
         level.depth = self.level.depth.saturating_add(usize::from(self.arriving.is_some()));
         // A fresh pool, holding nothing: the old one lets go of what its files rendered with,
@@ -3630,6 +3785,7 @@ impl Pager<'_> {
             || typing
             || self.reading.is_some()
             || self.going_into.is_some()
+            || self.to_file.is_some()
             || self.reloading.is_some()
     }
 
@@ -3812,6 +3968,7 @@ impl Pager<'_> {
         let shown = Shown::file(pages);
         let mut level = Level::new(self.levels, shown, self.level.nav.zoom, self.level.nav.nested, self.settings.clone(), self.room);
         self.levels = self.levels.wrapping_add(1);
+        level.nav.in_list = self.level.nav.in_list;
         let last = level.nav.pages.len().saturating_sub(1);
         match place {
             Some((page, y)) => {
@@ -4642,7 +4799,7 @@ mod tests {
         "n p · q quit",
     ];
     /// And what `?` says of the zoom, in a file's pages and in a list, and of the columns.
-    const ZOOM_SAID: &str = "zoom in, as far as the window's width; out, to rows of pages";
+    const ZOOM_SAID: &str = "zoom in, up to the window's width; out, to rows of pages";
     const TILES_ZOOM_SAID: &str = "bigger, fewer to a row; smaller, more to a row";
     const COLUMNS_SAID: &str = "one more column, or one fewer, down to one; 3. sets 3, 0. auto";
 
@@ -5469,6 +5626,50 @@ mod tests {
     /// `keys` pressed: what the first that asks more of the pager than a move asks.
     fn press(nav: &mut Nav, keys: &[Key]) -> Step {
         keys.iter().map(|k| nav.key(*k)).fold(Step::Continue, |first, step| if first == Step::Continue { step } else { first })
+    }
+
+    /// `next-file` and `previous-file` (`L`, `H`) ask the pager for the list's next file or its
+    /// previous one, in a file opened from a list, a number typed before them dropped. In a file that
+    /// no list opened they say why they do nothing, and in a list no key binds them.
+    #[test]
+    fn next_file_and_previous_file_go_to_the_list_only_from_a_file_opened_from_it() {
+        let mut nav = Nav { nested: true, in_list: Some((4, 12)), ..reader(1, 3, 40, 40) };
+        assert_eq!(press(&mut nav, &[Key::Char('L')]), Step::File(true));
+        assert_eq!(press(&mut nav, &[Key::Char('H')]), Step::File(false));
+        assert_eq!((press(&mut nav, &[Key::Char('3'), Key::Char('L')]), nav.typed.as_str()), (Step::File(true), ""));
+        for mut nav in [reader(1, 3, 40, 40), Nav { nested: true, ..reader(1, 3, 40, 40) }] {
+            assert_eq!(press(&mut nav, &[Key::Char('L')]), Step::Continue);
+            assert_eq!((nav.message.as_deref(), page(&nav)), (Some(NOT_FROM_A_LIST), 1));
+        }
+        let tiles = tiles(10, 3, 2);
+        assert_eq!((tiles.command(Key::Char('L')), tiles.command(Key::Char('H'))), (None, None));
+    }
+
+    /// `?` lists `L` and `H` among the ways back in a file gone into, idle in one that no list opened;
+    /// a file given alone, and a list gone into, have no such line. The status line's reminder names
+    /// them only in a file from a list.
+    #[test]
+    fn next_file_is_listed_among_the_ways_back_idle_where_no_list_opened_the_file() {
+        let idle = |nav: &Nav| nav.help_rows().iter().find(|(keys, ..)| keys == "L H").map(|(.., idle)| *idle);
+        let from_list = Nav { nested: true, in_list: Some((4, 12)), ..reader(0, 3, 40, 40) };
+        let linked = Nav { nested: true, ..reader(0, 3, 40, 40) };
+        let gone_into = Nav { nested: true, ..list(9) };
+        assert_eq!((idle(&from_list), idle(&linked), idle(&reader(0, 3, 40, 40)), idle(&gone_into)), (Some(false), Some(true), None, None));
+        let reminder = |nav: &Nav| nav.status("x.pdf", 120, false);
+        assert!(reminder(&from_list).contains(" · L H file · "), "{}", reminder(&from_list));
+        assert!(!reminder(&linked).contains("L H"), "{}", reminder(&linked));
+    }
+
+    /// The files passed over are said: the last, with why, and how many where there were more.
+    #[test]
+    fn next_file_says_the_files_it_skipped_the_last_with_why() {
+        let mut skipped = Skipped::default();
+        assert_eq!(skipped.said(), None);
+        skipped.add("a.pdf".into(), "broken".into());
+        assert_eq!(skipped.said().as_deref(), Some("skipped a.pdf: broken"));
+        skipped.add("b.pdf".into(), "empty".into());
+        skipped.add("trip/c.pdf".into(), "gone".into());
+        assert_eq!(skipped.said().as_deref(), Some("skipped 3 files, the last trip/c.pdf: gone"));
     }
 
     #[test]

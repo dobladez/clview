@@ -1069,6 +1069,18 @@ errors. The pager shows one level at a time (`pager.rs`'s `Level`): a list, or a
 from it, each with its own source and pool; going back drops the level and its images in the
 terminal, and the list's are still there.
 
+`next-file` and `previous-file` (`L`, `H`) go through those levels too: no new kind of level is
+made. `Pager::enter` gives a file opened from a list the tile it came from (`Nav::in_list`), and
+`Pager::replace_with` hands it on through a relayout or `r`. A file that a link led to has none,
+since its parent is a file. `Pager::go_to_file_from` walks the parent list's `Nav::pages` from its
+`at`, with `get()`, past an `Item::Container`, and past an `Item::Later` whose `Later::outcome` is
+an error (`Skipped`). It takes each item after `Opener::again`, as `Pager::open` does. A file that
+is open goes in at once (`Pager::go_into_file`): `Pager::back`, the tile chosen in the list
+(`Nav::select`), then a new level, with no draw between. A file still opening is waited for (a
+`ToFile`), polled each `POLL` by `Pager::file_on` over the file on screen. The run loop takes only
+`quit`, `back` and `leave` meanwhile, as it does while a folder is read. The list's `Nav::at`
+changes only when a file goes in, so a wait stopped leaves the list as it was.
+
 A container is listed when it is gone into, by the `Opener` `mod.rs` hands the pager, without
 stopping the pager: first `Container::ready`, for a container that has to read itself before it
 lists (a compressed tar, read through on a thread of its own), then its files opened a few at a time
@@ -1396,14 +1408,17 @@ them; where it hasn't, each line is one row, cut in its middle (`cut`), so that 
 listed. Each line comes with whether its keys do nothing on what is shown (`Nav::help_rows`), which
 the viewer tells from what the source says of itself, never from a format: a setting the source
 hasn't, or one a document is laid out again for in a list or among pages picked (`Nav::idle`, which
-`Nav::turn` goes by too), and `contents` where no place is declared. Those rows are written faint
+`Nav::turn` goes by too), `contents` where no place is declared, and `next-file` in a file that no
+list opened (`FILES_LINE`, among `BACK_LINES`). A list gone into shows `BACK_LINES` too, but no key
+binds `next-file` there, so its line is left out. Those rows are written faint
 (`FAINT`, SGR 2 and 22 around the row): the terminal makes faint of its own colours, so nothing
 is chosen for a light background or a dark one, and the keys are text in every output, text cells
 and a pane of tmux too. What a line says names keys through the
 keymap too: `{decrease-per-row}` in its text is the first key bound to the command so named
 (`Keymap::fill`), and so is the `/` in `no search: / starts one`. The status line's first reminder
 is put together from `Hint`s, the first keys of a few commands and a word (`Keymap::reminder`,
-`PAGE_HINTS`, `OPENED_HINTS`, `LIST_HINTS`, shorter and shorter for a narrow window), and the keys a
+`PAGE_HINTS`, `OPENED_HINTS`, `LISTED_HINTS` for a file opened from a list, `LIST_HINTS`, shorter
+and shorter for a narrow window), and the keys a
 number typed goes to (`Nav::takes_a_number`) are read the same way. A setting's own phrase names
 its keys the same way: its backend writes `72{increase-width} sets 72` (`Setting::help`), and
 `Settings::help` fills it through the keymap.

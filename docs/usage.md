@@ -342,6 +342,7 @@ of a file, or for both.
 | `toggle-auto-reload` | both | auto-reload on or off: reload by itself what changes on disk |
 | `back` | both | clear the search or the filter; then back through the links followed; then out of the file or the folder |
 | `leave` | both | clear the search or the filter; then out of the file or the folder, or quit |
+| `next-file`, `previous-file` | pages | in a file opened from a list, the list's next file or its previous one |
 | `quit` | both | quit |
 | `help` | both | the keys (`?`) |
 | `list-tile-left`, `list-tile-right`, `list-tile-up`, `list-tile-down` | list | the tile before, after, above or below |
@@ -420,6 +421,7 @@ In a file's pages:
 | `s` | Markdown and HTML's fenced blocks (` ```mermaid `), and Org's source blocks, as the code they are, laid out again, or drawn again ([Documents](#documents)); with documents |
 | `?` | these keys, in place of the pages; any key goes back |
 | `esc`, `backspace` | clear the search, if one is kept; then `backspace` goes back through the links followed, the last first ([Following links](#following-links)); otherwise back to the list, for a file opened from one, or to the document a link led from |
+| `L`, `H` | in a file opened from a list, the list's next file or its previous one, on its first page ([Several files](#several-files)) |
 | `q`, `esc`, `ctrl-c` | quit; with a search kept, `esc` clears it first |
 
 A Markdown or HTML page is as tall as the window ([Documents](#documents)), so it has nothing to
@@ -619,6 +621,19 @@ status line with its place (`3/12`), and Enter opens it: its pages, paged throug
 been given alone. Esc or Backspace goes back to the list as you left it. `/` narrows the
 list to the files whose names hold what you type ([Filtering a list](#filtering-a-list)).
 Printed, a list is its tiles, in rows, each row's names under it.
+
+In a file opened from a list, `L` shows the list's next file at once, from any page, and `H` the
+previous one. Each opens as Enter opens it: on its first page, at the `auto` zoom, and opened again
+first if it changed on disk. They go among the tiles that the list shows: with a filter kept, its
+matches. They pass over folders, and over files that did not open. The status line says
+`skipped notes.pdf: why`, or `skipped 3 files, the last notes.pdf: why` for more than one. The
+list's chosen tile follows, so Esc goes back to the list on the file that you see.
+
+For a file that is still opening, `L` and `H` wait, and the file on screen stays. The status line
+says `opening notes.md…`, and Esc or Backspace stops the wait. At the last file, `L` stays and says
+`last file`; at the first, `H` says `first file`. They do not go round to the other end, nor into a
+folder. In a file given alone, or one that a link led to, they say `not opened from a list`. A
+number typed before them is dropped.
 
 A list's tiles are all the same size, square in pixels, so moving through it moves nothing else:
 up to four to a row until you zoom (fewer when there are fewer), as many rows as fit. The screen
