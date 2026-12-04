@@ -1959,16 +1959,24 @@ impl Nav {
         let laid = self.relaying.as_ref().map(|wanted| format!("{wanted}…")).or_else(|| self.laid.clone());
         let laid = laid.map(|laid| format!("{laid:<width$} · ", width = self.laid_width()));
         let mut rights = Vec::new();
+        // The file's place in its list after the page's, dropped right after auto-reload.
+        let alone = format!("{place:<widest$}");
+        let filed = self.file_place().map(|file| format!("{alone} · {file}"));
+        let first = filed.as_deref().unwrap_or(&alone);
         // Auto-reload on is said first of all, and dropped first.
         if self.settings.auto_reload.get() {
             let laid = laid.as_deref().unwrap_or_default();
-            rights.push(format!("{slot} {place:<widest$} · {laid}{zoom:<ZOOM_WIDTH$} · {AUTO} · {HELP} "));
+            rights.push(format!("{slot} {first} · {laid}{zoom:<ZOOM_WIDTH$} · {AUTO} · {HELP} "));
+        }
+        if let Some(filed) = &filed {
+            let laid = laid.as_deref().unwrap_or_default();
+            rights.push(format!("{slot} {filed} · {laid}{zoom:<ZOOM_WIDTH$} · {HELP} "));
         }
         if let Some(laid) = laid {
-            rights.push(format!("{slot} {place:<widest$} · {laid}{zoom:<ZOOM_WIDTH$} · {HELP} "));
+            rights.push(format!("{slot} {alone} · {laid}{zoom:<ZOOM_WIDTH$} · {HELP} "));
         }
-        rights.push(format!("{slot} {place:<widest$} · {zoom:<ZOOM_WIDTH$} · {HELP} "));
-        rights.push(format!("{slot} {place:<widest$} · {HELP} "));
+        rights.push(format!("{slot} {alone} · {zoom:<ZOOM_WIDTH$} · {HELP} "));
+        rights.push(format!("{slot} {alone} · {HELP} "));
         rights.push(format!("{slot} {place} "));
         let shortest = rights.last().cloned().unwrap_or_default();
         let right = rights.iter().find(|r| chars(r) <= width).cloned().unwrap_or_else(|| shortest.chars().take(width).collect());
@@ -2100,6 +2108,15 @@ impl Nav {
             named.max(chars(setting.name).saturating_add(1).saturating_add(numbers).saturating_add(past)).saturating_add(1)
         };
         self.settings.declared.iter().filter(|setting| setting.effect == Effect::Relayout).map(widest).max().unwrap_or(0)
+    }
+
+    /// In a file opened from a list, where it is in the list, for the status line: the tile's number
+    /// in the whole list, as the list's status line gives it, and how many tiles the list has
+    /// (`file 5/12`), as wide as the widest the list makes it, so the rest stays put.
+    fn file_place(&self) -> Option<String> {
+        let (tile, count) = self.in_list?;
+        let widest = count.to_string().len().saturating_mul(2).saturating_add(6);
+        Some(format!("{:<widest$}", format!("file {}/{count}", tile.saturating_add(1))))
     }
 
     /// Where the reader is, for the status line, and the most characters it takes in this
@@ -6413,6 +6430,33 @@ mod tests {
     /// The character the last `needle` in `line` starts at.
     fn column(line: &str, needle: &str) -> usize {
         chars(&line[..line.rfind(needle).unwrap_or_else(|| panic!("{needle:?} in {line:?}"))])
+    }
+
+    /// A file opened from a list says its place in the list after the page's (`file 5/12`), the
+    /// tile's number in the whole list. A narrow window drops it right after `auto`, before what the
+    /// document is laid out at and the zoom; and the right side stays put whatever the tile.
+    #[test]
+    fn file_place_follows_the_page_and_goes_right_after_auto() {
+        let mut nav = Nav { nested: true, in_list: Some((4, 12)), hint: false, ..declaring_both(reader(0, 3, 40, 40), &["width"]) };
+        nav.laid = Some("width 72".into());
+        nav.settings.auto_reload.set(true);
+        let line = |nav: &Nav, cols| squeezed(&nav.status("a.md", cols, false));
+        assert_eq!(line(&nav, 120), " a.md page 1/3 · file 5/12 · width 72 · 1 per row · auto · ? help ");
+        let dropped: Vec<String> = (20..=120).rev().map(|cols| line(&nav, cols)).collect();
+        let gone = |said: &str| dropped.iter().position(|line| !line.contains(said)).unwrap_or(usize::MAX);
+        assert!(gone("auto") < gone("file 5/12") && gone("file 5/12") < gone("width 72") && gone("width 72") < gone("per row"), "{dropped:?}");
+        assert!(dropped.iter().any(|line| line.contains(" page 1/3 · file 5/12 · width 72 · 1 per row · ? help")));
+        // As wide for every tile: the zoom stays where it is.
+        let at = column(&nav.status("a.md", 120, false), "per row");
+        nav.in_list = Some((0, 12));
+        assert_eq!(column(&nav.status("a.md", 120, false), "per row"), at);
+        for cols in 0..=200 {
+            assert_eq!(chars(&nav.status("a.md", cols, false)), usize::from(cols));
+        }
+        // A file given alone, or that a link led to, shows its page alone.
+        for nav in [reader(0, 3, 40, 40), Nav { nested: true, ..reader(0, 3, 40, 40) }] {
+            assert!(!nav.status("a.pdf", 120, false).contains("file"));
+        }
     }
 
     #[test]

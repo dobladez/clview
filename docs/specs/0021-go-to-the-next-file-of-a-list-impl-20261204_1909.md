@@ -55,3 +55,27 @@ now says `L H file`.
 
 **Gates:** `cargo fmt --check`, `cargo clippy --all-targets -j 2 -- -D warnings` and
 `cargo test -j 2` pass. **Manual check left for the owner** (Task 1's *Verify*, in kitty).
+
+## Task 2: The file's place in its list
+
+As planned. `Nav::file_place` pads `file 5/12` to the widest that the list's count makes, so the
+zoom and `? help` stay put from one file to the next. The forms of the right side, longest first:
+`auto` with the file's place, the file's place with what the document is laid out at and the zoom,
+then the forms there were.
+
+- The place takes room from the reminder. At 80 columns, a file from a list now shows `esc back ·
+  q quit`, and at 100 columns `esc back · n p · L H file · q quit`. So the 80-column `?` test no
+  longer reads the reminder: the unit tests of the reminders do.
+- **A surprise:** `a_document_gone_into_after_a_change_is_laid_out_at_the_new_width_and_its_tile_is_not`
+  waited for the list by ` 1/2 ·`, which the file's own status line now says too
+  (`file 1/2 · width 40`). It waits for ` 1/2 · 2 per row` now. `several_files_are_a_list_and_enter_opens_one`
+  reads the file's whole status line, which now has the file's place.
+- `file_place_is_said_after_the_page_and_kept_through_a_reload` failed without the copy of
+  `Nav::in_list` in `Pager::replace_with` already at Enter: a PDF from a list opens for its tile
+  alone, and then whole, through `replace_with`. So that copy is tested by Enter, `L` and `r`.
+
+**Tests seen failing:** `file_place_follows_the_page_and_goes_right_after_auto` and
+`file_place_is_said_after_the_page_and_kept_through_a_reload`, with `Nav::file_place` left out of
+the status line; the second also with the copy in `replace_with` taken out.
+
+**Gates:** pass. **Manual check left for the owner** (Task 2's *Verify*, in kitty).

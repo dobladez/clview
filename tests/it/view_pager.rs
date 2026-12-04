@@ -1450,7 +1450,7 @@ fn several_files_are_a_list_and_enter_opens_one() {
     view.press("\x1b[C");
     view.wait_until("b chosen", |t| bar(t).contains(" b.pdf 2/2 · 2 per row ") && chosen(t).as_deref() == Some("b.pdf"));
     view.press("\r");
-    view.wait_until("b opened", |t| bar(t).contains(" b.pdf esc back · space b · n p · L H file · + - zoom · q quit") && drawn(t, "page 1/2"));
+    view.wait_until("b opened", |t| bar(t).contains(" b.pdf esc back · n p · L H file · q quit page 1/2 · file 2/2 · ") && drawn(t, "page 1/2"));
     view.press("n");
     view.wait_until("b's second page", |t| drawn(t, "page 2/2"));
     std::thread::sleep(Duration::from_millis(200));
@@ -3710,7 +3710,8 @@ fn a_document_gone_into_after_a_change_is_laid_out_at_the_new_width_and_its_tile
     view.press("40]");
     view.wait_until("a laid out again", |t| bar(t).contains("· width 40 ·") && last_sent_shaped(t, NARROW, WINDOW.1));
     view.press("\x7f");
-    view.wait_until("back in the list", |t| bar(last_draw(t)).contains(" 1/2 ·"));
+    // The list's place, not the file's place in it (`file 1/2 · width 40`).
+    view.wait_until("back in the list", |t| bar(last_draw(t)).contains(" 1/2 · 2 per row"));
     let sent = sizes_sent(&view.text()).len();
     std::thread::sleep(Duration::from_millis(300));
     assert_eq!(sizes_sent(&view.text()).len(), sent, "the tiles are as they were");
@@ -4288,6 +4289,32 @@ fn next_file_and_previous_file_go_through_a_lists_files_past_its_folders() {
     std::fs::remove_dir_all(dir.parent().unwrap()).unwrap();
 }
 
+/// A file opened from a list says its place in the list after its page's, by Enter and by `L`, and
+/// still after `r` opens it again, changed on disk.
+#[test]
+fn file_place_is_said_after_the_page_and_kept_through_a_reload() {
+    if !pty_works() {
+        return;
+    }
+    let dir = crate::view::tmp("file-place", "list");
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("a.pdf"), crate::fixtures::letter("First", 1)).unwrap();
+    std::fs::write(dir.join("b.pdf"), crate::fixtures::letter("Second", 3)).unwrap();
+    let mut view = Session::start(&dir, &["--protocol", "kitty"], 100, 60);
+    view.wait_until("the list", |t| drawn(t, "1/2 · 2 per row"));
+    view.press("\r");
+    view.wait_until("a, the first of two", |t| last_bar(t).contains(" page 1/1 · file 1/2 · 1 per row · ? help "));
+    view.press("L");
+    view.wait_until("b, the second", |t| last_bar(t).contains(" page 1/3 · file 2/2 · 1 per row · ? help "));
+    std::fs::write(dir.join("b.pdf"), crate::fixtures::letter("Second", 4)).unwrap();
+    view.press("r");
+    view.wait_until("b again, still the second", |t| last_bar(t).contains(" page 1/4 · file 2/2 · "));
+    view.press("q");
+    assert!(view.finish().success());
+    std::fs::remove_dir_all(dir.parent().unwrap()).unwrap();
+}
+
 /// `L` and `H` pass over a list's files that did not open, and say so: the last of them, and how
 /// many. They wait for a file still opening over the file on screen, saying so, and pass over it too
 /// if it does not open. When those run to the end of the list, the reader stays.
@@ -4324,8 +4351,7 @@ fn next_file_passes_over_files_that_did_not_open_and_waits_for_those_opening() {
 }
 
 /// `?` in a file opened from a list, 80 columns wide, cuts no line, and lists `L` and `H` among the
-/// keys that go back; in a file that a link led to, faint, where they say why they do nothing. The
-/// status line's reminder names them in a file from a list.
+/// keys that go back; in a file that a link led to, faint, where they say why they do nothing.
 #[test]
 fn next_file_is_listed_in_the_keys_of_a_file_from_a_list_and_faint_in_one_a_link_led_to() {
     if !pty_works() {
@@ -4337,7 +4363,7 @@ fn next_file_is_listed_in_the_keys_of_a_file_from_a_list_and_faint_in_one_a_link
     let mut view = Session::start_on(KITTY, &pdf, &[other.to_str().unwrap()], 80, 40);
     view.wait_until("the list", |t| drawn(t, "1/2"));
     view.press("\r");
-    view.wait_until("the file", |t| last_bar(t).contains(" · L H file · ") && drawn(t, "page 1/3"));
+    view.wait_until("the file", |t| drawn(t, "page 1/3"));
     let from = view.text().len();
     let shown = keys_shown(&mut view, from);
     assert!(!shown.contains('…'), "a line cut: {shown:?}");

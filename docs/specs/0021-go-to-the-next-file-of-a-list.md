@@ -349,7 +349,7 @@ One checkbox each: a session's work, and a commit that builds and passes on its 
   `cargo test -j 2 --test it next_file`. Manual: in kitty, `clv` on a directory of `a.png`, `b.pdf`
   (3 pages), a folder `c/` and `d.png`. Enter on `a.png`, then `L`: `b.pdf`, page 1. `n`, then
   `L`: `d.png`, the folder passed over. `L`: `last file`. Esc: the list, `d.png` chosen.
-- [ ] **The file's place in its list** — `page 1/3 · file 5/12` on the status line of a file from a
+- [x] **The file's place in its list** — `page 1/3 · file 5/12` on the status line of a file from a
   list, carried through a relayout and `r`, dropped right after `auto`. The tests that read a
   whole status line of a file from a list. The manual's status line, and the changelog's line.
   *Files:* `src/view/pager.rs`, `tests/it/view_pager.rs`, `docs/usage.md`, `CHANGELOG.md`.

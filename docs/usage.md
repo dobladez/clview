@@ -495,8 +495,10 @@ The status line keeps its right side in place whatever you do: where you are (`p
 out to when it isn't the window's width or its text isn't at 100% (`width 72`, `font 120%`, with `…`
 after the value it is being laid out to again, and `width 120 (window)` for a width the window doesn't
 hold), the zoom, and `? help`, with
-`…` before them while the pages on screen render. A narrow window drops the width, then the zoom,
-then `? help`. The
+`…` before them while the pages on screen render. In a file opened from a list, the file's place in
+the list comes after the page's: `page 1/3 · file 5/12`. Its number is the tile's in the whole
+list, as the list's status line gives it, without a filter's count. A narrow window drops `auto`
+first (auto-reload, below), then the file's place, the width, the zoom, and `? help`. The
 name is on the left, cut in its middle when it is too long (`IMG_2…41.jpg`, so names that differ
 at the end still differ), and a message (a page that failed, `fully zoomed in`) sits just left of the
 right side, cutting the name shorter while it is there. Until the first key, the message is a
@@ -537,7 +539,7 @@ turns it on and off, and `--auto-reload` (`auto-reload = true` in the config) st
 `clv` sees a change, it looks again 500 ms later, and waits until the file or the directory holds
 still for that long. Then it reloads, and the status line says `reloaded` for about 1.5 s. While
 auto-reload is on, the right side of the status line says `auto`, which a narrow window drops
-first. `clv` waits while the keys (`?`), the links' labels, a number, a search or a filter that you
+first, before the file's place in its list. `clv` waits while the keys (`?`), the links' labels, a number, a search or a filter that you
 type are on screen. A file or a directory that is gone is never reloaded: the status line says
 `gone from disk`. A reload that fails says why, and `clv` doesn't try it again by itself until the
 file changes again. `r` still tries it. In a list, a file named on the command line that can't be
