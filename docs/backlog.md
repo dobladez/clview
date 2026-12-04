@@ -354,3 +354,21 @@ another zoom or with another tint is drawn again, as any page is. The pages draw
 terminal, and they count against the pager's 256 MiB
 ([ADR-0029](adr/0029-the-pager-keeps-256-mib-of-pages-in-the-terminal.md)), so the version set aside
 would give its pages up before the one on screen does.
+
+### The files beside a file given alone
+
+`clv a.jpg` shows one file, with no list behind it. So `next-file` and `previous-file` (`L` and `H`,
+[Spec-0021](specs/0021-go-to-the-next-file-of-a-list.md)) say `not opened from a list` there. They
+could go to the files beside it in its directory instead, as an image viewer goes through a folder.
+The order would be the one that a list of that directory has. The pager would need a list that it
+never showed: the directory read when `L` is first pressed, and its files opened when wanted, as a
+list's are.
+
+### A key pressed told from a key held
+
+A file opened from a list stops once at its end before Space goes on into the next file
+([Spec-0021](specs/0021-go-to-the-next-file-of-a-list.md)). clv can't tell a key held from a key
+pressed again, so a key goes on only after a pause of 400 ms. The kitty keyboard protocol can
+report each key's event: a press, a repeat, or a release. With it, a new press could go on at once,
+and a repeat could stay at the stop. Not every terminal speaks the protocol, so the pause would stay
+for the others. Inside tmux, whether the events reach clv needs a check.

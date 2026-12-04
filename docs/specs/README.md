@@ -56,6 +56,7 @@ fails while it disagrees with them.
 | 0018 | [Bring an existing config up to this release's template, and keep a copy of it](0018-bring-a-config-up-to-the-template.md) | Draft |
 | 0019 | [Show PowerPoint presentations, a slide a page](0019-show-powerpoint-presentations.md) | Done |
 | 0020 | [Show a deck's animation steps and speaker notes](0020-show-a-decks-animation-steps-and-speaker-notes.md) | Ready |
+| 0021 | [Go from a file to the next or the previous file of its list](0021-go-to-the-next-file-of-a-list.md) | Ready |
 
 ## Lifecycle
 
