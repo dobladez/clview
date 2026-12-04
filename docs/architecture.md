@@ -933,9 +933,11 @@ through its command) and that a key means one setting
   says a presentation comes, before its bytes are read (`Session::coming`). It answers the slides, their
   size in points as `f64`, and deckcraft's warnings on reading them (`OPENED`, `Summary`), and
   holds the presentation. The viewer counts a slide's pixels from that `f64` size, as the worker
-  does, and narrows it only for `Source::size`. A page is a `DRAW`: the slide and the scale, answered with its pixels
-  (`DRAWN`) and its warnings (`slide_warnings`): the slide hidden, and the clicks of its
-  animations, the steps of deckcraft-anim's timeline that don't start by themselves. A render that
+  does, and narrows it only for `Source::size`. A page is a `DRAW`: the slide, the scale and the
+  step (`AT_REST` for none), answered with its pixels (`DRAWN`), the clicks of its animations as
+  the show runs them (`clicks`: the steps of deckcraft-anim's timeline that don't start by
+  themselves, none in a show set to run without animation), and its warnings (`slide_warnings`):
+  the slide hidden. The viewer words the clicks (`clicked`, in `paged`), as the layout has them. A render that
   panics gives a white image and counts the panic (`deckcraft_render::panics_caught`), so the
   worker reads the count around each render, and answers a failed page for both (`panicked`).
   The warnings of the read come first among page 0's (`Deck::drawn`). One `Service` serves every presentation in turn, behind a lock, as Mermaid's does: one
@@ -955,6 +957,25 @@ through its command) and that a key means one setting
   number of its own. The pool is `threads.rs` with one thread, since the worker draws one slide
   at a time. A search asks the same worker for a slide's text and a match's rectangles
   ([A presentation's text](#a-presentations-text-deckcraftrs)).
+
+  **Steps as pages** (`steps-as-pages`, a relayout setting of the pptx group alone). A `Table` says
+  which slide and step each page is: `Table::Rest`, a slide a page; or `Table::Steps`, made from
+  the clicks of each slide (`Table::stepped`). The worker counts them for `STEPS_OF`, every slide's
+  timeline whatever the show is set to (`timeline_clicks`). The `Deck` asks once and keeps the answer
+  (`Deck::steps`). A slide of N clicks is N+1 pages, until a slide's clicks don't fit in what is
+  left of `MAX_STEP_PAGES` (10,000): from that slide on, each is a page at rest (`Stepped::cut`).
+  For a page at step k, the worker plays the main steps before the timeline's (k+1)th step that
+  waits for a click, all of them past the last (`played`). It draws each shape in the state the
+  timeline gives it (`shape_state`, its own map of deckcraft's editor's, passed as
+  `RenderOpts::state`), and keeps the last slide's timeline (`Held::timeline`). `Slides::label`
+  names a page by `Table::label`. `Slides::anchor` packs the slide and the step in 16 bits each
+  (`u16::MAX` at rest) and how far down the page as an `f32`'s bits, so `Slides::find` lands on the
+  same slide: at rest, on its last step. A turn (`Slides::relayout`) keeps the `Deck` in its `Arc`:
+  its key, its `Summary`, its `now`, its kills and its steps. It never reads the file itself, and asks
+  the worker only for the steps, once: a worker that lost the presentation gets it again through
+  `Service::ask`. A list's tile is opened at rest (`Deckcraft::open_tile`, `Source::tile`), and laid out
+  at the settings when gone into. Until the text of a step is placed, a page at a step searches
+  nothing and has no links.
 - **An image** opens by its header alone and decodes on its renderer's or pool's first render (on a
   render thread, so the keys work while a large photo decodes), which keeps the pixels for its
   renders at other sizes and lets them go with it; a picture on disk is read again to decode, one

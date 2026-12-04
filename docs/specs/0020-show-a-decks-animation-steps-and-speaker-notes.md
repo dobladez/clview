@@ -225,8 +225,9 @@ read on 2026-12-04, after Spec-0019. Nothing here was run.
 - `tests/it/deckcraft.rs`: presentations written with deckcraft's own exporter, with clicks, an
   automatic first step, an exit of a whole shape, a build by paragraph, a motion path, and a
   trigger. The tests are listed in Tasks.
-- `tests/it/view_pager.rs`: `a` and `m` on a presentation, on a pseudo-terminal. The tests are
-  listed in Tasks.
+- `tests/it/deckcraft.rs` too: `a` and `m` on a presentation, on a pseudo-terminal, through
+  `view_pager.rs`'s `Session`, as Spec-0019's are, since no other test names deckcraft. The tests
+  are listed in Tasks.
 - The docs, at `Done`: usage (the settings of presentations, the keys, the status line),
   architecture (`Source::label`, the requests of the worker, and what a turn keeps), and CHANGELOG.
 
@@ -288,47 +289,47 @@ One checkbox each: a session's work, and a commit that builds and passes on its 
   backend gives one yet. *Files:* `src/source.rs`, `src/view/pager.rs`. *Verify:* `cargo test -j 2
   --bin clv label`: unit tests of `Nav::place` with a fake source's labels (a label, a long one, two
   pages on screen, the widest place).
-- [ ] **Steps as pages** — `STEPS`, the table of pages and the cap, `DRAW` at a step, the label,
+- [x] **Steps as pages** — `STEPS`, the table of pages and the cap, `DRAW` at a step, the label,
   `anchor` and `find`, the warnings, and the setting on `a`, PPTX only. The text and links of a step
   wait for the next task: until then, a page at a step searches nothing and has no links.
   *Files:* `src/source/deckcraft.rs`, `tests/it/deckcraft.rs`, `tests/it/view_pager.rs`.
-  *Verify:* `cargo test -j 2 --test it deckcraft_steps`: the count of pages, the pixels of each step
+  *Verify:* `cargo test -j 2 --test it deckcraft::steps`: the count of pages, the pixels of each step
   (an entrance, an exit, a build by paragraph, a motion path), an automatic first step, a trigger
   not played, a presentation set to show without animation (pages with `on`, no warning with `off`),
   the warning with `off`, and the cap (a slide that doesn't fit, one after it that would, both
-  warnings). `cargo test -j 2 --test it view_pager::steps`: `a` and the label, the slide kept across
+  warnings). `cargo test -j 2 --test it deckcraft::pager_steps`: `a` and the label, the slide kept across
   each turn, `a` on a `.ppt`, and a turn after the worker was killed once idle (`ps`).
 - [ ] **What a step shows, searched and linked** — the pairing of texts with shapes, the text,
   rectangles and links of a page at a step, and a link to a slide to its first step. *Files:*
   `src/source/deckcraft.rs`, `tests/it/deckcraft.rs`, `tests/it/view_pager.rs`. *Verify:* `cargo
   test -j 2 --bin clv the_texts_of_a_slide_are_paired_with_their_shapes` (a master's text, a group,
-  a table, a hidden shape, an empty text). `cargo test -j 2 --test it view_pager::steps_search`: a
+  a table, a hidden shape, an empty text). `cargo test -j 2 --test it deckcraft::pager_steps_search`: a
   word matches on each page that shows it, not on a page before its entrance or after its exit, not
   in a paragraph not yet built, and a moved word is tinted where it is drawn. `cargo test -j 2 --test
-  it view_pager::steps_links`: `f` leaves out a link whose shape is not drawn.
+  it deckcraft::pager_steps_links`: `f` leaves out a link whose shape is not drawn.
 - [ ] **Notes beside the slide** — `NOTES`, the notes' presentation, the column joined, the limits
   of the whole page, a failure of the notes, the search of the notes, and the setting on `m`.
   *Files:* `src/source/deckcraft.rs`, `tests/data/noted-talk.ppt`, `tests/data/README.md`,
   `tests/it/deckcraft.rs`, `tests/it/view_pager.rs`. *Verify:* `cargo test -j 2 --test it
-  deckcraft_notes`: the width of a page, an empty column, notes cut short, a page past
+  deckcraft::notes`: the width of a page, an empty column, notes cut short, a page past
   `MAX_PIXELS` with notes but not without, notes that the worker dies on (the slide drawn, the
-  warning), and `noted-talk.ppt`'s notes drawn. `cargo test -j 2 --test it view_pager::notes`: `m`
+  warning), and `noted-talk.ppt`'s notes drawn. `cargo test -j 2 --test it deckcraft::pager_notes`: `m`
   keeps the page, `/` finds a word of the notes after the slide's words, and with `a` on, on each
   page of the slide.
 
 ## Done
 
 - [ ] The quality gates in [`CONTRIBUTING.md`](../../CONTRIBUTING.md#quality-gates) pass.
-- [ ] Tests added, each seen failing without the change: the `deckcraft_steps`, `deckcraft_notes`,
-  `view_pager::steps`, `view_pager::steps_search`, `view_pager::steps_links` and
-  `view_pager::notes` tests, and `the_texts_of_a_slide_are_paired_with_their_shapes`.
-- [ ] The settings combined: `cargo test -j 2 --test it view_pager::steps_and_notes` turns `a`, then
+- [ ] Tests added, each seen failing without the change: the `deckcraft::steps`, `deckcraft::notes`,
+  `deckcraft::pager_steps`, `deckcraft::pager_steps_search`, `deckcraft::pager_steps_links` and
+  `deckcraft::pager_notes` tests, and `the_texts_of_a_slide_are_paired_with_their_shapes`.
+- [ ] The settings combined: `cargo test -j 2 --test it deckcraft::pager_steps_and_notes` turns `a`, then
   `m`, then `a` again on a slide with 2 clicks and notes. It sees the page's width with the column,
   the label `slide 1, step 3 of 3`, then `slide 1`, and the same slide each time.
-- [ ] A `.ppt`'s notes: `cargo test -j 2 --test it deckcraft_notes_ppt` shows
+- [ ] A `.ppt`'s notes: `cargo test -j 2 --test it deckcraft::notes_ppt` shows
   `tests/data/noted-talk.ppt` with `--show-notes beside`, and finds a word of its notes with `/`.
   With `a`, it says that the format doesn't have the setting.
-- [ ] The cap: `cargo test -j 2 --test it deckcraft_steps_cap` opens a presentation whose clicks pass
+- [ ] The cap: `cargo test -j 2 --test it deckcraft::steps_cap` opens a presentation whose clicks pass
   `MAX_STEP_PAGES` at its third slide. Slides 1 and 2 give their steps, and every slide after them
   gives one page with the warning. The first page says `steps shown up to slide 2 of N`.
 - [ ] Manual: in kitty, open a real presentation with builds and notes, press `a`, then `n` through
@@ -347,3 +348,5 @@ One checkbox each: a session's work, and a commit that builds and passes on its 
   limits and failures of notes, and Tasks and Done made concrete. Dropped: "searched on the last
   step's page only", which could tint text that an exit had removed (spec-update).
 - 2026-12-04 — Implementing ([notes](0020-show-a-decks-animation-steps-and-speaker-notes-impl-20261204_1910.md)).
+- 2026-12-04 — The pager's tests on a presentation are in `tests/it/deckcraft.rs`, as Spec-0019's
+  are, so the test filters are `deckcraft::…` (implementation).

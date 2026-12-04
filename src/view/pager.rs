@@ -2173,9 +2173,11 @@ impl Nav {
         let widest = |setting: &&Setting| {
             let numbers = setting.numbers.map_or(0, |numbers| digits(numbers.most).max(digits(numbers.least)).saturating_add(chars(numbers.unit)));
             let named = setting.named.iter().map(|named| chars(named.says)).max().unwrap_or(0);
-            // A number past the most here says what it is laid out at too (`said_in`).
+            // A number past the most here says what it is laid out at too (`said_in`). A setting
+            // without numbers says a named value alone.
             let past = setting.named.first().map_or(numbers, |named| chars(named.name)).saturating_add(3);
-            named.max(chars(setting.name).saturating_add(1).saturating_add(numbers).saturating_add(past)).saturating_add(1)
+            let numbered = setting.numbers.map_or(0, |_| chars(setting.name).saturating_add(1).saturating_add(numbers).saturating_add(past));
+            named.max(numbered).saturating_add(1)
         };
         self.settings.declared.iter().filter(|setting| setting.effect == Effect::Relayout).map(widest).max().unwrap_or(0)
     }
@@ -5717,6 +5719,18 @@ mod tests {
         fn try_recv(&self) -> Option<Frame> {
             None
         }
+    }
+
+    /// A relayout setting without numbers, of a long name: what it says is a named value alone.
+    const LONG_NAMED: Setting = Setting { name: "a-setting-of-a-long-name", effect: Effect::Relayout, ..SHADE };
+
+    /// The right side of the status line is padded to the widest value a relayout setting says: a
+    /// setting without numbers says a named value alone, never its name and a number.
+    #[test]
+    fn a_setting_without_numbers_pads_the_status_line_to_its_named_values() {
+        let settings = Rc::new(Settings::of(vec![&LONG_NAMED], Vec::new(), Values::default()));
+        let nav = Nav { settings, ..reader(0, 3, 40, 40) };
+        assert_eq!(nav.laid_width(), chars("deep now") + 1);
     }
 
     /// A source that names some of its pages ([`Source::label`]): `None` where `names` has none.

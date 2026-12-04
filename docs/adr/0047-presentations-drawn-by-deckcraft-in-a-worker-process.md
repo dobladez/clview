@@ -205,3 +205,41 @@ system's fonts where they are installed, and deckcraft's own where none are.
 - **Revisit when:** deckcraft's pin moves (measure again with `0047-measure/`), a presentation of
   the owner's takes more than half of a cap, or Spec-0020's requests need more than one
   presentation held at once.
+
+## Update 2026-12-04: the steps of animations, and their cap
+
+[Spec-0020](../specs/0020-show-a-decks-animation-steps-and-speaker-notes.md) shows each click of a
+slide's animations as a page of its own. The worker counts the clicks of every slide for it
+(`STEPS_OF`), and draws a page at a step. Both stay in this worker, under its caps. Measured on
+2026-12-04 on the same machine, under a load of about 8, with deckcraft at the same pin.
+
+`measure` counts every slide's clicks as `STEPS_OF` does, and draws the slide with the most clicks
+at its last step as the worker does. `measure gen clicks <n>` writes `n` slides of 1,000 clicks each:
+
+| What (`gen` kind and `n`) | File | Cost |
+|---|---|---|
+| 10 slides of 1,000 clicks (`clicks 10`) | 235 KiB | read: 109 ms and 81 MiB; all counted: 1.5 ms; the last step drawn: 0 ms |
+| 100 slides of 1,000 clicks (`clicks 100`) | 2.1 MiB | read: 1.07 s and 791 MiB; all counted: 14 ms |
+| 100,000 clicks on one slide (`anims 100000`) | 214 KiB | deckcraft keeps 10,000 of them; all counted: 1.6 ms, 4.2 MiB; the last step drawn: 1 ms, 4.7 MiB |
+
+The count costs 14 ms for 100,000 clicks, and the read costs about 8 KiB of heap for each click. So
+the worker's heap bounds the clicks of a presentation it can read to about 250,000, and their count
+to well under its CPU time.
+
+What the pages cost the viewer, measured with `clv` built for the tests (`dev`, optimized), on
+`clicks 100` in the pager on a pseudo-terminal, quit after 15 s (`/usr/bin/time -l`, the viewer's
+own peak memory footprint, without the worker's):
+
+| Steps | Pages | The viewer's peak | CPU time |
+|---|---|---|---|
+| Off | 100 | 19.0 MB | 1.14 s user |
+| On, at the cap of 10,000 | 10,100 | 16.8 MB | 1.16 s user |
+| On, the cap lifted for the measure | 100,100 | 21.3 MB | 1.11 s user |
+
+A page costs the viewer about 50 bytes, so the cap doesn't guard the viewer's memory. It guards
+what a page costs elsewhere: a search asks the worker for each page's text, and a reader goes through
+the pages one by one. `MAX_STEP_PAGES` is 10,000, as many as the slides that deckcraft takes
+(`MAX_SLIDES`): a presentation's steps never more than double the pages it may have, and a step
+fits in the 16 bits that a place packs it in (`Slides::anchor`). The owner's real presentations
+were not measured again for the steps: 24 of the 148 have clicks (Evidence).
+

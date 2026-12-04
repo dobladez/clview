@@ -8,8 +8,9 @@
 //! counts its animation's clicks. It prints a line a file: its size, its slides, and for each part
 //! the time and the most heap held over what was held before it (and for the read, what the
 //! presentation holds once its file's bytes are let go), the slowest slide's for the
-//! slides; then the time that placing every slide took, counting every slide's clicks, and the
-//! first slide's pixels that aren't white. The work
+//! slides; then the time that placing every slide took, counting every slide's clicks (what the
+//! worker's `STEPS_OF` answers, Spec-0020), the slide with the most clicks drawn at its last step
+//! as the worker draws a page of steps, and the first slide's pixels that aren't white. The work
 //! runs on a thread with a stack of `MIB` MiB (2 by default: a thread's own in Rust), so a
 //! recursion that overflows it aborts the run.
 //!
@@ -19,7 +20,8 @@
 //! deep), `deep` (`n` unknown elements nested in a shape), `picture` (a picture `n` pixels square,
 //! of one colour), `pictures` (8 of them, each of its own colour), `shapes` (`n` shapes with text
 //! on a slide), `text` (one paragraph of `n` KiB of words), `anims` (`n` animations that each wait
-//! for a click), `cut` (a slide's XML cut short, `n` ignored), `unclosed` (a slide whose
+//! for a click), `clicks` (`n` slides, each a shape with 1,000 animations that each wait for a
+//! click), `cut` (a slide's XML cut short, `n` ignored), `unclosed` (a slide whose
 //! elements never close, `n` of them), `bombs` (`n` slides, each padded with 90 MiB of spaces)
 //! `crowded` (`n` slides of 20,000 shapes with text each), `empty` (`n` shapes on a slide, each
 //! an empty element), `path` (a shape of `n` points), `blur` (`n` shapes, each with a glow, a
@@ -36,7 +38,7 @@ use std::time::Instant;
 use deckcraft_model::{AnimClass, AnimStart, Animation};
 use deckcraft_model::text::TextBody;
 use deckcraft_model::{LayoutType, Shape, ShapeId, ShapeKind, Xfrm, defaults};
-use deckcraft_render::RenderOpts;
+use deckcraft_render::{ParaState, RenderOpts, ShapeState};
 use zip::write::SimpleFileOptions;
 use zip::{CompressionMethod, ZipArchive, ZipWriter};
 
@@ -190,13 +192,42 @@ fn one(file: &str, slides: usize, width: f64) -> String {
         counting += ms;
         clicks += n;
     }
+    // The slide with the most clicks, drawn at its last step: its timeline made, and every shape's
+    // state asked of it, as the worker draws a page of steps.
+    let most = (0..count.min(slides)).max_by_key(|i| deckcraft_anim::ShowState::timeline(&pres, *i).steps()).unwrap_or(0);
+    let (_, stepped_ms, stepped_mib) = measured(|| {
+        let timeline = deckcraft_anim::ShowState::timeline(&pres, most);
+        let step = timeline.steps();
+        let state = |id: ShapeId| shape_state(&timeline, id, step);
+        deckcraft_render::render_slide(&pres, most, &RenderOpts { scale, state: Some(&state), ..Default::default() })
+    });
     let panics = deckcraft_render::panics_caught() - panics;
     format!(
         "{head}, {count} slides ({lost} lost, {said} warnings), {:.0} × {:.0} pt; read {read_ms:.0} ms {read_mib:.1} MiB, held {held:.1} MiB; \
          render {:.0} ms (slide {}) {:.1} MiB; place {:.1} ms (slide {}) {:.1} MiB, {texts} paragraphs, {links} links; \
-         animations {:.2} ms {:.1} MiB, {clicks} clicks; {panics} panics; all placed in {placing:.0} ms, all counted in {counting:.1} ms; ink {ink} pixels",
-        pres.slide_size.width, pres.slide_size.height, render.0, render.2 + 1, render.1, place.0, place.2 + 1, place.1, anim.0, anim.1
+         animations {:.2} ms {:.1} MiB, {clicks} clicks; {panics} panics; all placed in {placing:.0} ms, all counted in {counting:.1} ms; \
+         slide {} at its last step drawn in {stepped_ms:.0} ms {stepped_mib:.1} MiB; ink {ink} pixels",
+        pres.slide_size.width, pres.slide_size.height, render.0, render.2 + 1, render.1, place.0, place.2 + 1, place.1, anim.0, anim.1, most + 1
     )
+}
+
+/// The state the renderer draws shape `id` in, `step` main steps of `timeline` played: as clv's
+/// backend maps it (`shape_state` in `src/source/deckcraft.rs`).
+fn shape_state(timeline: &deckcraft_anim::Timeline, id: ShapeId, step: usize) -> ShapeState {
+    let a = timeline.state(id, None, step, 0.0);
+    let mut state = ShapeState { visible: a.visible, opacity: a.opacity, scale: (a.scale_x, a.scale_y), rotate: a.rotate, clip: a.clip, tint: a.tint, ..ShapeState::default() };
+    (state.offset.x, state.offset.y) = (a.offset_x, a.offset_y);
+    state.paras = timeline
+        .paragraph_targets(id)
+        .into_iter()
+        .map(|para| {
+            let a = timeline.state(id, Some(para), step, 0.0);
+            let mut p = ParaState { visible: a.visible, opacity: a.opacity, ..ParaState::default() };
+            (p.offset.x, p.offset.y) = (a.offset_x, a.offset_y);
+            (para, p)
+        })
+        .collect();
+    state
 }
 
 /// The namespaces of a slide's XML.
@@ -351,6 +382,27 @@ fn generated(kind: &str, n: usize) -> Vec<u8> {
                 s.animations.push(Animation { shape: id, class: AnimClass::Emphasis, effect: "pulse".into(), start: AnimStart::OnClick, ..Default::default() });
             }
             p.slides.push(Arc::new(s));
+            deckcraft_pptx::export(&p).expect("export")
+        }
+        "clicks" => {
+            let mut p = defaults::new_presentation(None);
+            p.slides.clear();
+            let blank = defaults::layout_of_kind(&p, LayoutType::Blank).expect("a blank layout");
+            for i in 0..n {
+                let mut s = defaults::new_slide(&mut p, blank).expect("a slide");
+                let id = ShapeId(p.alloc_id().expect("an id"));
+                s.shapes.push(Shape {
+                    id,
+                    xfrm: Some(Xfrm { x: 72.0, y: 72.0, w: 400.0, h: 72.0, ..Default::default() }),
+                    text: Some(TextBody::from_text(&format!("Slide {}", i + 1))),
+                    kind: ShapeKind::Shape,
+                    ..Default::default()
+                });
+                for _ in 0..1_000 {
+                    s.animations.push(Animation { shape: id, class: AnimClass::Emphasis, effect: "pulse".into(), start: AnimStart::OnClick, ..Default::default() });
+                }
+                p.slides.push(Arc::new(s));
+            }
             deckcraft_pptx::export(&p).expect("export")
         }
         "refs" => {

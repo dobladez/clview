@@ -25,6 +25,9 @@ works today. A version's section becomes the notes of its
   presentation's slides. A pptx and its kin also open through a pipe, and `f` follows their links
   to slides, files and web addresses. A PowerPoint 97-2003 presentation does neither: clv knows it
   by its name alone, and deckcraft reads none of its links.
+- A presentation's steps as pages: `a`, or `--steps-as-pages on`, shows each click of a slide's
+  animations as a page of its own, at most 10,000 pages more than the slides. The status line names
+  each page by its slide and its step: `slide 7, step 2 of 3`.
 
 ### Fixed
 

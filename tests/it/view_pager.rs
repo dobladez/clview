@@ -6617,7 +6617,8 @@ fn config_keys_show_in_a_settings_line_and_its_phrase() {
 /// `?` in a window of 80 columns cuts no line: what a line says goes on over the next row. A
 /// setting's line says what its keys do and then two of the formats they do it to. The keys that
 /// do nothing on what is shown are faint, by what the file says of itself: on a PDF `D`, `[ ]`,
-/// `{ }`, `s` and `T`, and on a Markdown document `T` alone. As text cells too.
+/// `{ }`, `s`, `T` and, with presentations, `a`; on a Markdown document `T` and `a` alone. As text
+/// cells too.
 #[cfg(feature = "word")]
 #[test]
 fn the_keys_at_80_columns_are_whole_and_those_that_do_nothing_here_are_faint() {
@@ -6633,7 +6634,8 @@ fn the_keys_at_80_columns_are_whole_and_those_that_do_nothing_here_are_faint() {
         let from = view.text().len();
         let shown = keys_shown(&mut view, from);
         assert!(!shown.contains('…'), "a line cut: {shown:?}");
-        for keys in SETTINGS.iter().chain(&["T"]) {
+        let presentations: &[&str] = if cfg!(feature = "slides") { &["a"] } else { &[] };
+        for keys in SETTINGS.iter().chain(&["T"]).chain(presentations) {
             assert!(bar(&shown).contains(&faint(keys)), "{keys} isn't faint on a PDF: {shown:?}");
         }
         for keys in ["q", "?", "f", "/", "c", "+ -", "backspace"] {
@@ -6658,7 +6660,14 @@ fn the_keys_at_80_columns_are_whole_and_those_that_do_nothing_here_are_faint() {
     for keys in SETTINGS {
         assert!(listed(&shown, keys) && !bar(&shown).contains(&faint(keys)), "{keys} is faint on Markdown, or isn't listed: {shown:?}");
     }
-    assert!(bar(&shown).contains(&faint("T")) && shown.matches("\x1b[2m").count() == 1, "the contents alone are faint: {shown:?}");
+    let faint_here = if cfg!(feature = "slides") { 2 } else { 1 };
+    assert!(
+        bar(&shown).contains(&faint("T")) && shown.matches("\x1b[2m").count() == faint_here,
+        "the contents alone are faint, and the steps of presentations: {shown:?}"
+    );
+    if cfg!(feature = "slides") {
+        assert!(bar(&shown).contains(&faint("a")), "{shown:?}");
+    }
     view.press("qq");
     assert!(view.finish().success());
 }
