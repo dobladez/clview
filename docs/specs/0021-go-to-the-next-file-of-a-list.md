@@ -1,6 +1,6 @@
 # Spec-0021: Go from a file to the next or the previous file of its list
 
-- **Status:** Ready
+- **Status:** Implementing
 - **Date:** 2026-12-03
 - **Related:** [Several files](../usage.md#several-files), [Keys](../usage.md#keys),
   [The status line](../usage.md#the-status-line) and [Filtering a list](../usage.md#filtering-a-list)
@@ -399,3 +399,4 @@ One checkbox each: a session's work, and a commit that builds and passes on its 
   its open question on the default went. Set straight with the code: a document's first layout,
   the left pages kept in `sent`, the wait that goes back to the list first, the option read in
   `asked`. Said: Backspace stops a wait, several files skipped, skips that reach the end.
+- 2026-12-04 — Implementing ([notes](0021-go-to-the-next-file-of-a-list-impl-20261204_1909.md)).
