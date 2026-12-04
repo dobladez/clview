@@ -174,3 +174,30 @@ Done checklist's Manual item. The spec stays `Implementing` until the owner runs
 **For the owner to decide:** Task 3 changes more than `L` and `H`. A relayout, `r` and Esc keep the
 old pages on screen until the new ones are placed, where they blanked before. The changelog says
 nothing of it, as it is not yet seen in kitty. Once seen, it may want a line under `### Fixed`.
+
+## Codex review, round 1
+
+Four findings, fixed in one commit:
+
+1. **A key that changes the screen, and a page key in one read.** `+` and Space together left a
+   tall picture as if it still fitted one screen. The run loop now clears `Pager::whole` after each
+   key whose step isn't `Step::Past`, so the page key waits for a draw. Of the two ways offered,
+   this one needs no list of what changes the screen. A key at the stop keeps it.
+   `at_file_end_a_zoom_key_and_space_together_stay_in_the_file` failed with the clear taken out:
+   the picture was left for `b.png`.
+2. **`from_end` cleared by a key that did nothing.** `Nav::run` keeps `Nav::from_end` when the
+   step is `Step::Past`. `at_file_end_a_key_past_the_end_keeps_a_file_gone_into_from_its_end_there`
+   (unit) failed with it cleared as before.
+3. **The stop and the move chose files differently.** `Opener::changed` is the `stat` that
+   `Opener::again` makes first. `Pager::peek_file` counts a file that did not open but changed on
+   disk as one to go to, as the move does, and collects the files it passes over. With none to go
+   to, `Pager::past` says the end and those files, and goes into nothing.
+   `at_file_end_a_file_mended_on_disk_is_stopped_for_then_gone_into` failed with `peek_file`
+   ignoring the change: the stop never came, and the key went into `b.pdf` at once. The `None`
+   branch's own change has no test that can fail: with the same choice on both sides, it could
+   only go into a file that changed between two `stat`s of one key. It stays as a guard.
+4. **The Markdown test now reads the window layout's count.** It opens `a.md` with Enter first,
+   takes its count once laid out for this window, and asks for that page of that count. It
+   still failed with the `from_end` arm of `Pager::replace_with` taken out.
+
+**Gates:** pass.

@@ -4386,6 +4386,72 @@ fn at_file_end_space_goes_on_into_the_next_file_past_a_stop() {
     std::fs::remove_dir_all(dir.parent().unwrap()).unwrap();
 }
 
+/// A key that zooms and Space, in one write, leave nothing: Space comes before a draw of the zoomed
+/// picture, which no longer fits one screen, so it doesn't go on into the next file.
+#[cfg(feature = "image")]
+#[test]
+fn at_file_end_a_zoom_key_and_space_together_stay_in_the_file() {
+    if !pty_works() {
+        return;
+    }
+    let dir = crate::view::tmp("at-file-end-zoom", "list");
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    save(&dir.join("a.png"), 300, 1200);
+    save(&dir.join("b.png"), 400, 300);
+    let mut view = Session::start(&dir, &["--protocol", "kitty"], 100, 60);
+    view.wait_until("the list", |t| bar(t).contains(" a.png ") && drawn(t, "1/2"));
+    view.press("\r");
+    view.wait_until("a, on one screen", |t| {
+        last_bar(t).starts_with(" a.png ") && last_bar(t).contains(" page 1/1 · file 1/2 · 1 per row ") && !last_bar(t).contains('…')
+    });
+    view.press("+ ");
+    view.wait_until("a, as wide as the window", |t| last_bar(t).contains(" page 1/1 · file 1/2 · width ") && !last_bar(t).contains('…'));
+    std::thread::sleep(Duration::from_millis(500));
+    assert!(last_bar(&view.text()).starts_with(" a.png "), "{:?}", last_bar(&view.text()));
+    view.press("q");
+    assert!(view.finish().success());
+    std::fs::remove_dir_all(dir.parent().unwrap()).unwrap();
+}
+
+/// A page key at a file's end passes over a file that did not open, and says so with the list's end.
+/// Once that file is mended on disk, the key stops at the end first and names it, then goes into it.
+#[test]
+fn at_file_end_a_file_mended_on_disk_is_stopped_for_then_gone_into() {
+    if !pty_works() {
+        return;
+    }
+    let dir = crate::view::tmp("at-file-end-mended", "list");
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("a.pdf"), crate::fixtures::letter("First", 2)).unwrap();
+    std::fs::write(dir.join("b.pdf"), b"%PDF-1.7 and nothing a PDF has").unwrap();
+    let mut view = Session::start(&dir, &["--protocol", "kitty"], 100, 60);
+    view.wait_until("b's mark", |t| t.contains("! b.pdf"));
+    view.press("\r");
+    let a = |view: &Session, what: &str, place: &str| {
+        view.wait_until(what, |t| last_bar(t).starts_with(" a.pdf ") && last_bar(t).contains(place) && !last_bar(t).contains('…'));
+    };
+    a(&view, "a", " page 1/2 · file 1/2 ");
+    view.press(" ");
+    a(&view, "a's last page", " page 2/2 · file 1/2 ");
+    view.press(" ");
+    view.wait_until("b passed over", |t| {
+        let bar = last_bar(t);
+        bar.contains(" skipped b.pdf: ") && bar.contains(" · last file ") && bar.contains(" page 2/2 · file 1/2 ")
+    });
+    std::fs::write(dir.join("b.pdf"), crate::fixtures::letter("Mended", 1)).unwrap();
+    std::thread::sleep(Duration::from_millis(500));
+    view.press(" ");
+    view.wait_until("the stop, at b", |t| last_bar(t).contains(" end of a.pdf · space: b.pdf (2/2) "));
+    std::thread::sleep(Duration::from_millis(500));
+    view.press(" ");
+    view.wait_until("b, mended", |t| last_bar(t).starts_with(" b.pdf ") && last_bar(t).contains(" page 1/1 · file 2/2 "));
+    view.press("q");
+    assert!(view.finish().success());
+    std::fs::remove_dir_all(dir.parent().unwrap()).unwrap();
+}
+
 /// `b` at the start of a file goes back into a Markdown document at the end of its layout for the
 /// window, not at the end of its layout for the list's preview, which is taller than this window;
 /// and Space there stops at that end.
@@ -4402,6 +4468,16 @@ fn at_file_end_b_goes_back_into_a_document_at_the_end_of_its_layout_for_the_wind
     save(&dir.join("b.png"), 800, 600);
     let mut view = Session::start(&dir, &["--protocol", "kitty"], 100, 25);
     view.wait_until("the list", |t| bar(t).contains(" a.md ") && drawn(t, "1/2"));
+    // How many pages a.md has laid out for this window, opened with Enter and laid out again.
+    view.press("\r");
+    view.wait_until("a, laid out for the window", |t| {
+        let bar = last_bar(t);
+        bar.starts_with(" a.md ") && bar.contains(" page 1/") && !bar.contains('…')
+    });
+    std::thread::sleep(Duration::from_millis(500));
+    let pages = page_count(&view.text()).unwrap();
+    view.press("\x1b");
+    view.wait_until("back in the list", |t| bar(last_draw(t)).contains(" 1/2 · "));
     view.press("\x1b[C\r");
     view.wait_until("b", |t| last_bar(t).starts_with(" b.png ") && last_bar(t).contains(" file 2/2 ") && !last_bar(t).contains('…'));
     view.press("b");
@@ -4409,7 +4485,7 @@ fn at_file_end_b_goes_back_into_a_document_at_the_end_of_its_layout_for_the_wind
         let bar = last_bar(t);
         let place = bar.split_once(" page ").and_then(|(_, rest)| rest.split_once(' ')).map(|(place, _)| place.to_owned());
         let place = place.and_then(|place| place.split_once('/').map(|(at, of)| (at.to_owned(), of.to_owned())));
-        bar.starts_with(" a.md ") && !bar.contains('…') && place.is_some_and(|(at, of)| at == of)
+        bar.starts_with(" a.md ") && !bar.contains('…') && place.is_some_and(|(at, of)| at == of && of == pages.to_string())
     };
     view.wait_until("a at its end", at_its_end);
     // Laid out for the window by now, and still at its end.

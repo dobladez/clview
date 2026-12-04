@@ -376,6 +376,11 @@ pub(super) fn run(
                     Step::Reload => pager.reload(opener),
                     Step::AutoReload => pager.toggle_auto_reload(),
                 }
+                // A key may change the screen (the zoom, `?`) with no draw yet: the last draw isn't
+                // what the next key would leave from. A key past the end changes nothing on screen.
+                if !matches!(step, Step::Past(_)) {
+                    pager.whole = None;
+                }
                 if quit {
                     break;
                 }
@@ -1269,8 +1274,13 @@ impl Nav {
     /// had no use for goes with it: it never waits for a key further on, nor joins digits typed after
     /// it. Only a command to be run again ([`Step::Again`]) keeps it, for that run.
     fn run(&mut self, command: Command) -> Step {
-        self.from_end = false;
+        // A key past the file's end or its start hasn't moved the reader: the file stays at its end
+        // through the relayout to come.
+        let from_end = std::mem::take(&mut self.from_end);
         let step = self.run_command(command);
+        if let Step::Past(_) = step {
+            self.from_end = from_end;
+        }
         if !matches!(step, Step::Again(_)) {
             self.typed.clear();
         }
@@ -3467,9 +3477,17 @@ impl Pager<'_> {
     fn past(&mut self, forward: bool, key: Key, stopped: Option<(u64, bool)>, quiet: bool, opener: &Opener<'_, '_>) -> Result<(), String> {
         let nav = &self.level.nav;
         let whole = self.whole == Some((self.level.id, nav.first(), nav.scroll)) && self.laid_for_window();
-        let Some((name, next, place)) = self.peek_file(forward) else {
-            // None to go to: what the list's ends say, from a screen the reader has seen.
-            return if whole { self.go_to_file(forward, !forward, opener) } else { Ok(()) };
+        let (name, next, place) = match self.peek_file(forward) {
+            Ok(next) => next,
+            // None to go to: what the list's ends say, from a screen the reader has seen. Nothing is
+            // gone into: a file that may open is a file to go to, after the stop.
+            Err(skipped) => {
+                if whole {
+                    let end = if forward { "last file" } else { "first file" };
+                    self.level.nav.message = Some(skipped.said().map_or_else(|| end.to_owned(), |said| format!("{said} · {end}")));
+                }
+                return Ok(());
+            }
         };
         let stopped = stopped == Some((self.level.id, forward));
         match at_end(whole, self.level.nav.one_screen(), stopped, quiet) {
@@ -3495,22 +3513,33 @@ impl Pager<'_> {
 
     /// The name of the file on screen, and the next file that `next-file` (`forward`) or
     /// `previous-file` would go to, with its place in the list: its tile in the whole list, and the
-    /// list's count. Past folders and the files known not to open; none past the list's end.
-    fn peek_file(&self, forward: bool) -> Option<(String, String, (usize, usize))> {
-        let parent = self.parents.last().filter(|parent| parent.nav.list)?;
+    /// list's count. Past folders and the files known not to open, as [`Pager::go_to_file_from`]
+    /// passes them; a file that did not open but changed on disk since may open now
+    /// ([`Opener::changed`]), so it is one to go to. Past the list's end, the files passed over.
+    fn peek_file(&self, forward: bool) -> Result<(String, String, (usize, usize)), Skipped> {
+        let mut skipped = Skipped::default();
+        let Some(parent) = self.parents.last().filter(|parent| parent.nav.list) else { return Err(skipped) };
         let tile_name = |at: usize| parent.nav.pages.get(at).and_then(|tile| Some((*tile, parent.items.get(*tile)?)));
-        let (_, here) = tile_name(parent.nav.at)?;
+        let Some((_, here)) = tile_name(parent.nav.at) else { return Err(skipped) };
         let mut index = parent.nav.at;
         loop {
-            index = if forward { index.checked_add(1)? } else { index.checked_sub(1)? };
-            let (tile, item) = tile_name(index)?;
+            let next = if forward { index.checked_add(1) } else { index.checked_sub(1) };
+            let Some((at, (tile, item))) = next.and_then(|at| Some((at, tile_name(at)?))) else { return Err(skipped) };
+            index = at;
             let opens = match item {
                 Item::Container { .. } => false,
                 Item::File(_) => true,
-                Item::Later { later, .. } => !matches!(later.outcome(), Some(Err(_))),
+                Item::Later { .. } if Opener::changed(item) => true,
+                Item::Later { later, .. } => match later.outcome() {
+                    Some(Err(why)) => {
+                        skipped.add(format!("{}{}", parent.name, item.name()), why);
+                        false
+                    }
+                    _ => true,
+                },
             };
             if opens {
-                return Some((here.name().to_owned(), item.name().to_owned(), (tile, parent.nav.count)));
+                return Ok((here.name().to_owned(), item.name().to_owned(), (tile, parent.nav.count)));
             }
         }
     }
@@ -5948,6 +5977,16 @@ mod tests {
         for mut nav in [reader(2, 3, 40, 40), Nav { nested: true, ..reader(2, 3, 40, 40) }] {
             assert_eq!(press(&mut nav, &[ch(' ')]), Step::Continue);
         }
+    }
+
+    /// A file gone into from its end stays at its end through its relayout ([`Nav::from_end`]): a page
+    /// key past its end doesn't move the reader, so it keeps that; any other key ends it.
+    #[test]
+    fn at_file_end_a_key_past_the_end_keeps_a_file_gone_into_from_its_end_there() {
+        let mut nav = Nav { nested: true, in_list: Some((4, 12)), from_end: true, ..reader(2, 3, 40, 40) };
+        assert_eq!((press(&mut nav, &[Key::Char(' ')]), nav.from_end), (Step::Past(true), true));
+        assert_eq!((press(&mut nav, &[Key::Char('n')]), nav.from_end), (Step::Past(true), true));
+        assert_eq!((press(&mut nav, &[Key::Char('k')]), nav.from_end), (Step::Continue, false));
     }
 
     /// A page key at a file's end goes on at once from a file all on one screen. From another, it

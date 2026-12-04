@@ -1767,16 +1767,23 @@ impl<'o, 'a> Opener<'o, 'a> {
         (making.found, making.recipe)
     }
 
+    /// Whether `item`'s file changed on disk since it was opened, and is still there: [`Opener::again`]
+    /// opens it anew, so a file that did not open may open now. A `stat`, no more.
+    pub(super) fn changed(item: &Item) -> bool {
+        item.on_disk().is_some_and(|on_disk| {
+            let now = Stamp::of(&on_disk.path);
+            now.is_some() && now != on_disk.stamp
+        })
+    }
+
     /// `item` opened again, as a list opens a file, if its file changed on disk since it was opened:
     /// for a tile gone into. `None` for one as it was, gone, or that can't be opened now, which is
     /// gone into as it is.
     pub(super) fn again(&self, item: &Item) -> Option<Item> {
-        let on_disk = item.on_disk()?;
-        let now = Stamp::of(&on_disk.path);
-        if now.is_none() || now == on_disk.stamp {
+        if !Self::changed(item) {
             return None;
         }
-        let path = on_disk.path.to_str()?;
+        let path = item.on_disk()?.path.to_str()?;
         match crate::source::choose(path, self.backends).and_then(|chosen| self.file(Some(chosen), item.name(), true)) {
             Ok(Some((_, again @ (Item::File(_) | Item::Later { .. })))) => Some(again),
             _ => None,

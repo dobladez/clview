@@ -1104,16 +1104,21 @@ end is, and `Pager` decides whether to leave, since `Nav` has no clock:
   and `Nav::scroll`. `Pager::past` acts only where those are the level and the place now, and where
   `Pager::laid_for_window` says that no relayout is under way or wanted (`relayout::wanted`, unless
   `Relayout::refused`). `Pager::ready` alone isn't enough: it is the last draw's, of any level.
+  The run loop clears `Pager::whole` after each key but one past the end: a key such as `+` changes
+  the screen before the next draw, and a key read with it must not leave from the old screen.
 - `at_end` decides: at once from a file on one screen (`Nav::one_screen`), and otherwise a stop
   first (`Pager::stop`, said on the status line), then on from the stop only when the key is
   `paused`. That is `PAUSE`, 400 ms, since the last key (`Pager::last_key`). The run loop notes the
   time of each key, but not of `Key::Missing`, `Key::Clipboard` or `Key::Copied`. Any other key ends
   the stop.
-- `Pager::peek_file` names the file that the key leads to, past folders and files known not to open.
-  With none, `Pager::go_to_file` says `last file` or `first file`.
+- `Pager::peek_file` names the file that the key leads to. It passes the same files as
+  `Pager::go_to_file_from`: folders, and files known not to open, unless they changed on disk since
+  (`Opener::changed`, a `stat`, which `Opener::again` asks first). With none, it says `last file` or
+  `first file`, and the files passed over, and goes into nothing.
 - Back into the previous file, `Pager::go_into_file` puts it at its last screen, scrolled to the
   bottom, and sets `Nav::from_end`. `Pager::replace_with` keeps that through the first relayout,
-  rather than anchor on the end of the list's layout, until a key clears it (`Nav::run`).
+  rather than anchor on the end of the list's layout. `Nav::run` clears it for any key but one
+  past the end, which doesn't move the reader.
 
 A container is listed when it is gone into, by the `Opener` `mod.rs` hands the pager, without
 stopping the pager: first `Container::ready`, for a container that has to read itself before it
