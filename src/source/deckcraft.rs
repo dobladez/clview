@@ -22,8 +22,9 @@ use std::time::{Duration, Instant};
 
 use deckcraft_anim::Timeline;
 use deckcraft_model::resolve::{self, Ctx};
+use deckcraft_model::style::{ColorRef, Fill};
 use deckcraft_model::text::{Action, Hyperlink, Paragraph, TextBody};
-use deckcraft_model::{Presentation, Shape, ShapeId, ShapeKind};
+use deckcraft_model::{Background, Presentation, Rgba, Shape, ShapeId, ShapeKind, Size, Slide, Xfrm};
 use deckcraft_render::{ParaState, Placed, PlacedText, RenderOpts, ShapeState};
 use deckcraft_text::LineInfo;
 use deckcraft_text::datetime::DateTime;
@@ -74,9 +75,36 @@ const STEPS: Setting = Setting {
 const OFF: &str = "off";
 const ON: &str = "on";
 
+/// Whether each page is its slide with the slide's speaker notes in a column on its right, half as
+/// wide as the slide. It lays the presentation out again, since the pages are wider. Its name says
+/// what it does, not "slide", so that another format can share it (ADR-0033).
+const NOTES: Setting = Setting {
+    name: "show-notes",
+    named: &[Named { name: OFF, says: "no notes" }, Named { name: BESIDE, says: "notes beside" }],
+    numbers: None,
+    default: Value::Named(OFF),
+    zero: Value::Named(OFF),
+    auto: None,
+    keys: Keys::Cycle('m'),
+    option: OptionSpec {
+        name: "--show-notes",
+        short: None,
+        value: Some("off|beside"),
+        help: "a presentation's speaker notes in a column beside each slide, or none",
+        alias: None,
+        shape: Shaped::Setting,
+        config: Settable::Yes,
+    },
+    help: "the speaker notes beside the slide, or none",
+    does: "show speaker notes",
+    effect: Effect::Relayout,
+    sets_width: false,
+};
+const BESIDE: &str = "beside";
+
 /// The settings a package has, and a PowerPoint 97-2003 file, whose reader keeps no animations.
-const PACKAGE_SETTINGS: &[&str] = &[STEPS.name];
-const BINARY_SETTINGS: &[&str] = &[];
+const PACKAGE_SETTINGS: &[&str] = &[STEPS.name, NOTES.name];
+const BINARY_SETTINGS: &[&str] = &[NOTES.name];
 
 /// The most pages that the steps add to a presentation, beyond one for each slide: a slide whose
 /// clicks don't fit in what is left is shown at rest, and so is each slide after it ([`Table`]). As
@@ -165,6 +193,14 @@ const STEPS_OF: u8 = 8;
 
 /// The step of a slide drawn at rest, as PowerPoint's editor shows it: no animation played.
 const AT_REST: u32 = u32::MAX;
+/// A slide's speaker notes drawn as the column beside it: its index, then the scale, in pixels a
+/// point, as the slide's own.
+const NOTES_DRAW: u8 = 9;
+/// A slide's notes' text, for a search: its index.
+const NOTES_TEXT: u8 = 10;
+/// Where characters of a slide's notes are in their column: its index, then the first character
+/// and the one past the last.
+const NOTES_RECTS: u8 = 11;
 
 // The answers.
 
@@ -188,6 +224,9 @@ const PLACED: u8 = 6;
 const LINKED: u8 = 7;
 /// The clicks of each slide, a number each, in the slides' order ([`STEPS_OF`]).
 const STEPPED: u8 = 8;
+/// A slide's notes drawn: the column's width and height in pixels, whether the notes were cut at
+/// its bottom (a byte, 1 for cut), then its pixels, premultiplied RGBA, row by row.
+const NOTED: u8 = 9;
 
 /// Why a worker answered [`FAILED`]: what it was asked isn't a request.
 const MALFORMED: u8 = 1;
@@ -277,7 +316,7 @@ impl Backend for Deckcraft {
     }
 
     fn settings(&self) -> &'static [Setting] {
-        &[STEPS]
+        &[STEPS, NOTES]
     }
 
     fn opens(&self, path: &str, head: &[u8]) -> bool {
@@ -296,7 +335,7 @@ impl Backend for Deckcraft {
             Err(why) => (Table::Rest(deck.summary.slides), Some(format!("steps not shown: {why}"))),
         };
         // What isn't shown is laid out at what it shows: the steps it couldn't count, off.
-        let at = At { steps: at.steps && said.is_none() };
+        let at = At { steps: at.steps && said.is_none(), ..at };
         Ok(Opened::Pages(Box::new(Slides { deck, table: Arc::new(table), at, tile: false, said })))
     }
 
@@ -349,6 +388,9 @@ impl Worker for Presentations {
             OPEN_PACKAGE | OPEN_BINARY | OPEN_WRAPPED => Some((CPU, MAX_FILE.saturating_add(MOMENT))),
             DRAW => Some((CPU, 12)),
             STEPS_OF => Some((CPU, 0)),
+            NOTES_DRAW => Some((CPU, 8)),
+            NOTES_TEXT => Some((CPU, 4)),
+            NOTES_RECTS => Some((CPU, 12)),
             TEXT => Some((CPU, 8)),
             RECTS => Some((CPU, 16)),
             LINKS => Some((CPU, 8)),
@@ -376,6 +418,10 @@ struct Held {
     /// The timeline of the slide it drew at a step last, by the slide's index: the next page asked
     /// is most often the next step of the same slide.
     timeline: Option<(usize, Timeline)>,
+    /// The presentation made of its notes, once they are asked for ([`notes_of`]), and the notes'
+    /// slide it placed last, for a search.
+    notes: Option<Presentation>,
+    noted: Option<Laid>,
 }
 
 /// A slide as the worker placed it: which slide it is, its texts and links, and where each piece of
@@ -401,7 +447,7 @@ impl Session for Held {
     /// presentation takes none of the room the new one needs.
     fn coming(&mut self, kind: u8) {
         if matches!(kind, OPEN_PACKAGE | OPEN_BINARY | OPEN_WRAPPED) {
-            (self.presentation, self.placed, self.timeline) = (None, None, None);
+            (self.presentation, self.placed, self.timeline, self.notes, self.noted) = (None, None, None, None, None);
         }
     }
 
@@ -411,7 +457,7 @@ impl Session for Held {
         let answered = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| match kind {
             OPEN_PACKAGE | OPEN_BINARY | OPEN_WRAPPED => {
                 // What it held, let go of first: the new one may need the room.
-                (self.presentation, self.placed, self.timeline) = (None, None, None);
+                (self.presentation, self.placed, self.timeline, self.notes, self.noted) = (None, None, None, None, None);
                 let Some((payload, now)) = timed(payload) else { return (FAILED, vec![MALFORMED]) };
                 match read(kind, payload) {
                     Ok((presentation, warnings)) => {
@@ -426,6 +472,19 @@ impl Session for Held {
                 (false, _) => (NOT_HELD, Vec::new()),
                 (true, Some(asked)) => self.drawn(asked),
                 (true, None) => (FAILED, vec![MALFORMED]),
+            },
+            NOTES_DRAW | NOTES_TEXT | NOTES_RECTS if self.presentation.is_none() => (NOT_HELD, Vec::new()),
+            NOTES_DRAW => match Cursor::whole(&payload, |at| Some((at.u32()?, f32::from_bits(at.u32()?)))) {
+                Some((slide, scale)) => self.noted_drawn(slide, scale),
+                None => (FAILED, vec![MALFORMED]),
+            },
+            NOTES_TEXT => match Cursor::whole(&payload, |at| at.u32()) {
+                Some(slide) => self.notes_text(slide),
+                None => (FAILED, vec![MALFORMED]),
+            },
+            NOTES_RECTS => match Cursor::whole(&payload, |at| Some((at.u32()?, at.u32()?, at.u32()?))) {
+                Some((slide, from, to)) => self.notes_rects(slide, from, to),
+                None => (FAILED, vec![MALFORMED]),
             },
             STEPS_OF => match (&self.presentation, payload.is_empty()) {
                 (None, _) => (NOT_HELD, Vec::new()),
@@ -488,7 +547,7 @@ impl Held {
     /// last, or placed now, with the date its pages are drawn with. Or why not: a slide it hasn't,
     /// or a step of a slide whose texts the worker can't pair with their shapes.
     fn placed(&mut self, slide: u32, step: u32) -> Result<(&Laid, Option<String>), String> {
-        let Self { presentation, placed, timeline } = self;
+        let Self { presentation, placed, timeline, .. } = self;
         let (presentation, now) = presentation.as_ref().ok_or(NO_SLIDE)?;
         let index = usize::try_from(slide).ok().filter(|i| *i < presentation.slides.len()).ok_or(NO_SLIDE)?;
         let mut fresh = false;
@@ -568,6 +627,150 @@ impl Held {
         (LINKED, out)
     }
 }
+
+impl Held {
+    /// The presentation made of the notes of the one held, made now if it wasn't.
+    fn notes(&mut self) -> Option<&Presentation> {
+        if self.notes.is_none() {
+            let (presentation, _) = self.presentation.as_ref()?;
+            self.notes = Some(notes_of(presentation));
+        }
+        self.notes.as_ref()
+    }
+
+    /// The answer to slide `slide`'s notes drawn at `scale` as the column beside it: [`NOTED`], or
+    /// why not.
+    fn noted_drawn(&mut self, slide: u32, scale: f32) -> (u8, Vec<u8>) {
+        let Some((presentation, now)) = &self.presentation else { return (NOT_HELD, Vec::new()) };
+        let (now, size) = (*now, size_of(presentation));
+        let Some(index) = usize::try_from(slide).ok().filter(|i| *i < presentation.slides.len()) else { return refused(NO_SLIDE) };
+        let Some(((_, h), column)) = page_size(size, scale) else { return refused(TOO_LARGE) };
+        let Some(notes) = self.notes() else { return (NOT_HELD, Vec::new()) };
+        let opts = RenderOpts { scale: f64::from(scale), now, ..RenderOpts::default() };
+        let before = deckcraft_render::panics_caught();
+        let image = deckcraft_render::render_slide(notes, index, &opts);
+        if panicked(before, deckcraft_render::panics_caught(), &image.pixels) {
+            return refused("deckcraft could not draw these notes");
+        }
+        let pixels = u64::from(image.width).saturating_mul(u64::from(image.height)).saturating_mul(4);
+        if (image.width, image.height) != (column, h) || u64::try_from(image.pixels.len()).ok() != Some(pixels) {
+            return refused("deckcraft drew the notes at another size");
+        }
+        let placed = deckcraft_render::place_slide_with(notes, index, &RenderOpts { now, ..RenderOpts::default() });
+        let cut = placed.texts.iter().any(|text| {
+            let [_, _, _, d, _, f] = text.transform.as_coeffs();
+            // The column is the box the text is laid out in, upright: a line goes past it downward.
+            text.layout.lines.iter().any(|line| d * line.bottom + f > size.1 + 0.5)
+        });
+        let mut out = Vec::new();
+        if out.try_reserve_exact(image.pixels.len().saturating_add(9)).is_err() {
+            return refused("no room for the notes' pixels");
+        }
+        out.extend_from_slice(&image.width.to_le_bytes());
+        out.extend_from_slice(&image.height.to_le_bytes());
+        out.push(u8::from(cut));
+        out.extend_from_slice(&image.pixels);
+        (NOTED, out)
+    }
+
+    /// Slide `slide`'s notes placed, and their text if they were placed now; or why not.
+    fn noted(&mut self, slide: u32) -> Result<(&Laid, Option<String>), String> {
+        let now = self.presentation.as_ref().ok_or(NO_SLIDE)?.1;
+        let notes = self.notes().ok_or(NO_SLIDE)?;
+        let index = usize::try_from(slide).ok().filter(|i| *i < notes.slides.len()).ok_or(NO_SLIDE)?;
+        let size = size_of(notes);
+        let mut text = None;
+        if self.noted.as_ref().is_none_or(|laid| laid.index != index) {
+            self.noted = None;
+            let notes = self.notes.as_ref().ok_or(NO_SLIDE)?;
+            let placed = deckcraft_render::place_slide_with(notes, index, &RenderOpts { now, ..RenderOpts::default() });
+            let bent = bent(notes, index, &placed);
+            let (drawn, actions) = resting(&placed);
+            let (read, lines) = text_of(&placed, &bent, &drawn, size);
+            text = Some(read);
+            self.noted = Some(Laid { index, placed, bent, owners: None, step: AT_REST, drawn, actions, lines });
+        }
+        Ok((self.noted.as_ref().ok_or(NO_SLIDE)?, text))
+    }
+
+    /// The answer to slide `slide`'s notes' text: [`TEXT_READ`], or why not.
+    fn notes_text(&mut self, slide: u32) -> (u8, Vec<u8>) {
+        let read = match self.noted(slide) {
+            Ok((_, read)) => read,
+            Err(why) => return refused(&why),
+        };
+        let (Some(notes), Some(laid)) = (&self.notes, &self.noted) else { return refused(NO_SLIDE) };
+        let text = read.unwrap_or_else(|| text_of(&laid.placed, &laid.bent, &laid.drawn, size_of(notes)).0);
+        if text.len() > MAX_SLIDE_TEXT {
+            return refused(&format!("slide {}'s notes have more text than a search keeps of one slide", u64::from(slide).saturating_add(1)));
+        }
+        (TEXT_READ, text.into_bytes())
+    }
+
+    /// The answer to where characters `from..to` of slide `slide`'s notes are in their column:
+    /// [`PLACED`], or why not.
+    fn notes_rects(&mut self, slide: u32, from: u32, to: u32) -> (u8, Vec<u8>) {
+        if let Err(why) = self.noted(slide) {
+            return refused(&why);
+        }
+        let (Some(notes), Some(laid)) = (&self.notes, &self.noted) else { return refused(NO_SLIDE) };
+        let at = |n: u32| usize::try_from(n).unwrap_or(usize::MAX);
+        let rects = rects_of(laid, (at(from), at(to)), size_of(notes));
+        (PLACED, rects.iter().flat_map(|rect| rect.iter().flat_map(|side| side.to_le_bytes())).collect())
+    }
+}
+
+/// The presentation made of `presentation`'s speaker notes, for the column beside each slide: its
+/// slides at the column's size, half as wide as a slide and as tall, each white, without its
+/// master's or its layout's shapes, holding one text box of the slide's notes. What the notes'
+/// text doesn't set comes from the slide master, as for any text box, and its colours from the
+/// theme's dark text on its light paper, whatever the master maps them to. A copy costs little: a
+/// presentation holds its slides, masters and media behind `Arc`.
+fn notes_of(presentation: &Presentation) -> Presentation {
+    let mut notes = presentation.clone();
+    let (width, height) = size_of(presentation);
+    let column = width / 2.0;
+    notes.slide_size = Size { width: column, height };
+    let white = Background::Fill { fill: Fill::Solid { color: ColorRef::rgb(Rgba::rgb(255, 255, 255)) } };
+    let colours: Vec<(String, String)> =
+        [("bg1", "lt1"), ("tx1", "dk1"), ("bg2", "lt2"), ("tx2", "dk2")].iter().map(|(a, b)| ((*a).into(), (*b).into())).collect();
+    notes.slides = presentation
+        .slides
+        .iter()
+        .map(|slide| {
+            let text = Shape {
+                id: ShapeId(1),
+                xfrm: Some(Xfrm { x: 0.0, y: 0.0, w: column, h: height, ..Xfrm::default() }),
+                text: Some(slide.notes.clone()),
+                text_box: true,
+                ..Shape::default()
+            };
+            Arc::new(Slide {
+                id: slide.id,
+                layout: slide.layout,
+                shapes: vec![text],
+                background: Some(white.clone()),
+                show_master_shapes: false,
+                color_map: Some(colours.clone()),
+                ..Slide::default()
+            })
+        })
+        .collect();
+    notes
+}
+
+/// The size in pixels of a page of a slide `size` points and its notes' column, drawn at `scale`:
+/// the slide's, and the column's width, each as deckcraft rounds them. `None` past
+/// [`MAX_PIXELS`] or deckcraft's longest side, for the whole page.
+fn page_size(size: (f64, f64), scale: f32) -> Option<((u32, u32), u32)> {
+    let (w, h) = drawn_size(size.0, size.1, scale)?;
+    let (column, _) = drawn_size(size.0 / 2.0, size.1, scale)?;
+    let wide = w.checked_add(column).filter(|wide| *wide <= deckcraft_render::MAX_SIDE)?;
+    (u64::from(wide).saturating_mul(u64::from(h)) <= MAX_PIXELS).then_some(((w, h), column))
+}
+
+/// Why a page isn't drawn at the size asked.
+const TOO_LARGE: &str = "the page is too large to draw at this size";
 
 /// Why a slide asked for isn't there.
 const NO_SLIDE: &str = "the presentation has no such slide";
@@ -1587,7 +1790,7 @@ impl Deck {
     /// Page `request.page` drawn at `request.scale`, a slide a page at rest, or why not.
     #[cfg(test)]
     fn drawn(&self, request: Request) -> Frame {
-        paged(self, &Table::Rest(self.summary.slides), None, request)
+        paged(self, &Table::Rest(self.summary.slides), false, None, request)
     }
 
     /// The clicks of each slide's animations, as the worker counted them ([`STEPS_OF`]): asked once,
@@ -1639,12 +1842,16 @@ impl Deck {
     }
 }
 
-/// Page `request.page` of `deck` laid out as `table` drawn, or why not: with the clicks of its
-/// slide's animations said as the layout has it, and the first page with what deckcraft said on
-/// reading the presentation and what the layout says, `said` among it, before its own warnings.
-fn paged(deck: &Deck, table: &Table, said: Option<&str>, request: Request) -> Frame {
+/// Page `request.page` of `deck` laid out as `table`, with its slide's `notes` beside it or not,
+/// drawn, or why not: with the clicks of its slide's animations said as the layout has it, and the
+/// first page with what deckcraft said on reading the presentation and what the layout says, `said`
+/// among it, before its own warnings.
+fn paged(deck: &Deck, table: &Table, notes: bool, said: Option<&str>, request: Request) -> Frame {
     let Some((slide, step)) = table.place(request.page) else { return Frame::failed(request, "no such slide".into()) };
-    let (mut frame, clicks) = deck.slide(request, slide, step);
+    let (mut frame, clicks) = match notes {
+        true => noted(deck, request, slide, step),
+        false => deck.slide(request, slide, step),
+    };
     let clicked = match (table, step) {
         // A PowerPoint 97-2003 file has no steps to show.
         (Table::Rest(_), _) if deck.kind != Kind::Package => clicked(clicks, ""),
@@ -1658,6 +1865,44 @@ fn paged(deck: &Deck, table: &Table, said: Option<&str>, request: Request) -> Fr
         frame.warnings.splice(0..0, first);
     }
     frame
+}
+
+/// Slide `slide` of `deck` at `step`, and its notes in the column beside it, drawn at
+/// `request.scale` for page `request.page`, with the slide's warnings and the clicks of its
+/// animations, as [`Deck::slide`]. Two requests to the worker: notes that fail leave the column
+/// white, and say why. A page past the limits fails as a slide does, before either is drawn.
+fn noted(deck: &Deck, request: Request, slide: usize, step: Step) -> (Frame, u32) {
+    let Some(((w, h), column)) = page_size(deck.summary.size, request.scale) else { return (Frame::failed(request, TOO_LARGE.into()), 0) };
+    let (mut frame, clicks) = deck.slide(request, slide, step);
+    if frame.error.is_some() {
+        return (frame, clicks);
+    }
+    let notes = deck.notes(slide, request.scale, (column, h));
+    // Within MAX_PIXELS, as page_size checked, so each fits in usize.
+    let (w, column, h) = (w as usize, column as usize, h as usize);
+    let mut pixels = Vec::new();
+    if pixels.try_reserve_exact(w.saturating_add(column).saturating_mul(h).saturating_mul(4)).is_err() {
+        return (Frame::failed(request, "no room for the page's pixels".into()), clicks);
+    }
+    let white = vec![u8::MAX; column.saturating_mul(4)];
+    let rows = frame.rgba.chunks(w.saturating_mul(4).max(1));
+    let theirs: Box<dyn Iterator<Item = &[u8]>> = match &notes {
+        Ok((_, noted)) => Box::new(noted.as_ref().chunks(column.saturating_mul(4).max(1))),
+        Err(_) => Box::new(std::iter::repeat(white.as_slice())),
+    };
+    for (row, beside) in rows.zip(theirs).take(h) {
+        pixels.extend_from_slice(row);
+        pixels.extend_from_slice(beside);
+    }
+    match notes {
+        Ok((true, _)) => frame.warnings.push("notes cut short".into()),
+        Ok((false, _)) => {}
+        Err(why) => frame.warnings.push(format!("notes not shown: {why}")),
+    }
+    // The column's width at most MAX_SIDE, so exact as u32.
+    frame.width = frame.width.saturating_add(column as u32);
+    frame.rgba = Pixels::new(pixels);
+    (frame, clicks)
 }
 
 /// Where a page is among its slide's clicks.
@@ -1799,13 +2044,17 @@ impl Table {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 struct At {
     steps: bool,
+    notes: bool,
 }
 
 impl At {
     /// What `values` want of a presentation of `kind`: a setting it doesn't have, off.
     fn wanted(values: &Values, kind: Kind) -> Self {
         let has = |setting: &Setting| kind.settings().contains(&setting.name);
-        Self { steps: has(&STEPS) && values.get(STEPS.name) == Some(Value::Named(ON)) }
+        Self {
+            steps: has(&STEPS) && values.get(STEPS.name) == Some(Value::Named(ON)),
+            notes: has(&NOTES) && values.get(NOTES.name) == Some(Value::Named(BESIDE)),
+        }
     }
 
     /// What the options a presentation of `kind` is opened with want of it.
@@ -1813,6 +2062,9 @@ impl At {
         let mut values = Values::default();
         if options.value(STEPS.option.name) == Some(ON) {
             let _ = values.set(STEPS.name, Value::Named(ON));
+        }
+        if options.value(NOTES.option.name) == Some(BESIDE) {
+            let _ = values.set(NOTES.name, Value::Named(BESIDE));
         }
         Self::wanted(&values, kind)
     }
@@ -1823,7 +2075,70 @@ impl At {
         if kind.settings().contains(&STEPS.name) {
             let _ = values.set(STEPS.name, Value::Named(if self.steps { ON } else { OFF }));
         }
+        if kind.settings().contains(&NOTES.name) {
+            let _ = values.set(NOTES.name, Value::Named(if self.notes { BESIDE } else { OFF }));
+        }
         values
+    }
+}
+
+impl Deck {
+    /// Slide `slide`'s notes drawn at `scale` as the column beside it, `size` pixels ([`NOTED`]):
+    /// whether they were cut at its bottom, and their pixels; or why not, for the reader.
+    fn notes(&self, slide: usize, scale: f32, (column, h): (u32, u32)) -> Result<(bool, Tail), String> {
+        let asked = For::Read(slide.saturating_add(1), "notes");
+        let Some(at) = u32::try_from(slide).ok().filter(|_| slide < self.summary.slides) else {
+            return Err(NO_SLIDE.into());
+        };
+        let pixels = usize::try_from(u64::from(column).saturating_mul(u64::from(h)).saturating_mul(4)).unwrap_or(usize::MAX);
+        let take = |answer: Vec<u8>| {
+            let mut at = Cursor(&answer);
+            let (width, height, cut) = (at.u32()?, at.u32()?, at.u8()?);
+            if (width, height) != (column, h) || cut > 1 || at.0.len() != pixels {
+                return None;
+            }
+            let start = answer.len().saturating_sub(pixels);
+            Some((cut == 1, Tail(answer, start)))
+        };
+        let payload = [at.to_le_bytes(), scale.to_le_bytes()].concat();
+        self.service.ask(self, (NOTES_DRAW, payload), (NOTED, pixels.saturating_add(9)), asked, take)
+    }
+
+    /// Slide `slide`'s notes' text, for a search ([`TEXT_READ`]), or why not, for the reader.
+    fn notes_text(&self, slide: usize) -> Result<String, String> {
+        let asked = For::Read(slide.saturating_add(1), "notes");
+        let Some(at) = u32::try_from(slide).ok().filter(|_| slide < self.summary.slides) else {
+            return Err(NO_SLIDE.into());
+        };
+        let take = |text: Vec<u8>| String::from_utf8(text).ok();
+        self.service.ask(self, (NOTES_TEXT, at.to_le_bytes().to_vec()), (TEXT_READ, MAX_SLIDE_TEXT), asked, take)
+    }
+
+    /// Where characters `from..to` of slide `slide`'s notes are on the page, in the column beside
+    /// the slide ([`PLACED`]), or why not, for the reader.
+    fn notes_rects(&self, slide: usize, from: usize, to: usize) -> Result<Vec<[f32; 4]>, String> {
+        let asked = For::Read(slide.saturating_add(1), "notes");
+        let (Some(at), Ok(from), Ok(to)) =
+            (u32::try_from(slide).ok().filter(|_| slide < self.summary.slides), u32::try_from(from), u32::try_from(to))
+        else {
+            return Err(NO_SLIDE.into());
+        };
+        // The column starts at the slide's right edge.
+        let right = self.summary.size.0 as f32;
+        let rect = |rect: &[u8; 16]| {
+            let (sides, _) = rect.as_chunks::<4>();
+            let mut out = [f32::NAN; 4];
+            out.iter_mut().zip(sides).for_each(|(out, side)| *out = f32::from_le_bytes(*side));
+            let [left, top, end, bottom] = out;
+            let out = [left + right, top, end + right, bottom];
+            out.iter().all(|side| side.is_finite()).then_some(out)
+        };
+        let take = |answer: Vec<u8>| {
+            let (rects, rest) = answer.as_chunks::<16>();
+            rects.iter().map(rect).collect::<Option<Vec<_>>>().filter(|_| rest.is_empty())
+        };
+        let payload = [at, from, to].iter().flat_map(|n| n.to_le_bytes()).collect();
+        self.service.ask(self, (NOTES_RECTS, payload), (PLACED, MAX_RECTS.saturating_mul(16)), asked, take)
     }
 }
 
@@ -1926,30 +2241,34 @@ impl Links for SlidesLinks {
     }
 }
 
-/// A presentation's text for a search ([`Texts`]): a chunk a slide, read on the queue's thread
+/// A presentation's text for a search ([`Texts`]): a chunk a page, read on the queue's thread
 /// ([`Queue`]), which asks the service for what is wanted, a slide's text or a range's rectangles
-/// at a time. A slide that costs a worker costs the search that slide alone.
+/// at a time; with the notes beside the slides, two a page, the slide's then its notes'. A slide
+/// that costs a worker costs the search that slide alone, and notes that do, the notes.
 struct SlidesText {
     queue: Queue,
     pages: usize,
+    /// Chunks a page: two with the notes.
+    each: usize,
 }
 
 impl SlidesText {
-    fn new(deck: Arc<Deck>, table: Arc<Table>) -> Self {
+    fn new(deck: Arc<Deck>, table: Arc<Table>, notes: bool) -> Self {
         let queue: Queue = Queue::new();
-        let pages = table.pages();
-        queue.start("slides text", Reader(deck, table));
-        Self { queue, pages }
+        let (pages, each) = (table.pages(), if notes { 2 } else { 1 });
+        queue.start("slides text", Reader { deck, table, each });
+        Self { queue, pages, each }
     }
 }
 
 impl Texts for SlidesText {
     fn chunks(&self) -> usize {
-        self.pages
+        self.pages.saturating_mul(self.each)
     }
 
     fn chunks_on(&self, page: usize) -> Range<usize> {
-        page..page.saturating_add(1)
+        let first = page.saturating_mul(self.each);
+        first..first.saturating_add(self.each)
     }
 
     fn set_queue(&self, wanted: Vec<Want>) {
@@ -1961,18 +2280,38 @@ impl Texts for SlidesText {
     }
 }
 
-/// The queue's side of a [`SlidesText`]: a chunk a page, its slide's text at its step.
-struct Reader(Arc<Deck>, Arc<Table>);
+/// The queue's side of a [`SlidesText`]: its chunks, `each` a page, the first its slide's text at
+/// its step, the second its notes'.
+struct Reader {
+    deck: Arc<Deck>,
+    table: Arc<Table>,
+    each: usize,
+}
+
+impl Reader {
+    /// The page that `chunk` is on, its slide and step, and whether it is the notes.
+    fn of(&self, chunk: usize) -> Result<(usize, usize, Step, bool), String> {
+        let page = chunk.checked_div(self.each).ok_or(NO_SLIDE)?;
+        let (slide, step) = self.table.place(page).ok_or(NO_SLIDE)?;
+        Ok((page, slide, step, chunk % self.each.max(1) == 1))
+    }
+}
 
 impl Answer for Reader {
-    fn text(&mut self, page: usize) -> Result<String, String> {
-        let (slide, step) = self.1.place(page).ok_or(NO_SLIDE)?;
-        self.0.text(slide, step.code())
+    fn text(&mut self, chunk: usize) -> Result<String, String> {
+        match self.of(chunk)? {
+            (_, slide, _, true) => self.deck.notes_text(slide),
+            (_, slide, step, false) => self.deck.text(slide, step.code()),
+        }
     }
 
-    fn rects(&mut self, page: usize, from: usize, to: usize) -> Result<Vec<(usize, [f32; 4])>, String> {
-        let (slide, step) = self.1.place(page).ok_or(NO_SLIDE)?;
-        Ok(self.0.rects(slide, step.code(), from, to)?.into_iter().map(|(_, rect)| (page, rect)).collect())
+    fn rects(&mut self, chunk: usize, from: usize, to: usize) -> Result<Vec<(usize, [f32; 4])>, String> {
+        let (page, slide, step, notes) = self.of(chunk)?;
+        let rects = match notes {
+            true => self.deck.notes_rects(slide, from, to)?,
+            false => self.deck.rects(slide, step.code(), from, to)?.into_iter().map(|(_, rect)| rect).collect(),
+        };
+        Ok(rects.into_iter().map(|rect| (page, rect)).collect())
     }
 }
 
@@ -2299,9 +2638,11 @@ impl Source for Slides {
         self.table.pages()
     }
 
-    /// The size the pager lays a page out by, narrowed from the worker's own.
+    /// The size the pager lays a page out by, narrowed from the worker's own: with the notes, the
+    /// slide's and the column's, half as wide.
     fn size(&self, page: usize) -> Option<(f32, f32)> {
         let (width, height) = self.deck.summary.size;
+        let width = if self.at.notes { width * 1.5 } else { width };
         self.table.place(page).map(|_| (width as f32, height as f32))
     }
 
@@ -2314,13 +2655,13 @@ impl Source for Slides {
     }
 
     fn renderer(&self) -> Result<Box<dyn Render + '_>, String> {
-        Ok(Box::new(Drawer { deck: self.deck.clone(), table: self.table.clone(), said: self.said.clone() }))
+        Ok(Box::new(self.drawer()))
     }
 
     /// One thread, whatever is asked: the worker draws one slide at a time.
     fn pool(&self, _threads: usize) -> Box<dyn Pool> {
-        let Drawer { deck, table, said } = Drawer { deck: self.deck.clone(), table: self.table.clone(), said: self.said.clone() };
-        Box::new(Threads::new(1, Arc::new(move |request| guarded(request, || paged(&deck, &table, said.as_deref(), request)))))
+        let Drawer { deck, table, notes, said } = self.drawer();
+        Box::new(Threads::new(1, Arc::new(move |request| guarded(request, || paged(&deck, &table, notes, said.as_deref(), request)))))
     }
 
     fn laid_at(&self) -> (Values, Option<Room>) {
@@ -2377,7 +2718,7 @@ impl Source for Slides {
     }
 
     fn texts(&self) -> Option<Box<dyn Texts>> {
-        Some(Box::new(SlidesText::new(self.deck.clone(), self.table.clone())))
+        Some(Box::new(SlidesText::new(self.deck.clone(), self.table.clone(), self.at.notes)))
     }
 
     fn links(&self) -> Option<Box<dyn Links>> {
@@ -2385,16 +2726,24 @@ impl Source for Slides {
     }
 }
 
+impl Slides {
+    /// What draws its pages, on any thread.
+    fn drawer(&self) -> Drawer {
+        Drawer { deck: self.deck.clone(), table: self.table.clone(), notes: self.at.notes, said: self.said.clone() }
+    }
+}
+
 /// A presentation's pages drawn on the caller's thread.
 struct Drawer {
     deck: Arc<Deck>,
     table: Arc<Table>,
+    notes: bool,
     said: Option<String>,
 }
 
 impl Render for Drawer {
     fn render(&mut self, request: Request) -> Frame {
-        guarded(request, || paged(&self.deck, &self.table, self.said.as_deref(), request))
+        guarded(request, || paged(&self.deck, &self.table, self.notes, self.said.as_deref(), request))
     }
 }
 
@@ -2775,6 +3124,67 @@ mod tests {
         }
     }
 
+    /// A session that reads any presentation as two slides of 960 × 540 points, draws a slide red,
+    /// and dies when asked for its notes.
+    struct DiesOnNotes;
+
+    impl Session for DiesOnNotes {
+        fn answer(&mut self, kind: u8, payload: Vec<u8>) -> (u8, Vec<u8>) {
+            match kind {
+                DRAW => {
+                    let Some(asked) = Asked::of(&payload) else { return (FAILED, vec![MALFORMED]) };
+                    let (w, h) = drawn_size(960.0, 540.0, asked.scale).unwrap();
+                    let mut out = [w.to_le_bytes(), h.to_le_bytes(), 0u32.to_le_bytes()].concat();
+                    put_strings(&mut out, &[]);
+                    out.extend((0..w * h).flat_map(|_| [255, 0, 0, 255]));
+                    (DRAWN, out)
+                }
+                NOTES_DRAW => std::panic::resume_unwind(Box::new("dies")),
+                _ => (OPENED, opened_answer(2)),
+            }
+        }
+    }
+
+    /// Notes that the worker dies on cost the column, not the slide: the page is the slide with a
+    /// white column, and says why. The worker lost counts against the presentation.
+    #[test]
+    fn notes_the_worker_dies_on_leave_the_slide_and_say_why() {
+        let _turn = serial();
+        static DIES: Fake = Fake(|| Box::new(DiesOnNotes));
+        static SERVICE: Service = Service::new(|| worker::spawn(&DIES));
+        let deck = Deck::read(Kind::Package, Kept::Memory(some_bytes()), &SERVICE).unwrap();
+        let frame = paged(&deck, &Table::Rest(2), true, None, tiny());
+        // The slide 2 × 1 pixels, and its column 1.
+        assert_eq!((frame.error, frame.width, frame.height), (None, 3, 1));
+        assert_eq!(&frame.rgba[..], &[255, 0, 0, 255, 255, 0, 0, 255, 255, 255, 255, 255]);
+        assert_eq!(frame.warnings, ["notes not shown: deckcraft failed on slide 1's notes"]);
+        assert_eq!(deck.kills.load(Ordering::Relaxed), 1);
+        let alone = paged(&deck, &Table::Rest(2), false, None, tiny());
+        assert_eq!((alone.error, alone.width, alone.warnings.len()), (None, 2, 0));
+        SERVICE.end();
+    }
+
+    /// The whole page, the slide and its column, is held to the limits of a slide drawn by itself:
+    /// at a scale where the slide alone fits and the page doesn't, the page with notes fails before
+    /// either is asked of the worker, and the slide alone is asked of it (a worker that dies on a
+    /// slide, here).
+    #[test]
+    fn notes_a_page_past_the_limits_fails_with_its_column_and_not_without() {
+        assert!(drawn_size(960.0, 540.0, 10.0).is_some() && page_size((960.0, 540.0), 10.0).is_none(), "past MAX_PIXELS with its column");
+        assert_eq!(page_size((960.0, 540.0), 9.0), Some(((8640, 4860), 4320)));
+        assert!(drawn_size(10_000.0, 10.0, 1.5).is_some() && page_size((10_000.0, 10.0), 1.5).is_none(), "past the longest side");
+        let _turn = serial();
+        static DYING: Fake = Fake(|| Box::new(DiesDrawing));
+        static SERVICE: Service = Service::new(|| worker::spawn(&DYING));
+        let deck = Deck::read(Kind::Package, Kept::Memory(some_bytes()), &SERVICE).unwrap();
+        let request = Request { scale: 10.0, ..tiny() };
+        assert_eq!(paged(&deck, &Table::Rest(2), true, None, request).error.as_deref(), Some(TOO_LARGE));
+        assert_eq!(deck.kills.load(Ordering::Relaxed), 0, "nothing asked of the worker");
+        let alone = paged(&deck, &Table::Rest(2), false, None, request);
+        assert_eq!(alone.error.as_deref(), Some("deckcraft failed on this slide"), "asked of the worker");
+        SERVICE.end();
+    }
+
     /// The worker's walk pairs each text that deckcraft places with its shape, at the pin: a text on
     /// the master, in a group (with the group above it), each of a table's cells with text, not a
     /// hidden shape nor an empty text, and each with its count of paragraphs. A placement that
@@ -2873,7 +3283,13 @@ mod tests {
         static FORGETS: Fake = Fake(|| Box::new(Forgets { told: true, reads: 0 }));
         static SERVICE: Service = Service::new(|| worker::spawn(&FORGETS));
         let deck = Arc::new(Deck::read(Kind::Package, Kept::Memory(some_bytes()), &SERVICE).unwrap());
-        let source = |table: Table, steps: bool| Slides { deck: deck.clone(), table: Arc::new(table), at: At { steps }, tile: false, said: None };
+        let source = |table: Table, steps: bool| Slides {
+            deck: deck.clone(),
+            table: Arc::new(table),
+            at: At { steps, notes: false },
+            tile: false,
+            said: None,
+        };
         let (rest, steps) = (source(Table::Rest(2), false), source(Table::stepped(Arc::from([0u32, 3].as_slice())), true));
         let anchor = rest.anchor(1, 120.5).unwrap();
         assert_eq!(steps.find(&anchor), Some((4, 120.5)), "the slide's last step");
@@ -2888,7 +3304,7 @@ mod tests {
     /// placed, before the new one's bytes are read; told of anything else, it keeps them.
     #[test]
     fn a_worker_told_a_presentation_comes_lets_go_of_the_one_it_holds() {
-        let mut held = Held { presentation: Some((with_shapes(|_| Vec::new()), None)), placed: None, timeline: None };
+        let mut held = Held { presentation: Some((with_shapes(|_| Vec::new()), None)), placed: None, ..Held::default() };
         assert_eq!(held.answer(TEXT, rest(&[0])).0, TEXT_READ);
         for kind in [DRAW, TEXT, RECTS, LINKS] {
             held.coming(kind);
@@ -3075,7 +3491,7 @@ mod tests {
     /// the bounds of turned text, square to the slide; and cut to the slide's edge.
     #[test]
     fn the_worker_reads_a_slides_text_and_places_its_matches() {
-        let mut held = Held { presentation: Some((every_text(), None)), placed: None, timeline: None };
+        let mut held = Held { presentation: Some((every_text(), None)), placed: None, ..Held::default() };
         let (kind, text) = held.answer(TEXT, rest(&[0]));
         let text = String::from_utf8(text).unwrap();
         assert_eq!(
@@ -3132,7 +3548,7 @@ mod tests {
                 text(at(600.0, 500.0, 110.0, 200.0), "Below the slide past its edge and gone"),
             ]
         });
-        let mut held = Held { presentation: Some((p, None)), placed: None, timeline: None };
+        let mut held = Held { presentation: Some((p, None)), placed: None, ..Held::default() };
         let (kind, text) = held.answer(TEXT, rest(&[0]));
         let text = String::from_utf8(text).unwrap();
         assert_eq!(kind, TEXT_READ);
@@ -3192,7 +3608,7 @@ mod tests {
         let word = "Unbreakablylongwordwithoutabreak";
         let narrow = deckcraft_model::Xfrm { x: 36.0, y: 36.0, w: 60.0, h: 300.0, ..Default::default() };
         let p = with_shapes(|p| vec![linked_text(p, narrow, word, 18.0, Action::LastSlide)]);
-        let mut held = Held { presentation: Some((p.clone(), None)), placed: None, timeline: None };
+        let mut held = Held { presentation: Some((p.clone(), None)), placed: None, ..Held::default() };
         let (_, text) = held.answer(TEXT, rest(&[0]));
         let searched = rects_for(&mut held, chars_of(&String::from_utf8(text).unwrap(), word));
         let (links, _) = links_answered(p);
@@ -3265,7 +3681,7 @@ mod tests {
         let (xs, ys): (Vec<f64>, Vec<f64>) = corners.iter().map(|(x, y)| (a * x + c * y + e, b * x + d * y + f)).unzip();
         assert!(xs.iter().any(|x| *x > 5.0) && ys.iter().any(|y| *y > 5.0), "{xs:?} {ys:?}");
         assert!(ink(&p).is_some_and(|ink| ink[0] > 60.0 && ink[1] > 60.0), "{:?}", ink(&p));
-        let mut held = Held { presentation: Some((p.clone(), None)), placed: None, timeline: None };
+        let mut held = Held { presentation: Some((p.clone(), None)), placed: None, ..Held::default() };
         let (_, text) = held.answer(TEXT, rest(&[0]));
         assert_eq!(String::from_utf8(text).unwrap(), "Inside Corner");
         let (links, _) = links_answered(p);
@@ -3301,7 +3717,7 @@ mod tests {
         for warp in ["textArchUp", "textArchDown", "textCircle", "textInflate", "textWave1", "textSlantUp", "textTriangle"] {
             let p = warped(warp);
             let ink = ink(&p).unwrap();
-            let mut held = Held { presentation: Some((p.clone(), None)), placed: None, timeline: None };
+            let mut held = Held { presentation: Some((p.clone(), None)), placed: None, ..Held::default() };
             let (_, text) = held.answer(TEXT, rest(&[0]));
             assert_eq!(String::from_utf8(text).unwrap(), "Warped WordArt");
             let found = rects_for(&mut held, (0, 6));
@@ -3310,7 +3726,7 @@ mod tests {
             let (links, _) = links_answered(p);
             assert!(links.len() == 1 && links[0].rects == found, "{warp}: {links:?}");
         }
-        let mut held = Held { presentation: Some((warped("textNoShape"), None)), placed: None, timeline: None };
+        let mut held = Held { presentation: Some((warped("textNoShape"), None)), placed: None, ..Held::default() };
         let (_, text) = held.answer(TEXT, rest(&[0]));
         let word = rects_for(&mut held, (0, 6));
         let whole = rects_for(&mut held, (0, String::from_utf8(text).unwrap().chars().count() as u32));
@@ -3348,7 +3764,7 @@ mod tests {
 
     /// The links the worker answers for slide 0 of `presentation`, read back as the viewer reads them.
     fn links_answered(presentation: Presentation) -> (Vec<super::super::Link>, usize) {
-        let mut held = Held { presentation: Some((presentation, None)), placed: None, timeline: None };
+        let mut held = Held { presentation: Some((presentation, None)), placed: None, ..Held::default() };
         let (kind, answer) = held.answer(LINKS, rest(&[0]));
         assert_eq!(kind, LINKED, "{}", String::from_utf8_lossy(&answer));
         Cursor::whole(&answer, |at| {

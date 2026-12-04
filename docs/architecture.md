@@ -976,6 +976,20 @@ through its command) and that a key means one setting
   `Service::ask`. A list's tile is opened at rest (`Deckcraft::open_tile`, `Source::tile`), and laid out
   at the settings when gone into. A page at a step searches and links what it draws
   ([A presentation's text](#a-presentations-text-deckcraftrs)).
+
+  **Notes beside the slides** (`show-notes`, a relayout setting of both groups, `At::notes`). No call
+  of deckcraft's renderer draws a slide's notes, so the worker makes a presentation of them
+  (`notes_of`), once, from a copy of the one held: its slides as wide as half a slide and as tall,
+  each white, without its master's or its layout's shapes, holding one text box of the slide's notes.
+  Its colours map the theme's dark text onto its light paper, whatever the master maps. A page is
+  then two requests (`noted`): the slide's `DRAW`, and the notes' `NOTES_DRAW`, answered with the
+  column's pixels and whether a line of the notes goes past its bottom (`NOTED`). The viewer joins
+  the two, row by row. Notes that fail leave the column white, and the page says why, so they cost
+  the column and not the slide. Both sides check the whole page, the slide's width in pixels and the
+  column's, each as deckcraft rounds it, against `MAX_PIXELS` and `MAX_SIDE` before they draw
+  (`page_size`). `Source::size` is the slide's size, half as wide again. A search reads two chunks a
+  page, the slide's text then its notes' (`NOTES_TEXT`), and a match in the notes is moved right by
+  the slide's width (`NOTES_RECTS`, `Deck::notes_rects`). The notes have no links.
 - **An image** opens by its header alone and decodes on its renderer's or pool's first render (on a
   render thread, so the keys work while a large photo decodes), which keeps the pixels for its
   renders at other sizes and lets them go with it; a picture on disk is read again to decode, one

@@ -54,6 +54,8 @@ clv --password PW secret.pdf
 | `--fences code` | those blocks shown as the code they are |
 | `--steps-as-pages on` | a [presentation](#presentations)'s slides a page for each click of their animations, and one before them; taken whatever the files. With presentations |
 | `--steps-as-pages off` | each slide a page, at rest (the default) |
+| `--show-notes beside` | a [presentation](#presentations)'s speaker notes in a column beside each slide; taken whatever the files. With presentations |
+| `--show-notes off` | the slides without their notes (the default) |
 | `--compression auto` | on this machine, temporary files when the terminal takes them and `fast` otherwise; `small` over SSH (the default) |
 | `--compression fast` | PNGs with the least work: pages ready sooner, about twice the bytes |
 | `--compression small` | PNGs with the fewest bytes, for a slow link |
@@ -166,8 +168,8 @@ name without the dashes: `--per-row` is `per-row`. The value has one of these fo
 - A flag is a boolean: `recurse = true`. A flag set to `false` turns the flag off.
 
 A config may set `per-row`, `tile-width`, `compression`, `protocol`, `recurse`, `auto-reload`,
-`at-file-end`, `pager`, `no-pager`, and the options that `--help` lists under a kind of file: `theme`, `width`, `font`, `margin`, `fences`
-and `steps-as-pages`.
+`pager`, `no-pager`, and the options that `--help` lists under a kind of file: `theme`, `width`, `font`, `margin`, `fences`,
+`steps-as-pages` and `show-notes`.
 A config may not set these:
 
 | Option | Why not |
@@ -218,7 +220,7 @@ config: it writes this file only. A config that saves to a file that it does not
 writes it, and `--print-config` says on stderr that the file is not read.
 
 - **What clv saves.** A setting that you set with its own key: `theme` with `D`, `width` with `[`
-  and `]`, `font` with `+` and `-` on a document, `margin`, `fences` and `steps-as-pages`. clv saves the last value
+  and `]`, `font` with `+` and `-` on a document, `margin`, `fences`, `steps-as-pages` and `show-notes`. clv saves the last value
   that held: a width holds once the document is laid out at it, so `72]` and `q` at once save no
   width. A count to a row that sets a document's width back to `window`
   ([A page the window's size](#a-page-the-windows-size)) sets it for the save too, as the last key
@@ -358,8 +360,9 @@ of a file, or for both.
 | `decrease-margin`, `increase-margin` | both | a document's margins narrower or wider: the least space between its text and the window's edge or the next column |
 | `cycle-fences` | both | a document's fenced blocks drawn, or as code |
 | `cycle-steps-as-pages` | both | a presentation's steps as pages, or its slides at rest |
+| `cycle-show-notes` | both | a presentation's speaker notes beside each slide, or none |
 
-The last five rows are the commands of the settings. A command that steps an option is
+The last six rows are the commands of the settings. A command that steps an option is
 `increase-` or `decrease-` and the name of the option, and a command that goes to the next named
 value is `cycle-` and that name. A `clv` built without the kind of file that a setting belongs to
 does not have its commands.
@@ -427,6 +430,7 @@ In a file's pages:
 | `{`, `}` | Markdown, HTML, books and Org documents laid out again with margins a character narrower or wider, 0 to 20: the least space between the text and the window's edge or the next column; a number, then `}` or `{`, to that many, and `0}` back to 3 ([Documents](#a-page-the-windows-size)); with documents |
 | `s` | Markdown and HTML's fenced blocks (` ```mermaid `), and Org's source blocks, as the code they are, laid out again, or drawn again ([Documents](#documents)); with documents |
 | `a` | a [presentation](#presentations)'s steps as pages, or its slides at rest, laid out again on the same slide; with presentations |
+| `m` | a [presentation](#presentations)'s speaker notes beside each slide, or none, on the same page; with presentations |
 | `?` | these keys, in place of the pages; any key goes back |
 | `esc`, `backspace` | clear the search, if one is kept; then `backspace` goes back through the links followed, the last first ([Following links](#following-links)); otherwise back to the list, for a file opened from one, or to the document a link led from |
 | `L`, `H` | in a file opened from a list, the list's next file or its previous one, on its first page ([Several files](#several-files)) |
@@ -1669,6 +1673,19 @@ The steps add at most 10,000 pages to a presentation, beyond a page for each sli
 clv gives them slide by slide, in order. A slide whose clicks don't fit in what is left gives one page
 at rest, and so does each slide after it: each says `3 clicks of animation, past the cap on steps`.
 The first page says where the steps stop: `steps shown up to slide 41 of 300`.
+
+`m`, or `--show-notes beside`, puts each slide's speaker notes in a column on the right of its page,
+half as wide as the slide and as tall. The column is white, and deckcraft draws the notes in it with
+the presentation's fonts and the notes' own formatting. What the notes don't set comes from the
+presentation's slide master, so they may look other than in PowerPoint's Notes Page. A slide without
+notes has an empty column, so every page keeps one size. Notes taller than the column are cut at its
+bottom, and the page says `notes cut short`. `/` searches the notes too, after the slide's text on
+each page. With the steps on, each page of a slide has its notes, so each page finds them. Links in
+the notes aren't labelled. `m` keeps the page, and the place on it. A PowerPoint 97-2003
+presentation shows its notes too. Notes that deckcraft can't draw leave the column white, and the page
+says `notes not shown` and why. A search of that page says that its notes weren't read. A page with
+its notes past the limits of a slide fails as a slide too large does:
+`the page is too large to draw at this size`.
 
 `/` searches the text of the slides ([Searching a document's text](#searching-a-documents-text)).
 A search finds only the text that a page shows: it reads a line partly on the slide whole, and

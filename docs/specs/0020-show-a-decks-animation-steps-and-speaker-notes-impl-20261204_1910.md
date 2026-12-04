@@ -100,3 +100,45 @@ surprises, and what a later reader would want.
   - a build's paragraphs all drawn: `deckcraft::pager_steps_search_…`, the count;
   - no move: `deckcraft::pager_steps_search_…`, no tint where the moved word is drawn;
   - a link to a slide to its page as at rest: `deckcraft::pager_steps_links_…`, page 2 for 3.
+
+## Notes beside the slide
+
+- **The request names.** `NOTES_DRAW` (answered `NOTED`), `NOTES_TEXT` and `NOTES_RECTS`: `NOTES` is
+  the setting's. `NOTED` carries a byte that says whether a line of the notes goes past the column's
+  bottom, which the worker reads from the notes' placement.
+- **The notes' colours.** The presentation made for the notes maps the theme's dark text onto its
+  light paper (`bg1` to `lt1`, `tx1` to `dk1`, and the second pair), whatever the master maps: on a
+  dark master, text that inherits its colour would be light on the white column.
+- **The search** reads two chunks a page with the notes, the slide's text then the notes', so notes
+  that fail cost their chunk alone, and the search says that chunk wasn't read.
+- **No new fixture.** `tests/data/old-talk.pps` holds notes already (`Say hello`, `Then wave`): the
+  builders that made it always add their `notes()` record, and deckcraft's own test reads them. So
+  the `.ppt` test copies it as `noted-talk.ppt`. The spec is revised (Changelog).
+- **Unit tests, not integration tests,** for a page past the limits and notes the worker dies on: a
+  print chooses its own scale, and only a fake worker dies on a request of our choice. A fake that
+  draws a slide of 9,600 × 5,400 pixels took over 200 MB, so the limits' test asks a worker that
+  dies on any slide instead: the page with notes fails before the worker is asked, and the slide
+  alone is asked.
+- **The settings combined** (`deckcraft::pager_steps_and_notes_…`): the Done item says the label is
+  `slide 1, step 3 of 3`, `then slide 1`. With the steps off, no page has a label at all (the spec's
+  "The backend gives a label only with steps-as-pages on"), so the test checks the same slide, page
+  1 of 2, and no label.
+- **A wait in the pager's tests** looks for an image of the new shape, not the last image: a
+  neighbour of the old layout can still arrive after the key.
+- **`?` at 80 × 40 no longer fits.** With every backend built, `?` at 80 columns needed every row of
+  a 40-row window before this spec: `a` takes one row and `m` two, since `(PowerPoint and PowerPoint
+  97-2003)` doesn't fit on one row after the notes' words. Past its rows, `?` cuts each line to one
+  row (`…`). The two tests that read `?` at 80 columns
+  (`view_pager::the_keys_at_80_columns_…`, `view_pager::what_has_no_dark_form_…`) now use 44 rows:
+  they are about lines cut at 80 columns. The faint test checks which keys are faint, `T`, `a` and
+  `m` on Markdown, rather than counting the escape codes, since a wrapped faint line is faint on
+  each row. A reader with a terminal of 80 × 40 now sees `?` with each line cut to a row: raised as
+  a discovery.
+- **Seen failing**, each fix reverted and the file copied back (`cmp`):
+  - no column joined: `deckcraft::notes_beside_…` (no `notes cut short`) and
+    `deckcraft::pager_steps_and_notes_…` (the page never wider);
+  - never cut short: `deckcraft::notes_beside_…`;
+  - the notes not searched (one chunk a page): `deckcraft::pager_notes_…`, never `/zebra 1/2`;
+  - the page's limits not checked: `notes_a_page_past_the_limits_…`, the worker asked;
+  - notes that fail failing the page: `notes_the_worker_dies_on_…`;
+  - a 97-2003 file without the setting: `deckcraft::notes_ppt_…`, the page not wider.

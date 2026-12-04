@@ -856,8 +856,13 @@ fn printed(path: &Path, args: &[&str]) -> (Vec<::image::RgbImage>, String) {
 
 /// The dark pixels of `page`, a slide of 960 × 540 points, within `[left, top, right, bottom]`
 /// points: ink.
-fn ink(page: &::image::RgbImage, [left, top, right, bottom]: [f32; 4]) -> usize {
-    let scale = page.width() as f32 / 960.0;
+fn ink(page: &::image::RgbImage, rect: [f32; 4]) -> usize {
+    ink_on(page, 960.0, rect)
+}
+
+/// The dark pixels of `page`, `wide` points wide, within `[left, top, right, bottom]` points.
+fn ink_on(page: &::image::RgbImage, wide: f32, [left, top, right, bottom]: [f32; 4]) -> usize {
+    let scale = page.width() as f32 / wide;
     page.enumerate_pixels()
         .filter(|(x, y, pixel)| {
             let (x, y) = (*x as f32 / scale, *y as f32 / scale);
@@ -1136,6 +1141,159 @@ fn pager_steps_links_are_those_each_page_draws() {
     view.press("n");
     view.wait_until("after the click", |t| t.get(before..).is_some_and(|t| drawn(t, "page 2/5 · slide 1, step 2 of 2")));
     follow(&mut view, &|t| drawn(t, "page 4/5 · slide 3, step 1 of 2"), "the third slide's first step, by the shape's action");
+    view.press("q");
+    assert!(view.finish().success());
+}
+
+// Notes beside the slide (Spec-0020).
+
+/// Where the notes' column of a slide of 960 × 540 points is on its page.
+const COLUMN: [f32; 4] = [960.0, 0.0, 1440.0, 540.0];
+
+/// Three slides of 960 × 540 points: the first with notes, `Speak of zebras`; the second without;
+/// the third with notes longer than their column.
+fn noted() -> Presentation {
+    let mut p = presentation(&["One".into(), "Two".into(), "Three".into()], 960.0, 540.0);
+    let long: Vec<String> = (1..=80).map(|n| format!("Line {n} of the notes")).collect();
+    for (slide, notes) in [(0, "Speak of zebras".to_string()), (2, long.join("\n"))] {
+        let slide = Arc::make_mut(&mut p.slides[slide]);
+        slide.notes = TextBody::from_text(&notes);
+        slide.has_notes_slide = true;
+    }
+    p
+}
+
+/// With `--show-notes beside`, each page is its slide with a column on the right, half as wide,
+/// white, its notes drawn in it: a slide without notes has an empty column, and notes taller than
+/// it are cut at its bottom, said. Without it, the pages are the slides alone.
+#[test]
+fn notes_beside_a_slide_widen_its_page_and_are_drawn_in_their_column() {
+    let path = exported("slides-notes", "noted.pptx", &noted());
+    let (pages, said) = printed(&path, &["--show-notes", "beside"]);
+    assert_eq!(said, "warning: page 3: notes cut short\n");
+    let sizes: Vec<(u32, u32)> = pages.iter().map(|page| page.dimensions()).collect();
+    assert!(pages.len() == 3 && shaped(&sizes, 1440.0, 540.0), "{sizes:?}");
+    let column: Vec<usize> = pages.iter().map(|page| ink_on(page, 1440.0, COLUMN)).collect();
+    assert!(column[0] > 50 && column[1] == 0 && column[2] > column[0], "the notes' ink: {column:?}");
+    assert!(ink_on(&pages[1], 1440.0, [0.0, 0.0, 960.0, 540.0]) > 20, "the slide beside it");
+    let white = |page: &::image::RgbImage| {
+        let x = page.width() * 3 / 4;
+        (0..page.height()).all(|y| page.get_pixel(x, y).0 == [255, 255, 255])
+    };
+    assert!(white(&pages[1]), "an empty column is white");
+    let (pages, said) = printed(&path, &[]);
+    let sizes: Vec<(u32, u32)> = pages.iter().map(|page| page.dimensions()).collect();
+    assert!(said.is_empty() && shaped(&sizes, 960.0, 540.0), "{said} {sizes:?}");
+}
+
+/// A PowerPoint 97-2003 presentation's notes, `Say hello` and `Then wave` (deckcraft's builders put
+/// them in `old-talk.pps`), drawn in the column and found by `/`; `a` says that the format doesn't
+/// show animation steps.
+#[test]
+fn notes_ppt_are_drawn_and_searched() {
+    use crate::view_pager::{Session, drawn, last_bar, pty_works};
+    let path = write(tmp("slides-notes-ppt", "noted-talk.ppt"), &old_talk());
+    let (pages, said) = printed(&path, &["--show-notes", "beside"]);
+    assert!(said.is_empty() && pages.len() == 1, "{said}");
+    let (bare, _) = printed(&path, &[]);
+    let ratio = pages[0].width() as f32 / bare[0].width() as f32 * bare[0].height() as f32 / pages[0].height() as f32;
+    assert!((ratio - 1.5).abs() < 0.01, "a column half as wide: {ratio}");
+    let wide = 1.5 * bare[0].width() as f32 * 540.0 / bare[0].height() as f32;
+    let slide = wide / 1.5;
+    assert!(ink_on(&pages[0], wide, [slide, 0.0, wide, 540.0]) > 50, "the notes in their column");
+    if !pty_works() {
+        return;
+    }
+    let mut view = Session::start(&path, &["--protocol", "kitty", "--pager", "--show-notes", "beside"], 160, 60);
+    view.wait_until("the slide", |t| drawn(t, "page 1/1"));
+    view.press("/wave\r");
+    view.wait_until("found in the notes", |t| last_bar(t).contains(" /wave 1/1 "));
+    let before = view.text().len();
+    view.press("\x7fa");
+    view.wait_until("said", |t| t.get(before..).is_some_and(|t| last_bar(t).contains("this format doesn't show animation steps (PowerPoint does)")));
+    view.press("q");
+    assert!(view.finish().success());
+}
+
+/// In the pager, `m` puts the notes beside the slide and takes them away on the same page, its
+/// width as wide again by half; `/` finds a word of the notes after the slide's words, tinted in
+/// the column; and with the steps on, on each page of the slide.
+#[test]
+fn pager_notes_m_keeps_the_page_and_slash_finds_the_notes_after_the_slide() {
+    use crate::view_pager::{Session, drawn, last_bar, pngs, pty_works};
+    if !pty_works() {
+        return;
+    }
+    let mut p = presentation(&["Opening".into(), "Zebra slide".into()], 960.0, 540.0);
+    let shape = p.slides[1].shapes[0].id;
+    let second = Arc::make_mut(&mut p.slides[1]);
+    second.notes = TextBody::from_text("Zebra notes");
+    second.has_notes_slide = true;
+    second.animations = vec![Animation { shape, ..Default::default() }];
+    let path = exported("slides-notes-pager", "noted.pptx", &p);
+    let mut view = Session::start(&path, &["--protocol", "kitty", "--per-row", "1"], 160, 60);
+    view.wait_until("the first slide", |t| drawn(t, "page 1/2"));
+    let before = view.text().len();
+    view.press("\x1b[C");
+    view.wait_until("the second slide", |t| t.get(before..).is_some_and(|t| drawn(t, "page 2/2")));
+    let shape_of = |t: &str| pngs(t).last().map(|(_, page)| page.width() as f32 / page.height() as f32).unwrap();
+    let alone = shape_of(&view.text());
+    let before = view.text().len();
+    view.press("m");
+    let wider = |t: &str| pngs(t).iter().any(|(_, page)| (page.width() as f32 / page.height() as f32 / alone - 1.5).abs() < 0.01);
+    view.wait_until("the notes beside, the page as wide again by half", |t| t.get(before..).is_some_and(|t| drawn(t, "page 2/2") && wider(t)));
+    view.press("/zebra\r");
+    view.wait_until("the slide's word first", |t| last_bar(t).contains(" /zebra 1/2 ") && last_bar(t).contains(" page 2/2 "));
+    let before = view.text().len();
+    view.press("n");
+    view.wait_until("the notes' word", |t| t.get(before..).is_some_and(|t| last_bar(t).contains(" /zebra 2/2 ")));
+    let before = view.text().len();
+    view.press("\x7fa");
+    view.wait_until("the steps", |t| t.get(before..).is_some_and(|t| drawn(t, "page 3/3 · slide 2, step 2 of 2")));
+    view.press("/zebra\r");
+    view.wait_until("the notes on each page of the slide", |t| last_bar(t).contains("/3 ") && last_bar(t).contains(" /zebra "));
+    let before = view.text().len();
+    view.press("\x7fm");
+    view.wait_until("the notes gone, the page kept", |t| t.get(before..).is_some_and(|t| drawn(t, "page 3/3 · slide 2, step 2 of 2")));
+    view.press("q");
+    assert!(view.finish().success());
+}
+
+/// `a`, then `m`, then `a` again, on a slide with 2 clicks and notes: the page as wide again by
+/// half with the notes, named `slide 1, step 3 of 3` with the steps and `slide 1` without, the same
+/// slide each time.
+#[test]
+fn pager_steps_and_notes_turn_together_on_the_same_slide() {
+    use crate::view_pager::{Session, drawn, last_bar, pngs, pty_works};
+    if !pty_works() {
+        return;
+    }
+    let mut p = presentation(&["Clicked".into(), "Next".into()], 960.0, 540.0);
+    let shape = p.slides[0].shapes[0].id;
+    let first = Arc::make_mut(&mut p.slides[0]);
+    first.notes = TextBody::from_text("Notes of the first slide");
+    first.has_notes_slide = true;
+    first.animations = vec![
+        Animation { shape, ..Default::default() },
+        Animation { shape, class: AnimClass::Emphasis, effect: "pulse".into(), ..Default::default() },
+    ];
+    let path = exported("slides-steps-notes", "both.pptx", &p);
+    let mut view = Session::start(&path, &["--protocol", "kitty", "--per-row", "1"], 160, 60);
+    view.wait_until("the first slide", |t| drawn(t, "page 1/2"));
+    let shape_of = |t: &str| pngs(t).last().map(|(_, page)| page.width() as f32 / page.height() as f32).unwrap();
+    let alone = shape_of(&view.text());
+    let before = view.text().len();
+    view.press("a");
+    view.wait_until("its last step", |t| t.get(before..).is_some_and(|t| drawn(t, "page 3/4 · slide 1, step 3 of 3")));
+    let before = view.text().len();
+    view.press("m");
+    let wider = |t: &str| pngs(t).iter().any(|(_, page)| (page.width() as f32 / page.height() as f32 / alone - 1.5).abs() < 0.01);
+    view.wait_until("the notes beside, the page as wide again by half", |t| {
+        t.get(before..).is_some_and(|t| drawn(t, "page 3/4 · slide 1, step 3 of 3") && wider(t))
+    });
+    let before = view.text().len();
+    view.press("a");
+    view.wait_until("the slide at rest", |t| t.get(before..).is_some_and(|t| drawn(t, "page 1/2") && !last_bar(t).contains("slide 1")));
     view.press("q");
     assert!(view.finish().success());
 }

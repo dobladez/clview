@@ -219,9 +219,8 @@ read on 2026-12-04, after Spec-0019. Nothing here was run.
   - **A turn.** `relayout`'s job keeps the `Deck` in its `Arc`: its key, its `Summary`, its `now`,
     its count of kills, and its steps once asked. It never calls `Deck::read`. It asks the worker
     only for the steps, if it has none yet. It keeps no pixels.
-- `tests/data/noted-talk.ppt`: a `.ppt` with notes on its slide, made the way `old-talk.pps` was,
-  by deckcraft's record builders at the pin, with their `notes()` record. `tests/data/README.md`
-  says how.
+- `tests/data/old-talk.pps`, copied by the test as `noted-talk.ppt`: deckcraft's record builders
+  put their `notes()` record in it already, so it holds notes. `tests/data/README.md` says so.
 - `tests/it/deckcraft.rs`: presentations written with deckcraft's own exporter, with clicks, an
   automatic first step, an exit of a whole shape, a build by paragraph, a motion path, and a
   trigger. The tests are listed in Tasks.
@@ -307,13 +306,13 @@ One checkbox each: a session's work, and a commit that builds and passes on its 
   word matches on each page that shows it, not on a page before its entrance or after its exit, not
   in a paragraph not yet built, and a moved word is tinted where it is drawn. `cargo test -j 2 --test
   it deckcraft::pager_steps_links`: `f` leaves out a link whose shape is not drawn.
-- [ ] **Notes beside the slide** — `NOTES`, the notes' presentation, the column joined, the limits
+- [x] **Notes beside the slide** — `NOTES`, the notes' presentation, the column joined, the limits
   of the whole page, a failure of the notes, the search of the notes, and the setting on `m`.
-  *Files:* `src/source/deckcraft.rs`, `tests/data/noted-talk.ppt`, `tests/data/README.md`,
-  `tests/it/deckcraft.rs`, `tests/it/view_pager.rs`. *Verify:* `cargo test -j 2 --test it
-  deckcraft::notes`: the width of a page, an empty column, notes cut short, a page past
-  `MAX_PIXELS` with notes but not without, notes that the worker dies on (the slide drawn, the
-  warning), and `noted-talk.ppt`'s notes drawn. `cargo test -j 2 --test it deckcraft::pager_notes`: `m`
+  *Files:* `src/source/deckcraft.rs`, `tests/data/README.md`, `tests/it/deckcraft.rs`.
+  *Verify:* `cargo test -j 2 --test it deckcraft::notes`: the width of a page, an empty column,
+  notes cut short, and `noted-talk.ppt`'s notes drawn. `cargo test -j 2 --bin clv notes_`: a page
+  past `MAX_PIXELS` with notes but not without, and notes that the worker dies on (the slide drawn,
+  the warning), with fake workers, since a print can't choose its scale. `cargo test -j 2 --test it deckcraft::pager_notes`: `m`
   keeps the page, `/` finds a word of the notes after the slide's words, and with `a` on, on each
   page of the slide.
 
@@ -327,7 +326,8 @@ One checkbox each: a session's work, and a commit that builds and passes on its 
   `m`, then `a` again on a slide with 2 clicks and notes. It sees the page's width with the column,
   the label `slide 1, step 3 of 3`, then `slide 1`, and the same slide each time.
 - [ ] A `.ppt`'s notes: `cargo test -j 2 --test it deckcraft::notes_ppt` shows
-  `tests/data/noted-talk.ppt` with `--show-notes beside`, and finds a word of its notes with `/`.
+  `noted-talk.ppt` (a copy of `tests/data/old-talk.pps`) with `--show-notes beside`, and finds a
+  word of its notes with `/`.
   With `a`, it says that the format doesn't have the setting.
 - [ ] The cap: `cargo test -j 2 --test it deckcraft::steps_cap` opens a presentation whose clicks pass
   `MAX_STEP_PAGES` at its third slide. Slides 1 and 2 give their steps, and every slide after them
@@ -350,3 +350,6 @@ One checkbox each: a session's work, and a commit that builds and passes on its 
 - 2026-12-04 — Implementing ([notes](0020-show-a-decks-animation-steps-and-speaker-notes-impl-20261204_1910.md)).
 - 2026-12-04 — The pager's tests on a presentation are in `tests/it/deckcraft.rs`, as Spec-0019's
   are, so the test filters are `deckcraft::…` (implementation).
+- 2026-12-04 — `old-talk.pps` holds notes already, from the same builders, so the `.ppt` test copies
+  it as `noted-talk.ppt` and no file is added. The limits of a page with notes and notes that the
+  worker dies on are unit tests with fake workers (implementation).

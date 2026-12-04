@@ -29,6 +29,9 @@ works today. A version's section becomes the notes of its
   animations as a page of its own, at most 10,000 pages more than the slides. The status line names
   each page by its slide and its step: `slide 7, step 2 of 3`. `/` and `f` find on each page what
   that page draws.
+- A presentation's speaker notes: `m`, or `--show-notes beside`, puts each slide's notes in a column
+  on the right of its page, and `/` searches them, after the slide's text. A PowerPoint 97-2003
+  presentation shows its notes too.
 
 ### Fixed
 
