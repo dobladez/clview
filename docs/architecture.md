@@ -974,7 +974,8 @@ through its command) and that a key means one setting
   its key, its `Summary`, its `now`, its kills and its steps. It never reads the file itself, and asks
   the worker only for the steps, once: a worker that lost the presentation gets it again through
   `Service::ask`. A list's tile is opened at rest (`Deckcraft::open_tile`, `Source::tile`), and laid out
-  at the settings when gone into. A page at a step searches and links what it draws
+  at the settings when gone into. Its anchor is its slide's first step, so the presentation gone into
+  starts on its first page, as one opened by itself does. A page at a step searches and links what it draws
   ([A presentation's text](#a-presentations-text-deckcraftrs)).
 
   **Notes beside the slides** (`show-notes`, a relayout setting of both groups, `At::notes`). No call
@@ -1049,7 +1050,9 @@ change in the terminal, which changes it by more and the columns with it, does.
   `fit::max_per_row` of the room, unless `--pages` picks the pages or a `--width` of a number disagrees,
   which wins with a warning once the file is known to reflow; a list's preview room has none. The
   pager keeps its `room` at `auto` and adds the reader's count where it lays out and asks bounds
-  (`Pager::room_for`, from `Nav::columns_in`: the count asked, on a document that `Nav::reflows`, as
+  (`Pager::room_for`, from `Nav::columns_in`: the count asked, on a document that `Nav::reflows`: one
+  with a relayout setting whose layout says a room, `Source::laid_at`, so not a presentation, which
+  its steps lay out again the same in any room and the pager zooms as any page; as
   far as that room takes it, `fit::max_per_row` of its columns), so a count is laid out for at once,
   while `Hold` still waits for a change of size: a window that changes how many to a row it takes
   changes the count laid out in only with the room, once it has held, and in the new room. A level
@@ -1364,7 +1367,7 @@ others or in a container, becomes an `Item::Later`, closed, with `source::Later`
 ([ADR-0019](adr/0019-a-list-opens-its-files-when-their-tiles-are-wanted.md)). `Input::later` says how to
 come back to it, by its path or its `Again`; a pipe can't be come back to, nor anything named in `/dev`
 (redirected, `/dev/stdin` is a regular file, but on macOS opening it again goes on from where it was
-read to), so those open as they are reached. A
+read to), so those open as they are reached, for their tile all the same (`Backend::open_tile`). A
 file named alone never defers, as it is shown at once. So what the list knows from the start is its
 tiles' number and names, each file's backend (for `takes_all`), and the settings each has.
 

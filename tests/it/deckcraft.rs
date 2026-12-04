@@ -1297,3 +1297,64 @@ fn pager_steps_and_notes_turn_together_on_the_same_slide() {
     view.press("q");
     assert!(view.finish().success());
 }
+
+// Review fixes (Spec-0020).
+
+/// A presentation's steps lay it out again at a value, never for the window: `--per-row width`
+/// shows a page as wide as the window, with the steps on or off, and `a` keeps that zoom.
+#[test]
+fn pager_steps_keep_a_zoom_to_the_windows_width() {
+    use crate::view_pager::{Session, drawn, last_bar, pty_works};
+    if !pty_works() {
+        return;
+    }
+    let path = exported("slides-steps-width", "steps.pptx", &steps());
+    let mut view = Session::start(&path, &["--protocol", "kitty", "--per-row", "width"], 160, 40);
+    view.wait_until("the first slide, as wide as the window", |t| drawn(t, "page 1/3") && last_bar(t).contains(" · width · "));
+    let before = view.text().len();
+    view.press("a");
+    view.wait_until("its steps, still as wide", |t| {
+        t.get(before..).is_some_and(|t| drawn(t, "page 6/9 · slide 1, step 6 of 6") && last_bar(t).contains(" · width · "))
+    });
+    view.press("q");
+    assert!(view.finish().success());
+}
+
+/// A presentation gone into from a list, with its steps on, starts on its first page, as one opened
+/// by itself does: it is opened, not turned.
+#[test]
+fn pager_steps_a_presentation_gone_into_from_a_list_starts_on_its_first_page() {
+    use crate::view_pager::{Session, drawn, pty_works};
+    if !pty_works() {
+        return;
+    }
+    let dir = tmp("slides-steps-list", "shelf");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("a.pptx"), deckcraft_pptx::export(&steps()).unwrap()).unwrap();
+    std::fs::write(dir.join("b.pptx"), deck(1, 960.0, 540.0)).unwrap();
+    let mut view = Session::start(&dir, &["--protocol", "kitty", "--steps-as-pages", "on"], 160, 40);
+    view.wait_until("the list", |t| drawn(t, "1/2"));
+    let before = view.text().len();
+    view.press("\r");
+    view.wait_until("its first page", |t| t.get(before..).is_some_and(|t| drawn(t, "page 1/9 · slide 1, step 1 of 6")));
+    view.press("q");
+    assert!(view.finish().success());
+}
+
+/// In a list, a presentation through a pipe is a tile of its first slide at rest, whatever the
+/// steps: `Alpha`, which enters on the first click, is there.
+#[test]
+fn steps_a_piped_presentation_in_a_list_is_a_tile_at_rest() {
+    let other = write(tmp("slides-steps-piped", "other.pptx"), &deck(1, 960.0, 540.0));
+    let mut child = piped().args([other.to_str().unwrap(), "--steps-as-pages", "on"]).spawn().unwrap();
+    let mut stdin = child.stdin.take().unwrap();
+    let bytes = deckcraft_pptx::export(&steps()).unwrap();
+    let writer = std::thread::spawn(move || stdin.write_all(&bytes));
+    let out = child.wait_with_output().unwrap();
+    writer.join().unwrap().unwrap();
+    assert!(out.status.success(), "{}", text(&out.stderr));
+    let tiles = images(&out.stdout);
+    assert_eq!(tiles.len(), 2, "{}", text(&out.stderr));
+    let first = ::image::load_from_memory(&tiles[0].png).unwrap().to_rgb8();
+    assert!(ink(&first, ALPHA) > 5, "the slide at rest, Alpha there");
+}

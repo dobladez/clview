@@ -1032,7 +1032,9 @@ pub(crate) trait Source {
     /// width, and the room it was laid out for, both exactly as asked ([`Backend::open_at`],
     /// [`Source::relayout`]), never what the source made of them: the viewer compares them with what
     /// it wants, and a source that answered otherwise would be laid out again on every pass. No
-    /// values and no room for what is laid out once and for all.
+    /// values and no room for what is laid out once and for all; values and no room for what is laid
+    /// out again at its values but the same in any room (a presentation's steps), which the viewer
+    /// then zooms as any page.
     fn laid_at(&self) -> (Values, Option<Room>) {
         (Values::default(), None)
     }

@@ -2688,12 +2688,14 @@ impl Source for Slides {
     }
 
     /// The slide and the step, 16 bits each, and how far down the page, as an `f32`'s bits: a
-    /// slide's size is the same at every step.
+    /// slide's size is the same at every step. A tile's is its slide's first step: a presentation
+    /// gone into from a list is opened, not turned, and starts as one opened by itself.
     fn anchor(&self, page: usize, y: f32) -> Option<Anchor> {
         let (slide, step) = self.table.place(page)?;
         let slide = u16::try_from(slide).ok()?;
         // A step is at most MAX_STEP_PAGES, which is below u16::MAX: that is at rest.
         let step = match step {
+            Step::Rest if self.tile => 0,
             Step::Rest => u16::MAX,
             Step::At(at, _) => u16::try_from(at).ok().filter(|at| *at != u16::MAX)?,
         };

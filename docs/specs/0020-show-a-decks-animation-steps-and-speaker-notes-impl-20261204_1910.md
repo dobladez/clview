@@ -157,3 +157,26 @@ surprises, and what a later reader would want.
   the heaviest real slides, and the look of the notes on real presentations, need the owner's
   presentations, which are private: neither was measured here. A notes' draw is one request under
   the worker's caps, as a slide's is, and a slide's notes past them cost the column alone.
+
+## Codex review fixes (Tasks 1 and 2)
+
+The lead relayed four findings from a Codex review of `main...9a5f32d`:
+
+1. **A width zoom broke for every PPTX.** The core took a source with a relayout setting as laid out
+   for the room (`Nav::reflows`, `view::reflows`), so `--per-row width` became one page to a row and
+   `.` stopped at one. Fixed without a change to the contract: `Source::laid_at` already says the room
+   a source was laid out for, and the slides say none. `Nav::roomless` holds it, from `Level::new`;
+   `view::reflows` asks it too; `laid_at`'s doc says what values without a room mean. Tests:
+   `a_document_laid_out_for_no_room_zooms_as_any_page` (unit; fails with `reflows` ignoring it) and
+   `deckcraft::pager_steps_keep_a_zoom_to_the_windows_width` (fails with `roomless` always false).
+2. **Links past the cap** to a slide index: already fixed in Task 3 (`03535f1`), where `page_links`
+   sends every link to a slide through `Table::find(slide, 0)`, at a step or at rest.
+3. **A tile gone into landed on the last step.** A tile's anchor is now its slide's first step
+   (`Slides::anchor`); a turn's, at rest, still the last. Test:
+   `deckcraft::pager_steps_a_presentation_gone_into_from_a_list_starts_on_its_first_page`.
+4. **A piped PPTX in a list** was opened at the settings, since `Opener::file` opened a file that can't
+   be come back to with `open_at`. It opens it with `open_tile` in a list now, as `Later` does: the
+   contract's call for a list's tile. The epub's tile keeps a pipe's bytes, so it is opened whole
+   when gone into, as before. Test: `deckcraft::steps_a_piped_presentation_in_a_list_is_a_tile_at_rest`.
+
+Each test failed with its fix reverted, the file copied back after and checked with `cmp`.

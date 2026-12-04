@@ -592,6 +592,9 @@ struct Nav {
     settings: Rc<Settings>,
     /// The settings what is shown has, by name: a key of another says so, and changes nothing.
     has: Vec<&'static str>,
+    /// Whether what is shown is laid out once for any room, whatever its relayout settings (a
+    /// presentation's steps): its source says it was laid out for no room ([`Source::laid_at`]).
+    roomless: bool,
     /// Where a setting's values sit for the document shown in its room, by the setting's name, as
     /// the source says ([`Source::bounds`]): asked when the level is made.
     bounds: Vec<(&'static str, Bounds)>,
@@ -1071,6 +1074,7 @@ impl Nav {
             disk: Disk::Same,
             settings: Rc::default(),
             has: Vec::new(),
+            roomless: false,
             bounds: Vec::new(),
             names: Vec::new(),
             labels: Vec::new(),
@@ -1667,10 +1671,12 @@ impl Nav {
     }
 
     /// Whether what is shown is a document laid out for its room, by itself: one that has a relayout
-    /// setting, not in a list, and not pages picked by `--pages` (as laid out, never laid out again).
+    /// setting and says it is laid out for a room, not in a list, and not pages picked by `--pages` (as
+    /// laid out, never laid out again).
     fn reflows(&self) -> bool {
         !self.list
             && !self.picked
+            && !self.roomless
             && self.settings.declared.iter().any(|setting| setting.effect == Effect::Relayout && self.has.contains(&setting.name))
     }
 
@@ -2380,8 +2386,20 @@ impl Level {
         // A place it can't be asked by, as a name is asked, is none.
         let contents = source.contents().filter(|place| !list && !place.name.is_empty() && place.name.len() <= MAX_NAME);
         let labels = if list { Vec::new() } else { labels_of(&*source) };
-        let mut nav =
-            Nav { list, nested, hint: !(list && nested), names, labels, settings, has, picked, contents, ..Nav::new(pages, source.pages(), zoom) };
+        let roomless = source.laid_at().1.is_none();
+        let mut nav = Nav {
+            list,
+            nested,
+            hint: !(list && nested),
+            names,
+            labels,
+            settings,
+            has,
+            roomless,
+            picked,
+            contents,
+            ..Nav::new(pages, source.pages(), zoom)
+        };
         nav.notice = nav.offer();
         if nav.reflows() && nav.zoom == Zoom::Width {
             nav.zoom_to(Some(Zoom::PerRow(1)), "");
@@ -5719,6 +5737,29 @@ mod tests {
         fn try_recv(&self) -> Option<Frame> {
             None
         }
+    }
+
+    /// A document laid out again at its values but for no room (a presentation's steps) zooms as any
+    /// page: `.` from one to a row goes on to the window's width, its count is no layout's, and a
+    /// count leaves its values alone.
+    #[test]
+    fn a_document_laid_out_for_no_room_zooms_as_any_page() {
+        let chars = |text: &str| text.chars().map(Key::Char).collect::<Vec<_>>();
+        let press = |nav: &mut Nav, keys: &[Key]| {
+            for key in keys {
+                if let Step::Again(command) = nav.key(*key) {
+                    nav.run(command);
+                }
+            }
+        };
+        let mut nav = Nav { roomless: true, ..declaring_both(reader(0, 20, 40, 40), &["width"]) };
+        nav.grid(1, 1, 8);
+        assert_eq!((nav.reflows(), nav.columns()), (false, None));
+        press(&mut nav, &chars("3."));
+        assert_eq!((nav.zoom, nav.columns()), (Zoom::PerRow(3), None), "no layout's count");
+        press(&mut nav, &chars("..."));
+        assert_eq!((nav.zoom, nav.message.as_deref()), (Zoom::Width, None), "on to the width");
+        assert!(!nav.help_lines().iter().any(|(_, what)| *what == COLUMNS_SAID), "the zoom's line, not the columns'");
     }
 
     /// A relayout setting without numbers, of a long name: what it says is a named value alone.
