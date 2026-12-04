@@ -362,7 +362,7 @@ One checkbox each: a session's work, and a commit that builds and passes on its 
   `cargo test -j 2 --test it next_file_keeps`: after `L`, the output deletes none of the left
   file's images before the first placement of the next file's. Manual: in kitty, `L` between two
   PDFs of large pages: no blank frame between them.
-- [ ] **The page keys on into the next file, and `--at-file-end`** — the option, `next` by default;
+- [x] **The page keys on into the next file, and `--at-file-end`** — the option, `next` by default;
   `Nav::forward`, `Nav::back` and `Nav::go` saying when they moved nothing; a file on one screen
   left at once; the stop, with `PAUSE`; no file left from a screen not drawn whole; no document
   left before it is laid out for the window. The tests on a pseudo-terminal that press a page key

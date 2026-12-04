@@ -13,6 +13,11 @@ works today. A version's section becomes the notes of its
   the list on the file that you see. The commands are `next-file` and `previous-file`.
 - The status line of a file opened from a list says its place in the list after the page's:
   `page 1/3 · file 5/12`.
+- In a file opened from a list, Space and the other keys that turn pages go on into the next file
+  at the file's end, and `b` back into the previous one at its start. A file on one screen, such
+  as a picture, is left at once. A longer file stops at its end first, and says where the key
+  leads: let the key go and press it again to go on. `--at-file-end stay` (`at-file-end = "stay"`
+  in the config) keeps the keys as they were.
 - PowerPoint presentations: pptx, pptm, ppsx, ppsm, potx and potm, and ppt, pps and pot from
   PowerPoint 97-2003. clv shows a page for each slide, as deckcraft draws it, in a process of its
   own. A presentation is a tile in a list, and opens from an archive too. A page says when its

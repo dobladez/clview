@@ -305,7 +305,11 @@ CodeQL's default setup scans the Rust and the workflows.
   filter's matches, past files that did not open and waiting for one that is opening, the ends
   said, `?` at 80 columns with their line, faint in a file that a link led to, and the file left
   on screen until the next file's first screen is placed. The file's place in its list
-  (`file_place_…`), kept through `r`.
+  (`file_place_…`), kept through `r`. The keys that turn pages going on into the next file
+  (`at_file_end_…`): from a picture at once, from a PDF past the stop and a pause, a held key
+  staying, `last file`, `b` into the previous file at its end, a Markdown document at the end of its
+  layout for the window, and `--at-file-end stay`. Where a file's end is, the stop and the pause,
+  with the time passed in, are unit-tested in `src/view/pager.rs`.
 - **`tests/it/view_tmux.rs`**: the pager in a private tmux server (`tmux -L`, killed at the end), its
   clients on script(1) pseudo-terminals. It covers flips, a hidden pane, a second client, a page
   tinted for a search reaching a client that attaches later, and

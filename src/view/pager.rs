@@ -58,6 +58,9 @@ use super::{
 const TICK: Duration = Duration::from_millis(200);
 /// How often renders in progress are checked on.
 const POLL: Duration = Duration::from_millis(10);
+/// At the stop at a file's end, how long no key must come before the next key goes on into the next
+/// file: longer than a held key takes to repeat, so a held key stays at the stop ([`at_end`]).
+const PAUSE: Duration = Duration::from_millis(400);
 /// How long a message that takes the whole status line has it, before the line comes back
 /// ([`Nav::notice`]): long enough to read a line, short enough that the place isn't missed.
 const NOTICE: Duration = Duration::from_secs(1);
@@ -154,6 +157,7 @@ pub(super) fn run(
     room: Room,
     keymaps: Keymaps,
     auto_reload: bool,
+    next_at_end: bool,
 ) -> Result<(Vec<String>, Saved), String> {
     // Inside tmux: who shows the pane, before any image goes.
     let mut watch = None;
@@ -167,6 +171,7 @@ pub(super) fn run(
     }
     let settings = Rc::new(Settings::with(keymaps, super::settings(opener.backends), super::having(opener.backends), terminal.values));
     settings.auto_reload.set(auto_reload);
+    settings.stay_at_end.set(!next_at_end);
     // The window's room; the count to a row a document is laid out in is the reader's ([`Nav::columns`]).
     let room = Room { per_row: None, ..room };
     let mut level = Level::new(0, shown, zoom, false, settings.clone(), room);
@@ -216,6 +221,9 @@ pub(super) fn run(
         hold: Hold::default(),
         bounds_for: None,
         ready: false,
+        whole: None,
+        stop: None,
+        last_key: None,
         replaced: false,
         spots: Vec::new(),
         labels: None,
@@ -297,6 +305,7 @@ pub(super) fn run(
                 pending.clear();
             }
             let mut quit = false;
+            let now = Instant::now();
             for key in keys {
                 if let Key::Missing(id) = key {
                     redraw |= pager.missing(id);
@@ -307,6 +316,11 @@ pub(super) fn run(
                     continue;
                 }
                 redraw = true;
+                // The terminal's answers aren't keys for the pause at a file's end; any other key
+                // than the one that stays there ends the stop.
+                let quiet = paused(pager.last_key, now);
+                pager.last_key = Some(now);
+                let stopped = pager.stop.take();
                 // A key takes the status line back from a message that had it whole; one said by
                 // this key has it from now.
                 pager.moment.key();
@@ -346,7 +360,8 @@ pub(super) fn run(
                     Step::Leave if pager.parents.is_empty() => quit = true,
                     Step::Leave | Step::Back => pager.back()?,
                     Step::Open(at) => pager.open(at, opener)?,
-                    Step::File(forward) => pager.go_to_file(forward, opener)?,
+                    Step::File(forward) => pager.go_to_file(forward, false, opener)?,
+                    Step::Past(forward) => pager.past(forward, key, stopped, quiet, opener)?,
                     Step::ToClipboard(page) => pager.copy(page)?,
                     Step::Launch(page) => pager.launch(page),
                     // Its text is read from here on, by the source, and let go of with the search.
@@ -425,6 +440,8 @@ enum Step {
     /// In a file opened from a list, the list's next file (`true`), or its previous one
     /// ([`Pager::go_to_file`]).
     File(bool),
+    /// A page key at the end of a file opened from a list (`true`), or at its start ([`Pager::past`]).
+    Past(bool),
     /// Copy this page of the source to the clipboard: in a list, this tile's picture.
     ToClipboard(usize),
     /// Open the file in another app, the one the desktop opens it with, the reader on this page.
@@ -514,6 +531,9 @@ struct Nav {
     /// In a file opened from a list: the tile it was opened from, in the whole list, and how many
     /// tiles the list has. None for a file given alone, or one that a link led to.
     in_list: Option<(usize, usize)>,
+    /// Gone into from its end, by a page key at the start of the file after it in the list: shown
+    /// at its last screen, which a relayout keeps until a key ([`Pager::replace_with`]).
+    from_end: bool,
     /// In a list, the first tile on screen, as the last move left it: the screen moves only when
     /// the tile chosen leaves it.
     top: usize,
@@ -632,6 +652,9 @@ struct Settings {
     /// Whether what changes on disk is reloaded by itself (`--auto-reload`, `R`), in every level:
     /// the status line says `auto` while it is.
     auto_reload: std::cell::Cell<bool>,
+    /// Whether the keys that turn pages stay at the end of a file opened from a list
+    /// (`--at-file-end stay`), rather than go on into the list's next file.
+    stay_at_end: std::cell::Cell<bool>,
     /// What the reader set in this run, for the autosave file ([`Saved`]): each setting's value that
     /// its own command set last, and of those the values that held; the list's zoom that a key set
     /// last, in any list; whether `R` turned auto-reload.
@@ -1011,6 +1034,7 @@ impl Nav {
             list: false,
             nested: false,
             in_list: None,
+            from_end: false,
             top: 0,
             zoom,
             retile: false,
@@ -1245,6 +1269,7 @@ impl Nav {
     /// had no use for goes with it: it never waits for a key further on, nor joins digits typed after
     /// it. Only a command to be run again ([`Step::Again`]) keeps it, for that run.
     fn run(&mut self, command: Command) -> Step {
+        self.from_end = false;
         let step = self.run_command(command);
         if !matches!(step, Step::Again(_)) {
             self.typed.clear();
@@ -1316,6 +1341,11 @@ impl Nav {
             Command::CopyLink => return Step::Hints(Aim::Copy),
             Command::Contents if self.contents.is_some() => return Step::Contents,
             Command::Contents => self.message = Some(NO_CONTENTS.into()),
+            // At a file's end or start, a page key goes on into the list's next file or its previous one.
+            Command::ScreenDown | Command::Next | Command::NextPage if self.leaves(true, command == Command::ScreenDown) => return Step::Past(true),
+            Command::ScreenUp | Command::Previous | Command::PreviousPage if self.leaves(false, command == Command::ScreenUp) => {
+                return Step::Past(false);
+            }
             Command::ScreenDown => self.forward(self.visible.max(1), per),
             Command::ScreenUp => self.back(self.visible.max(1), per),
             Command::ScrollDown => self.forward(STEP, row),
@@ -1532,6 +1562,26 @@ impl Nav {
         }
         self.message = Some(said);
         Step::Continue
+    }
+
+    /// Whether a page key, `forward` or back, goes past this file's end or its start: in a file opened
+    /// from a list with `--at-file-end next`, no search kept, on the last screen of pages (the first),
+    /// and for a key that `scrolls` (`screen-down`, `screen-up`) with nothing left to scroll that way.
+    /// `scroll` may be past `max_scroll` until a draw takes it back ([`Nav::back`]).
+    fn leaves(&self, forward: bool, scrolls: bool) -> bool {
+        if self.list || self.search.is_some() || self.in_list.is_none() || self.settings.stay_at_end.get() {
+            return false;
+        }
+        if forward {
+            (!scrolls || self.scroll >= self.max_scroll) && self.first().saturating_add(self.per_screen()) >= self.pages.len()
+        } else {
+            (!scrolls || self.scroll == 0) && self.first() == 0
+        }
+    }
+
+    /// Whether all the file's pages fit on one screen, with nothing to scroll, by the last draw.
+    fn one_screen(&self) -> bool {
+        self.max_scroll == 0 && self.first() == 0 && self.per_screen() >= self.pages.len()
     }
 
     /// In a list, choose the tile at `index`, or the last: the screen follows it.
@@ -2411,6 +2461,14 @@ struct Pager<'a> {
     bounds_for: Option<(u64, Values, Room)>,
     /// Whether the last draw had every page on screen ready: what the status line says of it.
     ready: bool,
+    /// The screen the last draw placed with every page ready, if it did: the level, and where its
+    /// screen starts ([`Nav::first`]) and is scrolled to. A key leaves a file only from there.
+    whole: Option<(u64, usize, u16)>,
+    /// The stop at a file's end, where a page key has stopped: the level, and whether at its end
+    /// (`true`) or its start. Any other key ends it ([`Pager::past`]).
+    stop: Option<(u64, bool)>,
+    /// When the last key came: a key at the stop goes on only after [`PAUSE`] without one.
+    last_key: Option<Instant>,
     /// Whether the last placements took a page's old copy out of the terminal ([`Pager::place`]).
     replaced: bool,
     /// The pages as the last placements put them on screen ([`Pager::place`]): where the links'
@@ -2500,12 +2558,49 @@ struct GoingInto {
 /// ([`Pager::file_on`]): which way it went, its tile's place among those the list shows, its name from
 /// the first list, and the files passed over before it.
 struct ToFile {
-    forward: bool,
+    to: To,
     index: usize,
     name: String,
     later: Rc<Later>,
     on_disk: Place,
     skipped: Skipped,
+}
+
+/// Where the reader goes among a list's files: on (`forward`) or back, and into the file at its
+/// `end`, its last screen, or at its start.
+#[derive(Clone, Copy, Debug)]
+struct To {
+    forward: bool,
+    end: bool,
+}
+
+/// What a page key at a file's end does ([`Pager::past`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum AtEnd {
+    /// Nothing: the screen isn't drawn whole yet, or the document is still laid out.
+    Stay,
+    /// The stop: the status line says where the key leads.
+    Stop,
+    /// On into the next file.
+    Go,
+}
+
+/// What a page key at a file's end does, on a screen drawn `whole` (laid out for the window too): it
+/// goes on at once from a file all on `one_screen`; from another, only `stopped` at the stop already,
+/// and `quiet`, after [`PAUSE`] with no key ([`paused`]). A held key repeats faster, so it stays.
+fn at_end(whole: bool, one_screen: bool, stopped: bool, quiet: bool) -> AtEnd {
+    if !whole {
+        AtEnd::Stay
+    } else if one_screen || (stopped && quiet) {
+        AtEnd::Go
+    } else {
+        AtEnd::Stop
+    }
+}
+
+/// Whether a key at `now` comes after [`PAUSE`] with no key since the `last` one.
+fn paused(last: Option<Instant>, now: Instant) -> bool {
+    last.is_none_or(|last| now.saturating_duration_since(last) >= PAUSE)
 }
 
 /// The files of a list that `next-file` or `previous-file` passed over as they did not open: how
@@ -2702,6 +2797,8 @@ impl Pager<'_> {
             self.place(&mut out, size, area_rows, grid);
             self.drop_left(&mut out);
         }
+        let nav = &self.level.nav;
+        self.whole = (ready && !nav.help).then(|| (self.level.id, nav.first(), nav.scroll));
         let labels_sent = self.draw_labels(&mut out, cell, size.cols, area_rows);
         cursor(&mut out, size.rows.saturating_sub(1), 0);
         out.extend_from_slice(b"\x1b[2K");
@@ -3353,12 +3450,86 @@ impl Pager<'_> {
 
     /// `next-file` (`forward`) or `previous-file`, in a file opened from a list: the file after or
     /// before the tile it was opened from, among the tiles the list shows ([`Pager::go_to_file_from`]).
-    fn go_to_file(&mut self, forward: bool, opener: &Opener<'_, '_>) -> Result<(), String> {
+    fn go_to_file(&mut self, forward: bool, end: bool, opener: &Opener<'_, '_>) -> Result<(), String> {
         let Some(from) = self.parents.last().filter(|parent| parent.nav.list).map(|parent| parent.nav.at) else {
             self.level.nav.message = Some(NOT_FROM_A_LIST.into());
             return Ok(());
         };
-        self.go_to_file_from(forward, from, Skipped::default(), opener)
+        self.go_to_file_from(To { forward, end }, from, Skipped::default(), opener)
+    }
+
+    /// A page key at the end of a file opened from a list (`forward`), or at its start: `key`, which
+    /// came `quiet`, after [`PAUSE`] without a key, at the stop if it was `stopped` there. It goes on
+    /// into the list's next file, or its previous one at its last screen, as `next-file` and
+    /// `previous-file` go, past the same files and saying the same ends ([`at_end`]): at once from a
+    /// file all on one screen; from another, once it has stopped there and the key is pressed again.
+    /// Never from a screen not drawn whole, nor from a document not yet laid out for the window.
+    fn past(&mut self, forward: bool, key: Key, stopped: Option<(u64, bool)>, quiet: bool, opener: &Opener<'_, '_>) -> Result<(), String> {
+        let nav = &self.level.nav;
+        let whole = self.whole == Some((self.level.id, nav.first(), nav.scroll)) && self.laid_for_window();
+        let Some((name, next, place)) = self.peek_file(forward) else {
+            // None to go to: what the list's ends say, from a screen the reader has seen.
+            return if whole { self.go_to_file(forward, !forward, opener) } else { Ok(()) };
+        };
+        let stopped = stopped == Some((self.level.id, forward));
+        match at_end(whole, self.level.nav.one_screen(), stopped, quiet) {
+            AtEnd::Stay => {
+                // Not yet seen whole: still at the stop, if it was.
+                if stopped {
+                    self.stop = Some((self.level.id, forward));
+                }
+                Ok(())
+            }
+            AtEnd::Stop => {
+                self.stop = Some((self.level.id, forward));
+                let (tile, count) = place;
+                let end = if forward { "end" } else { "start" };
+                let key = keys::name(key);
+                self.level.nav.message =
+                    Some(format!("{end} of {} · {key}: {} ({}/{count})", printable(&name), printable(&next), tile.saturating_add(1)));
+                Ok(())
+            }
+            AtEnd::Go => self.go_to_file(forward, !forward, opener),
+        }
+    }
+
+    /// The name of the file on screen, and the next file that `next-file` (`forward`) or
+    /// `previous-file` would go to, with its place in the list: its tile in the whole list, and the
+    /// list's count. Past folders and the files known not to open; none past the list's end.
+    fn peek_file(&self, forward: bool) -> Option<(String, String, (usize, usize))> {
+        let parent = self.parents.last().filter(|parent| parent.nav.list)?;
+        let tile_name = |at: usize| parent.nav.pages.get(at).and_then(|tile| Some((*tile, parent.items.get(*tile)?)));
+        let (_, here) = tile_name(parent.nav.at)?;
+        let mut index = parent.nav.at;
+        loop {
+            index = if forward { index.checked_add(1)? } else { index.checked_sub(1)? };
+            let (tile, item) = tile_name(index)?;
+            let opens = match item {
+                Item::Container { .. } => false,
+                Item::File(_) => true,
+                Item::Later { later, .. } => !matches!(later.outcome(), Some(Err(_))),
+            };
+            if opens {
+                return Some((here.name().to_owned(), item.name().to_owned(), (tile, parent.nav.count)));
+            }
+        }
+    }
+
+    /// Whether the document on screen is laid out for the window: no relayout under way, and none
+    /// wanted that hasn't failed already ([`Pager::relayout`]). A list's tile opened for its tile
+    /// alone ([`Source::tile`]), or a document laid out for a list's preview, isn't yet.
+    fn laid_for_window(&self) -> bool {
+        if self.relayout.is_under_way() {
+            return false;
+        }
+        if self.level.nav.list || self.level.nav.picked {
+            return true;
+        }
+        let (laid, laid_room) = self.level.source.laid_at();
+        let tile = self.level.source.tile();
+        let wanted =
+            relayout::wanted(&self.settings.declared, &self.level.nav.has, self.settings.values.get(), laid, self.room_for(), laid_room, tile);
+        wanted.is_none_or(|wanted| self.relayout.refused(&wanted))
     }
 
     /// On from the tile at `from` among those the list shows, `forward` or back, past its folders and
@@ -3366,7 +3537,8 @@ impl Pager<'_> {
     /// if it changed on disk, as Enter opens it; or waiting for one still opening, over the file on
     /// screen ([`Pager::file_on`]). Past the end of the list, the reader stays where they are, and the
     /// status line says what was skipped, and `last file` or `first file`.
-    fn go_to_file_from(&mut self, forward: bool, from: usize, mut skipped: Skipped, opener: &Opener<'_, '_>) -> Result<(), String> {
+    fn go_to_file_from(&mut self, to: To, from: usize, mut skipped: Skipped, opener: &Opener<'_, '_>) -> Result<(), String> {
+        let To { forward, end } = to;
         let mut index = from;
         loop {
             let next = if forward { index.checked_add(1) } else { index.checked_sub(1) };
@@ -3382,13 +3554,13 @@ impl Pager<'_> {
             let again = opener.again(&item);
             match again.unwrap_or(item) {
                 Item::Container { .. } => {}
-                Item::File(pages) => return self.go_into_file(at, Shown::file(Pages { name, ..pages }), &skipped),
+                Item::File(pages) => return self.go_into_file(at, Shown::file(Pages { name, ..pages }), &skipped, end),
                 Item::Later { later, on_disk, .. } => match later.outcome() {
-                    Some(Ok(source)) => return self.go_into_file(at, Shown::file(Pages::all(source, name, on_disk)), &skipped),
+                    Some(Ok(source)) => return self.go_into_file(at, Shown::file(Pages::all(source, name, on_disk)), &skipped, end),
                     Some(Err(why)) => skipped.add(name, why),
                     None => {
                         let said = format!("opening {name}…");
-                        self.to_file = Some(ToFile { forward, index: at, name, later, on_disk, skipped });
+                        self.to_file = Some(ToFile { to, index: at, name, later, on_disk, skipped });
                         return self.say(said);
                     }
                 },
@@ -3399,8 +3571,9 @@ impl Pager<'_> {
     /// Show `shown`, the file of the tile at `index` among those the list shows, in place of the file
     /// on screen: back to the list, that tile chosen there, and into it, with no draw between, as Esc
     /// and Enter would. The next file says what the left file's copy said, if it was still running,
-    /// and the files `skipped`. Its keys aren't reminded of: the reader has pressed some.
-    fn go_into_file(&mut self, index: usize, shown: Shown, skipped: &Skipped) -> Result<(), String> {
+    /// and the files `skipped`. Its keys aren't reminded of: the reader has pressed some. At its `end`,
+    /// it shows its last screen, scrolled to the bottom.
+    fn go_into_file(&mut self, index: usize, shown: Shown, skipped: &Skipped, end: bool) -> Result<(), String> {
         if let Some(parent) = self.parents.last_mut() {
             parent.nav.message = None;
         }
@@ -3409,6 +3582,11 @@ impl Pager<'_> {
         self.level.nav.select(index);
         let mut level = Level::new(self.levels, shown, Zoom::Auto, true, self.settings.clone(), self.room);
         level.nav.hint = false;
+        if end {
+            level.nav.at = level.nav.pages.len().saturating_sub(1);
+            level.nav.scroll = u16::MAX;
+            level.nav.from_end = true;
+        }
         let said: Vec<String> = [skipped.said(), copied].into_iter().flatten().collect();
         level.nav.message = (!said.is_empty()).then(|| said.join(" · "));
         self.enter(level);
@@ -3426,12 +3604,12 @@ impl Pager<'_> {
             }
             return self.say(said).map(|()| false);
         };
-        let Some(ToFile { forward, index, name, on_disk, mut skipped, .. }) = self.to_file.take() else { return Ok(false) };
+        let Some(ToFile { to, index, name, on_disk, mut skipped, .. }) = self.to_file.take() else { return Ok(false) };
         match outcome {
-            Ok(source) => self.go_into_file(index, Shown::file(Pages::all(source, name, on_disk)), &skipped)?,
+            Ok(source) => self.go_into_file(index, Shown::file(Pages::all(source, name, on_disk)), &skipped, to.end)?,
             Err(why) => {
                 skipped.add(name, why);
-                self.go_to_file_from(forward, index, skipped, opener)?;
+                self.go_to_file_from(to, index, skipped, opener)?;
             }
         }
         Ok(true)
@@ -4011,6 +4189,13 @@ impl Pager<'_> {
         level.nav.in_list = self.level.nav.in_list;
         let last = level.nav.pages.len().saturating_sub(1);
         match place {
+            // Gone into from its end, and no key since: its last screen, at the bottom, whatever the
+            // first layout's end was.
+            _ if self.level.nav.from_end => {
+                level.nav.at = last;
+                level.nav.scroll = u16::MAX;
+                level.nav.from_end = true;
+            }
             Some((page, y)) => {
                 level.nav.at = page.min(last);
                 let height = level.source.size(page).map_or(0.0, |(_, h)| h);
@@ -5717,6 +5902,82 @@ mod tests {
         skipped.add("b.pdf".into(), "empty".into());
         skipped.add("trip/c.pdf".into(), "gone".into());
         assert_eq!(skipped.said().as_deref(), Some("skipped 3 files, the last trip/c.pdf: gone"));
+    }
+
+    /// In a file opened from a list, the keys that turn pages ask to go past its end on its last
+    /// screen, once nothing is left to scroll (`screen-down`), or at once (`next`, `next-page`); and
+    /// past its start on its first. The keys that scroll, `go-to` and `last` never do; nor does any
+    /// with a search kept, with `--at-file-end stay`, or in a file that no list opened.
+    #[test]
+    fn at_file_end_the_page_keys_go_past_a_files_end_and_its_start() {
+        let listed = |at, visible, rows| Nav { nested: true, in_list: Some((4, 12)), ..reader(at, 3, visible, rows) };
+        let ch = Key::Char;
+        let mut nav = listed(1, 40, 40);
+        assert_eq!((press(&mut nav, &[ch(' ')]), page(&nav)), (Step::Continue, 2), "not yet at the end");
+        for key in [ch(' '), Key::PageDown, ch('d'), ch('n'), Key::Right] {
+            assert_eq!(press(&mut listed(2, 40, 40), &[key]), Step::Past(true), "{key:?}");
+        }
+        for key in [ch('b'), Key::PageUp, ch('u'), ch('p'), Key::Left] {
+            assert_eq!(press(&mut listed(0, 40, 40), &[key]), Step::Past(false), "{key:?}");
+        }
+        for (at, key) in [(2, ch('j')), (2, Key::Down), (2, Key::Enter), (2, ch('G')), (0, ch('k')), (0, Key::Up), (0, ch('g'))] {
+            assert_eq!(press(&mut listed(at, 40, 40), &[key]), Step::Continue, "{key:?}");
+        }
+        // A tall last page: Space scrolls it to its bottom first; `n` leaves at once.
+        let mut nav = listed(2, 30, 100);
+        assert_eq!(press(&mut nav, &[ch(' '), ch(' ')]), Step::Continue);
+        nav.shown(30, 100);
+        assert_eq!((nav.scroll, press(&mut nav, &[ch(' ')])), (60, Step::Continue));
+        nav.shown(30, 100);
+        assert_eq!((nav.scroll, press(&mut nav, &[ch(' ')])), (70, Step::Past(true)));
+        assert_eq!(press(&mut listed(2, 30, 100), &[ch('n')]), Step::Past(true));
+        // A tall first page scrolled down: `b` scrolls back up first; `p` leaves at once.
+        let mut nav = listed(0, 30, 100);
+        nav.scroll = 20;
+        assert_eq!((press(&mut nav, &[ch('b')]), nav.scroll), (Step::Continue, 0));
+        nav.scroll = 20;
+        assert_eq!(press(&mut nav, &[ch('p')]), Step::Past(false));
+        // A search kept: `n` goes to the next match, and no key leaves.
+        let mut nav = listed(2, 40, 40);
+        nav.search = Some(Search::new(Box::new(search::tests::Fake::of(&["text"])), &nav.pages, nav.count));
+        assert!(![ch(' '), ch('n'), Key::Right].iter().any(|key| press(&mut nav, &[*key]) == Step::Past(true)));
+        // `--at-file-end stay`, and a file given alone or that a link led to.
+        let nav = listed(2, 40, 40);
+        nav.settings.stay_at_end.set(true);
+        assert_eq!(press(&mut { nav }, &[ch(' ')]), Step::Continue);
+        for mut nav in [reader(2, 3, 40, 40), Nav { nested: true, ..reader(2, 3, 40, 40) }] {
+            assert_eq!(press(&mut nav, &[ch(' ')]), Step::Continue);
+        }
+    }
+
+    /// A page key at a file's end goes on at once from a file all on one screen. From another, it
+    /// stops there first, and goes on only from the stop, after a pause with no key: a held key,
+    /// repeating faster, stays at the stop until it is let go and pressed again. From a screen not
+    /// drawn whole, nothing.
+    #[test]
+    fn at_file_end_a_key_goes_on_from_one_screen_at_once_and_from_another_after_the_stop_and_a_pause() {
+        assert!(reader(0, 1, 40, 40).one_screen());
+        assert!(!reader(0, 3, 40, 40).one_screen(), "three screens");
+        assert!(!reader(0, 1, 30, 100).one_screen(), "a page to scroll");
+        let t = Instant::now();
+        assert!(paused(None, t));
+        assert!(!paused(Some(t), t + PAUSE - Duration::from_millis(1)));
+        assert!(paused(Some(t), t + PAUSE));
+        assert_eq!(at_end(false, true, true, true), AtEnd::Stay, "not drawn whole");
+        assert_eq!(at_end(true, true, false, false), AtEnd::Go, "one screen");
+        assert_eq!(at_end(true, false, false, true), AtEnd::Stop, "the first key at the end");
+        assert_eq!(at_end(true, false, true, true), AtEnd::Go, "at the stop, after a pause");
+        // A key held: every 30 ms, it stays at the stop, however long.
+        let (mut last, mut stopped) = (Some(t), false);
+        for repeat in 1..=50 {
+            let now = t + Duration::from_millis(30 * repeat);
+            let did = at_end(true, false, stopped, paused(last, now));
+            assert_eq!(did, AtEnd::Stop, "repeat {repeat}");
+            (last, stopped) = (Some(now), did == AtEnd::Stop);
+        }
+        // Let go, and pressed again.
+        let now = t + Duration::from_millis(30 * 50) + PAUSE;
+        assert_eq!(at_end(true, false, stopped, paused(last, now)), AtEnd::Go);
     }
 
     #[test]

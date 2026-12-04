@@ -40,6 +40,8 @@ clv --password PW secret.pdf
 | `--tile-width auto` | a list's tiles up to four to a row, or as `--per-row` says (the default) |
 | `--zoom` | `--per-row`'s old name, with the same values: still taken, with a warning, and to go in a later release. Not with `--per-row` |
 | `--auto-reload` | reload a file or a list by itself when it changes on disk, once the writes pause ([The status line](#the-status-line)); `R` turns it on and off |
+| `--at-file-end next` | in a file opened from a list, the keys that turn pages go on into the list's next file at the file's end, and into its previous one at its start ([Several files](#several-files)) (the default) |
+| `--at-file-end stay` | those keys stay at a file's end and at its start, as in a file given alone |
 | `--pager` | always page, even through a single page |
 | `--no-pager` | never page: print the pages and exit |
 | `--theme auto` | [Markdown and HTML](#documents), a [book](#books), an [Org document](#org-documents), and a [Mermaid diagram](#mermaid-diagrams) shown by itself, light on dark on a terminal with a dark background, dark on light otherwise (the default); taken whatever the files, and doing nothing to the rest. With documents or Mermaid diagrams, which `--help` lists it under, each in its words |
@@ -162,7 +164,7 @@ name without the dashes: `--per-row` is `per-row`. The value has one of these fo
 - A flag is a boolean: `recurse = true`. A flag set to `false` turns the flag off.
 
 A config may set `per-row`, `tile-width`, `compression`, `protocol`, `recurse`, `auto-reload`,
-`pager`, `no-pager`, and the options that `--help` lists under a kind of file: `theme`, `width`, `font`, `margin` and `fences`.
+`at-file-end`, `pager`, `no-pager`, and the options that `--help` lists under a kind of file: `theme`, `width`, `font`, `margin` and `fences`.
 A config may not set these:
 
 | Option | Why not |
@@ -427,6 +429,11 @@ In a file's pages:
 A Markdown or HTML page is as tall as the window ([Documents](#documents)), so it has nothing to
 scroll: `j`, `k` and `enter` turn its pages as `n` and `p` do.
 
+In a file opened from a list, the keys that turn a screen or a page go on into the list's next file
+at the file's end: `space`, `pagedown`, `d`, `ctrl-v`, `n` and `→`. At the file's start, `b`,
+`pageup`, `u`, `alt-v`, `p` and `←` go back into the previous file
+([Several files](#several-files)). `--at-file-end stay` turns that off.
+
 In a list:
 
 | Keys | Action |
@@ -636,6 +643,28 @@ says `opening notes.md…`, and Esc or Backspace stops the wait. At the last fil
 `last file`; at the first, `H` says `first file`. They do not go round to the other end, nor into a
 folder. In a file given alone, or one that a link led to, they say `not opened from a list`. A
 number typed before them is dropped.
+
+The keys that turn a page go on into the next file too, at the end of a file opened from a list.
+`space` goes on from the bottom of the last screen of pages. `n` and `→` go on from the last screen,
+as they do not scroll. At the file's start, `b`, `p` and `←` go back into the previous file, which
+shows its last screen, at its bottom. They go to the file that `L` or `H` goes to, and say the same
+`last file` and `first file`. The keys that scroll (`j`, `k`, `enter`, `↓`, `↑`) never leave a file,
+nor do `g` and `G`. With a search kept, no key leaves a file this way: Esc clears the search first.
+
+A file all on one screen, such as a picture, is left at once. So a held `space` shows the pictures of
+a list one after another. A file that you moved through stops at its end first. The status line says
+`end of report.pdf · space: notes.pdf (5/12)`: the key, the file that it goes to, and that file's
+place in the list. At the start, it says `start of report.pdf · b: a.png (3/12)`. Let the key go and
+press it again to go on. A held key stays at the stop, since `clv` goes on only after 400 ms with no
+key ([ADR-0048](adr/0048-page-keys-go-on-into-the-next-file-past-a-stop.md)). Any other key ends
+the stop.
+
+A key leaves a file only once its screen is drawn whole, so keys typed ahead never pass a file that
+you did not see. Some files first show a layout made for the list: a Markdown, HTML, Word or Org
+document, and a PDF or a book opened for its tile alone. `clv` does not leave one until it is laid
+out for the window. `--at-file-end stay`, or
+`at-file-end = "stay"` in the config, keeps the keys at a file's end and start, as in a file given
+alone.
 
 A list's tiles are all the same size, square in pixels, so moving through it moves nothing else:
 up to four to a row until you zoom (fewer when there are fewer), as many rows as fit. The screen

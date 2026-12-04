@@ -4315,6 +4315,113 @@ fn file_place_is_said_after_the_page_and_kept_through_a_reload() {
     std::fs::remove_dir_all(dir.parent().unwrap()).unwrap();
 }
 
+/// In a file opened from a list, Space at the end goes on into the next file: at once from a picture
+/// on one screen; from a PDF of three pages, once it has stopped at the end, said, and Space comes
+/// again after a pause. Spaces that come together, as a held key's do, stay at the stop. At the
+/// last file, Space says so. `b` at the start of a file goes back into the previous one at its end,
+/// laid out whole. With `--at-file-end stay`, Space at the end does nothing.
+#[cfg(feature = "image")]
+#[test]
+fn at_file_end_space_goes_on_into_the_next_file_past_a_stop() {
+    if !pty_works() {
+        return;
+    }
+    let dir = crate::view::tmp("at-file-end", "list");
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    save(&dir.join("a.png"), 800, 600);
+    std::fs::write(dir.join("b.pdf"), crate::fixtures::letter("Second", 3)).unwrap();
+    save(&dir.join("c.png"), 400, 300);
+    // Seen whole: placed, with every page ready.
+    let file = |view: &Session, what: &str, name: &str, place: &str| {
+        view.wait_until(what, |t| {
+            let bar = last_bar(t);
+            bar.starts_with(&format!(" {name} ")) && bar.contains(&format!(" {place} ")) && !bar.contains('…')
+        });
+    };
+    let mut view = Session::start(&dir, &["--protocol", "kitty"], 100, 60);
+    view.wait_until("the list", |t| bar(t).contains(" a.png ") && drawn(t, "1/3"));
+    view.press("\r");
+    file(&view, "a", "a.png", "page 1/1 · file 1/3");
+    view.press(" ");
+    file(&view, "b, from a on one screen", "b.pdf", "page 1/3 · file 2/3");
+    view.press(" ");
+    file(&view, "b's second page", "b.pdf", "page 2/3");
+    view.press(" ");
+    file(&view, "b's last page", "b.pdf", "page 3/3");
+    view.press(" ");
+    view.wait_until("the stop", |t| last_bar(t).contains(" end of b.pdf · space: c.png (3/3) "));
+    let from = view.text().len();
+    // Held: the spaces come together, none after a pause.
+    view.press("   ");
+    view.wait_until("still at the stop", |t| t[from..].matches(" end of b.pdf · space: c.png (3/3) ").count() >= 1);
+    std::thread::sleep(Duration::from_millis(300));
+    assert!(last_bar(&view.text()).starts_with(" b.pdf "), "{:?}", last_bar(&view.text()));
+    // Let go, and pressed again.
+    std::thread::sleep(Duration::from_millis(500));
+    view.press(" ");
+    file(&view, "c, after the stop", "c.png", "page 1/1 · file 3/3");
+    view.press(" ");
+    view.wait_until("the last file", |t| last_bar(t).starts_with(" c.png last file "));
+    view.press("b");
+    file(&view, "b at its end", "b.pdf", "page 3/3 · file 2/3");
+    view.press("q");
+    assert!(view.finish().success());
+
+    let mut view = Session::start(&dir, &["--protocol", "kitty", "--at-file-end", "stay"], 100, 60);
+    view.wait_until("the list", |t| bar(t).contains(" a.png ") && drawn(t, "1/3"));
+    view.press("\x1b[C\r");
+    file(&view, "b", "b.pdf", "page 1/3 · file 2/3");
+    view.press("G");
+    file(&view, "b's last page", "b.pdf", "page 3/3");
+    let from = view.text().len();
+    view.press(" ");
+    std::thread::sleep(Duration::from_millis(500));
+    view.press(" ");
+    std::thread::sleep(Duration::from_millis(500));
+    let text = view.text();
+    assert!(last_bar(&text).starts_with(" b.pdf ") && !text[from..].contains("end of"), "{:?}", last_bar(&text));
+    view.press("q");
+    assert!(view.finish().success());
+    std::fs::remove_dir_all(dir.parent().unwrap()).unwrap();
+}
+
+/// `b` at the start of a file goes back into a Markdown document at the end of its layout for the
+/// window, not at the end of its layout for the list's preview, which is taller than this window;
+/// and Space there stops at that end.
+#[cfg(all(feature = "word", feature = "image"))]
+#[test]
+fn at_file_end_b_goes_back_into_a_document_at_the_end_of_its_layout_for_the_window() {
+    if !pty_works() {
+        return;
+    }
+    let dir = crate::view::tmp("at-file-end-md", "list");
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    long_markdown("at-file-end-md", "list/a.md");
+    save(&dir.join("b.png"), 800, 600);
+    let mut view = Session::start(&dir, &["--protocol", "kitty"], 100, 25);
+    view.wait_until("the list", |t| bar(t).contains(" a.md ") && drawn(t, "1/2"));
+    view.press("\x1b[C\r");
+    view.wait_until("b", |t| last_bar(t).starts_with(" b.png ") && last_bar(t).contains(" file 2/2 ") && !last_bar(t).contains('…'));
+    view.press("b");
+    let at_its_end = |t: &str| {
+        let bar = last_bar(t);
+        let place = bar.split_once(" page ").and_then(|(_, rest)| rest.split_once(' ')).map(|(place, _)| place.to_owned());
+        let place = place.and_then(|place| place.split_once('/').map(|(at, of)| (at.to_owned(), of.to_owned())));
+        bar.starts_with(" a.md ") && !bar.contains('…') && place.is_some_and(|(at, of)| at == of)
+    };
+    view.wait_until("a at its end", at_its_end);
+    // Laid out for the window by now, and still at its end.
+    std::thread::sleep(Duration::from_millis(500));
+    assert!(at_its_end(&view.text()), "{:?}", last_bar(&view.text()));
+    view.press(" ");
+    view.wait_until("the stop", |t| last_bar(t).contains(" end of a.md · space: b.png (2/2) "));
+    view.press("q");
+    assert!(view.finish().success());
+    std::fs::remove_dir_all(dir.parent().unwrap()).unwrap();
+}
+
 /// After `L`, the file left stays on screen until the next file's first screen is placed: none of
 /// its images is deleted or hidden before then, and each goes in the draw that places the next file.
 #[test]

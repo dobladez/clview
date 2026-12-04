@@ -107,3 +107,55 @@ the tmux tests among them.
 
 **Gates:** pass. **Manual check left for the owner** (Task 3's *Verify*, in kitty), with the
 measurement above.
+
+## Task 4: The page keys on into the next file, and `--at-file-end`
+
+**A change from the Approach:** `Nav::forward`, `Nav::back` and `Nav::go` stay as they were. A
+predicate, `Nav::leaves`, says before them whether the key is at the file's end or its start, by
+the conditions the Approach gives. It returns `Step::Past`, and the moves are never run there. The
+result is the same, and the moves keep one job.
+
+- The option is `--at-file-end next|stay`, read in `asked` into `Asked::next_at_end`, handed to
+  `pager::run`, and kept as `Settings::stay_at_end`, which `Nav` reads. The config's template writes
+  `# at-file-end = "next"`, and `--print-config` prints `at-file-end = "stay"` when it is given.
+- `Pager::whole` is the screen that the last draw placed with every page ready: the level,
+  `Nav::first` and `Nav::scroll`. It is `None` while `?` shows.
+- `Pager::past` decides with `at_end`, a function of four flags, and `paused`, a function of the
+  time. Both are unit-tested with the time passed in.
+- `Pager::peek_file` names the next file for the stop's message. It calls `Later::outcome`, which
+  starts opening that file: the stop opens the next file early, which the key then finds ready.
+- With no next file, the page key says `last file` or `first file` through `Pager::go_to_file`,
+  from a screen drawn whole.
+- `To { forward, end }` carries the direction and the end through `ToFile`, so a page key that waits
+  for a file still opening goes into it at its end too. `L` and `H` go in at the start.
+
+**No test needed `--at-file-end stay`.** The whole suite passed with `next` as the default: no
+test on a pseudo-terminal presses a page key at the end of a file opened from a list.
+
+**A surprise:** the PDF case does not reach `Pager::replace_with`. A small PDF in a list opens
+whole ([ADR-0042](../adr/0042-a-pdfs-tile-is-the-file-itself-measured-by-hayro.md)), so `b` into
+it goes to its last page without a relayout. The test of `Nav::from_end` through a relayout is a
+Markdown document in a window shorter than the list's preview:
+`at_file_end_b_goes_back_into_a_document_at_the_end_of_its_layout_for_the_window`.
+
+**Not tested on a pseudo-terminal:** `Pager::laid_for_window`. A short document laid out fast
+leaves no time to press a key between its first layout and the next. Taking the check out passed
+the tests. Task 4's manual check (`e.md`, which must stop at its end and not at its preview's)
+covers it.
+
+**The ADR** is [ADR-0048](../adr/0048-page-keys-go-on-into-the-next-file-past-a-stop.md). It
+records an edge the spec did not name: a key held from the stop itself goes on after the terminal's
+first repeat delay, when that delay is longer than `PAUSE`. On this Mac the delay is 225 ms.
+
+**Tests seen failing:**
+
+- `at_file_end_the_page_keys_go_past_a_files_end_and_its_start`, with `Nav::leaves` always false.
+- `at_file_end_a_key_goes_on_from_one_screen_at_once_and_from_another_after_the_stop_and_a_pause`,
+  with `at_end` going on from the stop without the pause.
+- `at_file_end_space_goes_on_into_the_next_file_past_a_stop`, with `Nav::leaves` always false
+  (`b` never left), and without the pause (`still at the stop` never happened).
+- `at_file_end_b_goes_back_into_a_document_at_the_end_of_its_layout_for_the_window`, with
+  `Pager::replace_with` anchoring as before.
+
+**Gates:** pass. **Manual checks left for the owner** (Task 4's *Verify*, in kitty, with a held
+key, and inside tmux).

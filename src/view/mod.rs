@@ -78,6 +78,15 @@ const OPTIONS: &[OptionSpec] = &[
         config: Settable::Yes,
     },
     flag(AUTO_RELOAD, "reload a file or a list by itself when it changes on disk"),
+    OptionSpec {
+        name: AT_FILE_END,
+        short: None,
+        value: Some("next|stay"),
+        help: "in a file opened from a list, the keys that turn pages go on into the next file, or stay",
+        alias: None,
+        shape: Shape::Value { named: &[NEXT, STAY], numbers: None },
+        config: Settable::Yes,
+    },
     flag(PAGER, "always page, even through one page"),
     flag(NO_PAGER, "never page: print the pages and exit"),
     OptionSpec {
@@ -129,6 +138,10 @@ const fn flag(name: &'static str, help: &'static str) -> OptionSpec {
 /// The viewer's options that the code asks for by name.
 pub(super) const PAGER: &str = "--pager";
 const AUTO_RELOAD: &str = "--auto-reload";
+const AT_FILE_END: &str = "--at-file-end";
+/// The values of `--at-file-end`: `next` first, the default the config's template writes.
+const NEXT: &str = "next";
+const STAY: &str = "stay";
 pub(super) const NO_PAGER: &str = "--no-pager";
 const COMPRESSION: &str = "--compression";
 const PROTOCOL: &str = "--protocol";
@@ -545,6 +558,9 @@ struct Asked {
     tiles: Zoom,
     protocol: Protocol,
     compression: Compression,
+    /// Whether the keys that turn pages go on into a list's next file at a file's end
+    /// (`--at-file-end next`), or stay (`stay`).
+    next_at_end: bool,
     /// Where each setting starts.
     starts: Vec<(&'static Setting, Start)>,
     /// The pages `--pages` picks, if given.
@@ -560,13 +576,14 @@ fn asked(options: &Parsed<'_>, catalog: &Catalog, settings: &[&'static Setting])
     let zoom = zoom_given(options, catalog)?;
     let tiles = tiles_given(options, catalog, zoom)?;
     let (protocol, compression) = (Protocol::named(named(PROTOCOL)?), Compression::named(named(COMPRESSION)?));
+    let next_at_end = named(AT_FILE_END)? != STAY;
     let starts = starts(settings, options, catalog)?;
     let pages = match given(options, catalog, "--pages")? {
         Some(Arg::Pages(pages)) => Some(pages),
         _ => None,
     };
     let paging = Paging::from_flags(options.has(PAGER), options.has(NO_PAGER))?;
-    Ok(Asked { zoom, tiles, protocol, compression, starts, pages, paging })
+    Ok(Asked { zoom, tiles, protocol, compression, next_at_end, starts, pages, paging })
 }
 
 /// The width that wins over a count to a row, and the width that yields to one, of what `asked`.
@@ -792,9 +809,9 @@ pub(crate) fn wrong_template(backends: &[&dyn Backend]) -> Vec<String> {
     }
     // The options: what they resolve to, read as `view` reads them.
     let resolved = |options: &Parsed<'_>| -> Result<String, String> {
-        let Asked { zoom, tiles, protocol, compression, starts, pages, paging } = asked(options, &catalog, &settings)?;
+        let Asked { zoom, tiles, protocol, compression, next_at_end, starts, pages, paging } = asked(options, &catalog, &settings)?;
         let starts: Vec<(&str, Start)> = starts.into_iter().map(|(setting, start)| (setting.name, start)).collect();
-        Ok(format!("{:?}", (zoom, tiles, protocol, compression, starts, pages, paging, options.has("--recurse"))))
+        Ok(format!("{:?}", (zoom, tiles, protocol, compression, next_at_end, starts, pages, paging, options.has("--recurse"))))
     };
     let none = Parsed::default();
     match configured(Parsed::default(), &config) {
@@ -1100,7 +1117,7 @@ fn view(args: &[String], backends: &'static [&'static dyn Backend]) -> Result<()
     let paths = file_args(&options)?;
     let asked = asked(&options, &catalog, &settings)?;
     let (width, yields) = widths(&asked, &options);
-    let Asked { zoom, tiles, protocol, compression, starts, pages: given, paging } = asked;
+    let Asked { zoom, tiles, protocol, compression, next_at_end, starts, pages: given, paging } = asked;
     let tty = Tty::open().ok();
     let inside_tmux = tmux::inside();
     let client = inside_tmux.then(tmux::client);
@@ -1214,7 +1231,7 @@ fn view(args: &[String], backends: &'static [&'static dyn Backend]) -> Result<()
     if paging {
         let tty = tty.as_ref().ok_or("--pager needs a terminal to read keys from")?;
         let said = said.or_else(|| instead.is_some().then(|| TEXT_INSTEAD_SHORT.to_owned()));
-        let (later, saved) = pager::run(tty, shown, said, &terminal, zoom, first_id, &opener, first, keymaps, options.has(AUTO_RELOAD))?;
+        let (later, saved) = pager::run(tty, shown, said, &terminal, zoom, first_id, &opener, first, keymaps, options.has(AUTO_RELOAD), next_at_end)?;
         // Said once the screen is back: what the directories gone into left out.
         warn(&later, &[]);
         // The pager quit, as the reader asked: what they set in it is saved.

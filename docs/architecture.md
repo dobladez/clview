@@ -1091,6 +1091,30 @@ count against the budget, and `make_room` may evict them meanwhile. A late answe
 is missing asks for nothing again (`Pager::missing`), and `Pager::receive` takes no render for a
 level gone, since its requests were dropped with it.
 
+The keys that turn pages go on into the next file at a file's end (`--at-file-end`,
+[ADR-0048](adr/0048-page-keys-go-on-into-the-next-file-past-a-stop.md)). `Nav` decides where the
+end is, and `Pager` decides whether to leave, since `Nav` has no clock:
+
+- `Nav::leaves` gives `Step::Past` for `screen-down`, `next` and `next-page` on the last screen of
+  pages, and for `screen-up`, `previous` and `previous-page` on the first. For the two that scroll,
+  nothing must be left to scroll: `scroll >= max_scroll`, since `Nav::back` sets `scroll` to
+  `u16::MAX` until a draw takes it back. Only in a file from a list (`Nav::in_list`), with no
+  search kept, and without `Settings::stay_at_end`.
+- `draw` notes the screen it placed with every page ready (`Pager::whole`): the level, `Nav::first`
+  and `Nav::scroll`. `Pager::past` acts only where those are the level and the place now, and where
+  `Pager::laid_for_window` says that no relayout is under way or wanted (`relayout::wanted`, unless
+  `Relayout::refused`). `Pager::ready` alone isn't enough: it is the last draw's, of any level.
+- `at_end` decides: at once from a file on one screen (`Nav::one_screen`), and otherwise a stop
+  first (`Pager::stop`, said on the status line), then on from the stop only when the key is
+  `paused`. That is `PAUSE`, 400 ms, since the last key (`Pager::last_key`). The run loop notes the
+  time of each key, but not of `Key::Missing`, `Key::Clipboard` or `Key::Copied`. Any other key ends
+  the stop.
+- `Pager::peek_file` names the file that the key leads to, past folders and files known not to open.
+  With none, `Pager::go_to_file` says `last file` or `first file`.
+- Back into the previous file, `Pager::go_into_file` puts it at its last screen, scrolled to the
+  bottom, and sets `Nav::from_end`. `Pager::replace_with` keeps that through the first relayout,
+  rather than anchor on the end of the list's layout, until a key clears it (`Nav::run`).
+
 A container is listed when it is gone into, by the `Opener` `mod.rs` hands the pager, without
 stopping the pager: first `Container::ready`, for a container that has to read itself before it
 lists (a compressed tar, read through on a thread of its own), then its files opened a few at a time
