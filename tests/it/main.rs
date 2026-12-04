@@ -3,6 +3,7 @@
 #![cfg(feature = "pdf")]
 
 mod bin;
+mod deckcraft;
 mod epub;
 mod fixtures;
 mod gridcraft;

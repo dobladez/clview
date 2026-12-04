@@ -11,7 +11,7 @@ How to build, test and release clview, and the rules its code keeps. How it work
 cargo install --path .      # installs `clv`
 ```
 
-It takes Rust 1.95 or later, the `rust-version`. All ten features are on by default;
+It takes Rust 1.95 or later, the `rust-version`. All twelve features are on by default;
 `cargo build --no-default-features --features image` builds the viewer with images alone, and
 `--no-default-features` alone without any backend.
 [Backends](docs/architecture.md#backends) lists the features.
@@ -31,14 +31,32 @@ again with `docs/adr/0027-measure/`, its `rev`s moved with these.
 
 The Word backend's wordcraft comes from git the same way, every `rev` of its crates at one commit;
 it needs no patches, since clv builds its readers, layout and renderer but not its engine, whose
-PDF export does. No crate wordcraft patches may be built here, since its patches don't reach us:
-`tests/it/wordcraft.rs` fails if the crates disagree, or if such a crate comes to be built. Only
+PDF export does. No crate wordcraft patches may be built for wordcraft, since its patches don't
+reach us: `tests/it/wordcraft.rs` fails if the crates disagree, or if such a crate comes to be
+built for it. Another backend's library may bring one for itself: deckcraft brings `emath`,
+`ecolor` and `epaint_default_fonts`, which wordcraft and gridcraft patch too. Only
 `src/source/wordcraft.rs` and its tests name wordcraft. It stays at `bbe3547` for now: past that, hyphenation
 takes a checkout at build time ([ADR-0018](docs/adr/0018-wordcraft-stays-before-its-proofing-needs-a-checkout-to-build.md)), and those tests fail without it.
 
 The spreadsheet backend's gridcraft likewise, from `tests/it/gridcraft.rs` and
 `src/source/gridcraft.rs`; it reaches the PDF backend only by asking which backend opens the PDF
 it prints, never by name.
+
+The presentation backend's deckcraft comes from git the same way, every `rev` of its crates at one
+commit. deckcraft brings craft-libs from git, at the one commit that deckcraft names. clv builds
+deckcraft's readers, renderer and count of animations, but not its app, nor its PDF export, which
+need its patches. Of the crates deckcraft patches to its fork of egui, clv builds three from
+crates.io at 0.37.0: `epaint_default_fonts`, `emath` and `ecolor`. Their sources are the fork's, but
+for the fonts crate's code for wasm
+([ADR-0047](docs/adr/0047-presentations-drawn-by-deckcraft-in-a-worker-process.md)).
+`tests/it/deckcraft.rs` fails if a deckcraft crate is at another commit, if craft-libs comes from
+more than one, or if any other crate that deckcraft patches comes to be built. craft-libs asks for
+ICU `~2.3`, so `Cargo.lock` holds `icu_locale_core` 2.3.0 and `icu_provider` 2.3.1, not 2.4.0:
+move them back once craft-libs moves past `~2.3`. Only `src/source/deckcraft.rs` and its tests name
+deckcraft. The caps of the worker it runs in rest on what the costliest presentations cost at the
+pin: when it moves, measure them again with `docs/adr/0047-measure/` (`measure read` over real
+presentations, and `measure gen` for the hostile ones the ADR lists). Then run
+`tests/it/deckcraft.rs`, whose hostile presentations must still pass a cap.
 
 The Mermaid backend's merman comes from crates.io, pinned to one version (`=`) in `Cargo.toml`,
 without its default features: not ELK's layout (EPL-2.0), nor what reads the system's fonts or
@@ -148,7 +166,8 @@ own test, whichever does the work.
   checks it) and `Cargo.toml`; merman only in `src/source/mermaid.rs`, `tests/it/mermaid.rs` (which checks it)
   and `Cargo.toml`; rbook only in `src/source/epub.rs`, `tests/it/epub.rs` (which checks it) and
   `Cargo.toml`; orgize only in `src/source/org.rs`, `tests/it/org.rs` (which checks it) and
-  `Cargo.toml`; the allocator that caps a worker process's heap (cap) only in
+  `Cargo.toml`; deckcraft (and its craft-libs) only in `src/source/deckcraft.rs`,
+  `tests/it/deckcraft.rs` (which checks it) and `Cargo.toml`; the allocator that caps a worker process's heap (cap) only in
   `src/source/worker.rs`, `tests/it/view.rs` (which checks it) and `Cargo.toml`.
 - **A backend brings its own render threads**, honouring `Pool`'s contract: `set_queue` replaces the
   work wanted, a result arrives only while its request is listed, `try_recv` never blocks. A backend
@@ -390,6 +409,20 @@ CodeQL's default setup scans the Rust and the workflows.
   hides, places and every link form, the two workarounds and their canaries, a depth past which
   it writes text), the worker's failures said, its cache, and a property test that no Org text
   panics it, are unit-tested in `src/source/org.rs`, the worker's code run on a thread.
+
+- **`tests/it/deckcraft.rs`**: presentations through the viewer, written by the tests with
+  deckcraft's own exporter: a page for each slide at its size, its text drawn; which files are
+  presentations (every name of the pptx group with its own content type, in upper case, a pptx
+  named `.docx`, a Word document, an epub and an OpenDocument presentation named `.pptx`, a
+  pptx whose first part is a stored PDF; `tests/data/old-talk.pps` under each 97-2003 name, and not
+  through a pipe); a compound file named `.pptx`, protected or not; one that deckcraft refuses or
+  that has no slides, by itself and as a list's tile; a list of them; through a pipe, in a zip and
+  a tar, as text cells; a file past 512 MiB; a presentation past the worker's heap and a slide
+  past its CPU time; on a pseudo-terminal, one worker for a presentation, gone once idle, and one
+  for a list's (`ps`); the pin, and that nothing else names deckcraft. The worker's service (a
+  worker that holds nothing, a file changed on disk, three killed in a row, with fake workers that
+  die), the real worker's session on a thread, a slide's size in pixels and answers cut anywhere
+  are unit-tested in `src/source/deckcraft.rs`.
 
 - **`tests/docs.rs`**: that every relative link in the docs leads to a file, and its anchor to a
   heading, that the changelog has this version, and that the specs' Index says what their headers

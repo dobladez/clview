@@ -217,6 +217,11 @@ impl Session {
         String::from_utf8_lossy(&self.output.lock().unwrap()).into_owned()
     }
 
+    /// The process id of what runs on the pseudo-terminal, whose descendants `clv`'s workers are.
+    pub(crate) fn pid(&self) -> u32 {
+        self.child.id()
+    }
+
     /// Wait until `done` holds for what was drawn so far; panics with the output if it never does.
     pub(crate) fn wait_until(&self, what: &str, done: impl Fn(&str) -> bool) {
         let deadline = Instant::now() + PATIENCE;

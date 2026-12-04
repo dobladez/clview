@@ -1,7 +1,10 @@
-//! What the tests share: synthetic PDFs, written by hand so that any PDF backend reads them, and
-//! the check that what a backend renders with is named only by it.
+//! What the tests share: synthetic PDFs, written by hand so that any PDF backend reads them, the
+//! check that what a backend renders with is named only by it, and what Cargo builds for each.
 
 use std::path::{Path, PathBuf};
+use std::process::Command;
+
+use serde_json::Value;
 
 /// A US Letter document (612 × 792 pt) of `pages` pages, each reading `title` and its number.
 /// `title` is plain text, without parentheses or backslashes.
@@ -121,6 +124,33 @@ pub(crate) fn pdf(objects: &[String]) -> Vec<u8> {
     }
     out.extend_from_slice(format!("trailer\n<< /Size {} /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF\n", objects.len() + 1).as_bytes());
     out
+}
+
+/// `cargo metadata` of clv's build, every default feature on.
+pub(crate) fn metadata() -> Value {
+    let cargo = std::env::var("CARGO").unwrap_or_else(|_| "cargo".into());
+    let manifest = Path::new(env!("CARGO_MANIFEST_DIR")).join("Cargo.toml");
+    let out = Command::new(cargo).args(["metadata", "--format-version", "1", "--manifest-path"]).arg(&manifest).output().unwrap();
+    assert!(out.status.success(), "cargo metadata: {}", String::from_utf8_lossy(&out.stderr));
+    serde_json::from_slice(&out.stdout).unwrap()
+}
+
+/// The packages of `metadata` that the packages whose names `roots` takes are built with, those
+/// included, as Cargo resolves them: what one library brings, and not what another does.
+pub(crate) fn built_with(metadata: &Value, roots: impl Fn(&str) -> bool) -> Vec<Value> {
+    let packages = metadata["packages"].as_array().unwrap();
+    let nodes = metadata["resolve"]["nodes"].as_array().unwrap();
+    let mut seen: Vec<&str> = Vec::new();
+    let mut next: Vec<&str> = packages.iter().filter(|p| p["name"].as_str().is_some_and(&roots)).map(|p| p["id"].as_str().unwrap()).collect();
+    while let Some(id) = next.pop() {
+        if seen.contains(&id) {
+            continue;
+        }
+        seen.push(id);
+        let node = nodes.iter().find(|n| n["id"] == id).unwrap();
+        next.extend(node["deps"].as_array().unwrap().iter().map(|d| d["pkg"].as_str().unwrap()));
+    }
+    packages.iter().filter(|p| seen.contains(&p["id"].as_str().unwrap())).cloned().collect()
 }
 
 /// Panics if the code in `src` or `tests` names any of `libraries` (in lower case, in any case in

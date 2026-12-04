@@ -68,6 +68,13 @@ service that shares one worker among the files that need it.
 8. **ICU moves down:** craft-libs asks for ICU `~2.3`, so `icu_locale_core` goes from 2.4.0 to
    2.3.0 in `Cargo.lock`, and `icu_provider` from 2.4.0 to 2.3.1. Blitz asks for `^2.3`. They move
    back once craft-libs moves past `~2.3`.
+9. **fontconfig's bindings come back to `Cargo.lock`, loaded at run time.** deckcraft finds the
+   system's fonts through craft-libs, whose `system` feature turns on fontique 0.11's
+   `fontconfig-dlopen`. So `yeslogic-fontconfig-sys`, `dlib`, `libloading` and `objc2-core-text`
+   are in the lock again, which [ADR-0026](0026-an-svgs-html-labels-in-a-worker-process-capped-on-cpu-time-and-heap.md)'s update took out for Blitz. The bindings' `dlopen`
+   feature is on, so nothing links fontconfig, and the static Linux build links (Evidence).
+   `tests/it/resvg.rs` checks that Blitz's crates reach none of these bindings, and that the
+   bindings, where they are built, have `dlopen`.
 
 ## Evidence
 
@@ -142,8 +149,10 @@ The binary was static (`static-pie linked`). It read and drew three presentation
 panicked. The read and the draw took the times that they take on macOS. A container with 1 GiB
 of memory could not build the crate.
 
-deckcraft finds the system's fonts through fontique, which loads fontconfig at run time
-(`fontconfig-dlopen`). The same binary then drew `slides 3` with its theme's font changed to
+deckcraft finds the system's fonts in two ways. craft-libs scans the font folders itself
+(`font_dirs`, with its own reader of `fonts.conf`), as fontdb does for the labels. fontique also
+asks fontconfig, which it loads at run time (`dlopen`), and which a static binary can't load
+([ADR-0026](0026-an-svgs-html-labels-in-a-worker-process-capped-on-cpu-time-and-heap.md)'s update). The same binary then drew `slides 3` with its theme's font changed to
 DejaVu Serif, before and after `apk add fontconfig font-dejavu`. The slide's text covered 543
 pixels before, as with deckcraft's own font, and 681 after. So the static binary uses the
 system's fonts where they are installed, and deckcraft's own where none are.

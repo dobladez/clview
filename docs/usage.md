@@ -993,6 +993,7 @@ that only another backend takes is refused, since it would do nothing for the fi
 |---|---|---|
 | [SVG drawings](#svg-drawings), and svgz, gzipped | XML whose root element is `<svg>`, after whatever may come first (a declaration, comments, a doctype), and svgz by what it unpacks to; a `.svg` or `.svgz` name when the first 1024 bytes end before the root element. Other XML is not one | none |
 | [Mermaid diagrams](#mermaid-diagrams) | Their name: `.mermaid`, and that it is text; `.mmd`, and that its first line past blank lines, `%%` comments and front matter, within its first 1024 bytes, names a kind of diagram merman draws (`flowchart`, `graph`, `sequenceDiagram`, `stateDiagram-v2`…) or is an `%%{init: …}%%` directive, since MultiMarkdown names its files `.mmd` too, which clv doesn't open. Not through a pipe, as a diagram has no signature | none |
+| [PowerPoint presentations](#presentations) | A pptx and its kin by what its zip holds (a file in `ppt/` among those its first 1024 bytes hold), or by a PowerPoint name (`.pptx`, `.pptm`, `.ppsx`, `.ppsm`, `.potx`, `.potm`), unless its zip says it is another's (its first file is a `mimetype`, or it holds `word/` or `xl/` files among the first); a PowerPoint 97-2003 presentation by its name only (`.ppt`, `.pps`, `.pot`), since documents and workbooks are compound files too. A compound file named as a pptx is a protected presentation, or none | none |
 | [Word documents, OpenDocument text, RTF, Markdown and HTML](#documents) | An RTF by how it starts (`{\rtf`), whatever its name; an odt by what the zip it is says it holds; a docx by what its zip holds, or a Word name (`.docx`, `.docm`, `.dotx`, `.dotm`, `.doc`, `.dot`); a Word 97-2003 document by such a name only, since spreadsheets and slides are compound files too; HTML by how it starts (a doctype or an `<html>` element), whatever its name, or a name (`.html`, `.htm`, `.xhtml`) and that it is text; Markdown by its name only (`.md`, `.markdown`, `.mdown`, `.mkd`), and that it is text | `--password PW`: the password of a protected Word document |
 | [Org documents](#org-documents) | Their name, `.org` or `.org_archive`, in any case, and that they are text; or, whatever their name, through a pipe too, an Emacs mode line naming Org on their first line (their second, after a `#!` line): `-*- org -*-`, or `mode: org` among its variables; but a Markdown or HTML file, known first, stays one whatever its first line says | none |
 | [Spreadsheets](#spreadsheets) | An ods by what the zip it is says it holds; an Excel workbook by what its zip holds, or an Excel name (`.xlsx`, `.xlsm`, `.xltx`, `.xltm`, `.xlsb`, `.xls`, `.xlt`); an Excel 97-2003 workbook by such a name only; values separated by commas or tabs by their name only (`.csv`, `.tsv`, `.tab`), and that they are text | `--password PW`: the password of a protected workbook |
@@ -1558,6 +1559,31 @@ kept is the PDF. On an M3 Max that took 6 ms for a styled workbook of four sheet
 a 7.6 MB one of 37,000 rows that prints to 1,648 pages. Why spreadsheets are printed this way is in
 [ADR-0006](adr/0006-spreadsheets-printed-by-gridcraft-to-a-pdf-the-pdf-backend-shows.md).
 
+### Presentations
+
+A PowerPoint presentation (pptx, pptm, ppsx, ppsm, potx, potm) or a PowerPoint 97-2003 one (ppt,
+pps, pot) is shown as [deckcraft](https://github.com/storytold/deckcraft) draws it: a page for each
+slide, in the presentation's order, at the slide's size. deckcraft draws each slide at rest, as
+PowerPoint's editor shows it: every shape in its place, and no animation run. A date field shows
+today's date. A hidden slide keeps its place among the pages.
+
+deckcraft reads less of a PowerPoint 97-2003 presentation: its text, shapes, pictures and hidden
+slides, but no links, no animations, and no tables or charts of their own kind.
+
+clv doesn't show a presentation that is protected with a password, since deckcraft can't decrypt
+it, nor one with no slides. It says why.
+
+deckcraft carries fonts of its own. Text in a font that deckcraft doesn't carry, and that the
+system doesn't have, is drawn in one of deckcraft's fonts. So its lines can break in other places
+than in PowerPoint.
+
+deckcraft reads and draws presentations in a process of clv's own, which holds the presentation
+while its slides are drawn, and goes once idle for 10 s. One process serves every presentation in
+turn, a list's tiles too. A presentation that takes that process past its memory fails, and so does
+a slide that takes it past its time. Each says why, and costs nothing else ([Limits](#limits)).
+Why it works this way is in
+[ADR-0047](adr/0047-presentations-drawn-by-deckcraft-in-a-worker-process.md).
+
 ## Which terminals work
 
 kitty, Ghostty and WezTerm speak the
@@ -1718,7 +1744,7 @@ limit, it does as the last column says. How large a page is drawn is under
 | An HTML label's size | 16,384 pixels a side | that label is left out, with a warning |
 | What an HTML label fetches | `data:` URLs, 1,024 of them; a font unpacking to 32 MiB, 64 MiB of them, a WOFF whose tables don't fit its file refused; a picture decoding to 64 MiB, 256 MiB of them | refused: the label is drawn without it |
 | The worker that lays a drawing's HTML labels out and paints them, a process of its own: its CPU time laying them out, then each render's; its memory | 10 s, then 5 s a render, or three times that on the clock; 1 GiB | the worker is killed, and all of the drawing's labels are left out, with a warning, until it is opened again |
-| Drawings whose HTML labels are shown at once, each with its worker, a search's process and Mermaid's worker with them | 6 | the next drawing's labels are left out, with a warning; a search's text is left unread, and the status line says so; a diagram fails, saying so |
+| Drawings whose HTML labels are shown at once, each with its worker, a search's process, Mermaid's worker and the presentations' worker with them | 6 | the next drawing's labels are left out, with a warning; a search's text is left unread, and the status line says so; a diagram or a slide fails, saying so |
 | A Mermaid diagram | 1 MiB, and UTF-8 | refused |
 | A Mermaid diagram, as merman reads it | 500 edges; 16,000 items (nodes, messages, members…); 1 MiB of text in them; 128 levels deep; what its layout may work through; 1.5 s of merman's work | refused, with merman's message |
 | The worker that turns Mermaid diagrams into SVG, a process of its own: its CPU time on a diagram; its memory | 2 s, or three times that on the clock; 512 MiB | the worker is killed and that diagram fails, saying which; the next diagram starts another |
@@ -1746,6 +1772,10 @@ limit, it does as the last column says. How large a page is drawn is under
 | An xlsx's sheets, unpacked, together | 128 MiB, which would take some 850 MB once read (one of 97 MiB took 649 MB) | refused |
 | A sheet's XML, as gridcraft reads it | a million elements (about 37,000 rows of twelve columns) | the sheet is cut short, with a warning |
 | A workbook's pages, as gridcraft prints them | 2,000, down a sheet's rows before across its columns | a very wide sheet loses its right-hand pages |
+| A [presentation](#presentations)'s file | 512 MiB | refused |
+| A presentation, as deckcraft reads it | 10,000 slides; 20,000 shapes on a slide; a part of 512 MiB unpacked, or of 96 MiB of XML; 2 GiB unpacked in all | deckcraft leaves out what is past them: the slides after the 10,000th, a slide's shapes after the 20,000th, and a part past its cap. A slide whose part it leaves out is left out |
+| The process that reads presentations and draws their slides: its CPU time on each thing asked, and its memory | 5 s, or three times that on the clock; 2 GiB, the file included | the process is killed. Reading a presentation, it is refused: `deckcraft took too much memory on this presentation`. Drawing a slide, that page fails, saying why, and the next slide starts another |
+| The presentations' processes killed in a row on one presentation | 3 | the presentation's other pages fail at once, saying so |
 | A PDF whose text is [searched](#searching-a-documents-text) | 512 MiB | its text isn't read, and `/` says so |
 | The process that reads a PDF's text for a search: its CPU time on a page, and its memory | 5 s a page, or three times that on the clock; 768 MiB, the PDF included | the process is killed and that page left unread, the status line saying which and why; another reads the rest |
 | A PDF's text, for a search | 1 MiB a page; three processes killed; 120 s of reading in all | past 1 MiB, that page is left unread; at a fourth killed, or past the 120 s, the rest is, and the status line says how far the reading got |

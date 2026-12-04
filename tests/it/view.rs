@@ -1226,6 +1226,7 @@ fn shows() -> String {
         ("SVG drawings", cfg!(feature = "svg")),
         ("Mermaid diagrams", cfg!(feature = "mermaid")),
         ("tar archives and compressed files", cfg!(feature = "tar")),
+        ("presentations", cfg!(feature = "slides")),
         ("documents", cfg!(feature = "word")),
         ("Org documents", cfg!(feature = "org")),
         ("spreadsheets", cfg!(feature = "sheet")),

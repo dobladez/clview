@@ -24,3 +24,83 @@ and `deckcraft_text::TextLayout::selection_rects`.
   is clicked.
 - deckcraft-render builds vello_cpu 0.2 with its `multithreading` feature; `RenderOpts::threads`
   at 0 draws on the caller's thread.
+
+## Task 1: Measure deckcraft, and its ADR
+
+As planned, with three changes from the team lead's review of the measurements:
+
+- The cap on a file went from 128 MiB to 512 MiB, deckcraft's own cap on a part. A presentation
+  with video reaches it. Its read costs about three times the file, and deckcraft then holds
+  0.7 MiB of a presentation of 256 MiB of video.
+- One worker serves every presentation, so presentations take at most 2 GiB of heap in all.
+- A slide's text is one chunk of the search. A count of each slide's paragraphs took 601 ms on
+  the costliest real presentation, and the first page would wait for it.
+
+The key of a presentation is a number that the viewer gives, not a hash of the file.
+
+Surprises: the measure crate didn't build in a container with 1 GiB of memory, and built with
+8 GiB. The static musl binary uses the system's fonts where they are installed.
+
+These notes were written in Task 2's commit, since Task 1's commit left them out.
+
+## Task 2: A presentation as pages, drawn in a worker
+
+- The service knows the key of the presentation that its worker holds, so a request names no
+  presentation. A worker that holds none answers `NOT_HELD`, and gets the bytes again.
+- A tile needs no `open_tile`, since the worker reads a presentation whole either way.
+- The tests on a pseudo-terminal are in `tests/it/deckcraft.rs`, not in `tests/it/view_pager.rs`.
+  Only that file may name deckcraft, and it writes the presentations. `view_pager.rs` gives them
+  `Session::pid`. The spec's Verify lines now say so.
+- A file not in the task's list: `src/source/head.rs`, whose doc comment now names presentations.
+- The unit tests share six places for their workers. A service's worker stayed 10 s after its
+  test, and other modules' tests then found no place. Each test now lets go of its worker
+  (`Service::end`).
+- The shape of a page's PNG didn't test `Source::size`, since the worker draws a slide at its own
+  size. The test now checks the cells that a page is placed in too.
+- Without `deferred`, a presentation that deckcraft refuses loses its tile in a list.
+- Four tests of other parts failed once deckcraft was in the build, and changed with it. Files not
+  in the task's list: `tests/it/view.rs`, `tests/it/wordcraft.rs`, `tests/it/gridcraft.rs`,
+  `tests/it/resvg.rs`, `tests/it/fixtures.rs`, and ADR-0026.
+  - `view.rs`'s list of what clv shows now has presentations.
+  - wordcraft and gridcraft patch `emath`, `ecolor` and `epaint_default_fonts` too, which deckcraft
+    builds from crates.io. Their pin tests now look only at what their own crates are built with
+    (`fixtures::built_with`, moved there from `deckcraft.rs`). `CONTRIBUTING.md` says so.
+  - deckcraft's fonts bring fontconfig's bindings back to `Cargo.lock`, with `dlopen`, so nothing
+    links fontconfig. `resvg.rs`'s test now checks that Blitz's crates reach none of them, and that
+    the bindings, where built, have `dlopen`. ADR-0047's Decision 9 and an update to ADR-0026 say
+    so.
+  - A surprise: the static musl binary found DejaVu through craft-libs' own scan of the font
+    folders, not through fontconfig, which a static binary can't load. ADR-0047 now says so.
+- The narrowed pin tests of wordcraft and gridcraft weren't seen failing after the change. A crate
+  that their workspaces patch can't be brought into their own crates' graph from clv. They share
+  `built_with` with the font test and deckcraft's pin test, which were seen failing.
+
+Each test, with what was reverted and how it failed:
+
+| Test | Reverted | How it failed |
+|---|---|---|
+| `three_workers_killed_in_a_row_on_a_presentation_end_what_is_asked_of_it` | the check of `MAX_KILLS` | the fourth request went to a worker again |
+| `a_worker_that_holds_no_presentation_is_given_it_again` | the handling of `NOT_HELD` | the slide wasn't drawn |
+| `a_presentation_whose_file_changed_since_it_opened_fails_its_requests` | the check of the length and the hash | the changed file was given to the worker |
+| `an_answer_cut_anywhere_is_refused` | `split_at_checked`, as `split_at` | a panic, `mid > len` |
+| `a_slides_size_in_pixels_is_held_to_the_caps` | the cap on a slide's pixels | 15,360 pixels square was allowed |
+| `a_package_is_a_zip_with_ppt_files_first_or_named_so` | a package known by its name | `talk.pptx` wasn't a package |
+| `a_zip_another_backend_knows_is_not_one_whatever_its_name` | the check for another backend's zip | an epub named `.pptx` was a package |
+| `a_compound_file_is_a_presentation_only_when_named_so` | the 97-2003 names | `old.ppt` wasn't a presentation |
+| `the_worker_reads_a_presentation_and_draws_its_slides` | the worker's answer to a compound file named as a package | the 97-2003 reader's message came instead |
+| `a_presentation_is_a_page_for_each_slide_at_its_size` | `Source::size`, as the width twice | both pages had cells of the same shape |
+| `a_slides_text_is_drawn` | the pixels made white after the render | 0 dark pixels |
+| `a_presentation_is_known_by_what_it_holds_and_others_named_so_are_not` | the backend asked after the Word backend | a pptx named `.docx` wasn't shown |
+| `a_presentation_whose_first_part_is_a_pdf_is_still_one` | a package known by its name | the file wasn't two slides |
+| `a_powerpoint_97_2003_presentation_is_one_by_its_name` | the 97-2003 names | the file wasn't shown |
+| `a_compound_file_named_as_a_package_is_protected_or_not_a_presentation` | the kind for a compound file named as a package | `not a file clv shows` |
+| `a_presentation_deckcraft_refuses_costs_that_file_alone` | the check for no slides; then `deferred` | `no pages to show`; then the refused file lost its tile |
+| `in_a_list_a_presentation_is_its_first_slide` | the 97-2003 names | `d.pps` was left out |
+| `a_presentation_shows_through_a_pipe_in_an_archive_and_as_text_cells` | a pipe's bytes kept; then an archive's way to read again | `not a file`; then `none of the 1 files can be shown` |
+| `a_presentation_past_512_mib_is_refused` | the cap on the file | deckcraft was given the file |
+| `past_the_workers_heap_or_its_cpu_time_a_presentation_or_a_slide_fails` | the heap at 16 GiB; then the CPU time at 60 s | the crowded presentation was shown; then the slow slide was drawn |
+| `a_worker_draws_the_slides_and_goes_once_idle` | `IDLE` at 120 s | the worker outlived its idle time |
+| `a_lists_presentations_share_one_worker` | a service for each presentation | six workers at once |
+| `every_deckcraft_crate_is_from_the_pinned_commit_and_of_what_it_patches_only_egui_fonts_and_maths_are_built` | `emath` patched to a copy on disk | `emath` wasn't from crates.io |
+| `nothing_but_this_backend_names_deckcraft` | `deckcraft` in a comment of `src/source/zip.rs` | named there |
+| `the_labels_fonts_come_without_fontconfig` (`resvg.rs`) | Blitz's `system-fonts` on; then fontique 0.11 patched to a copy whose `fontconfig-dlopen` leaves `dlopen` off | fontconfig in Blitz's build; then fontconfig linked |

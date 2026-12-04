@@ -367,7 +367,7 @@ One checkbox each: a session's work, and a commit that builds and passes on its 
   time, and the workers kept. *Files:* `docs/adr/0047-*.md`, `docs/adr/0047-measure/`,
   `docs/adr/README.md`. *Verify:* `cargo test -j 2 --test docs`, and the ADR's commands give its
   numbers again.
-- [ ] **A presentation as pages, drawn in a worker** — the dependencies and the `slides` feature,
+- [x] **A presentation as pages, drawn in a worker** — the dependencies and the `slides` feature,
   and the backend: which files it opens, a page for each slide at the slide's size, drawn at rest,
   the cap, a presentation with no slides or one that deckcraft refuses costing that file alone,
   and a presentation deferred in a list, its tile its first slide. The worker's open and draw, and

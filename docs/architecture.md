@@ -56,7 +56,7 @@ The code is three layers, and what each may depend on is a rule
 
 `source::tests::the_viewer_names_no_backend` checks the first rule over every core file, and
 the per-backend tests (`tests/it/pdfcraft.rs`, `resvg.rs`, `tar.rs`, `wordcraft.rs`,
-`gridcraft.rs`) that no file but the backend's names its libraries.
+`gridcraft.rs`, `deckcraft.rs`) that no file but the backend's names its libraries.
 
 ### Files
 
@@ -76,7 +76,7 @@ the per-backend tests (`tests/it/pdfcraft.rs`, `resvg.rs`, `tar.rs`, `wordcraft.
 | `src/source/joined.rs` | Several sources as one: a list's tiles |
 | `src/source/later.rs` | A list's file not opened until its tile is wanted, and the threads that open them |
 | `src/source/folder.rs` | A container as a list shows it, to be opened: one page, a folder drawn in code |
-| `src/source/head.rs` | What the first bytes of a zip or a compound file say, for the Word, spreadsheet and epub backends |
+| `src/source/head.rs` | What the first bytes of a zip or a compound file say, for the presentation, Word, spreadsheet and epub backends |
 | `src/source/markup.rs` | HTML cut into text, start tags with their attributes, and end tags, as the Word backend's importer cuts it: for the passes of clv's own over HTML before it is imported, the Word backend's and the epub's |
 | `src/source/zipped.rs` | A zip read through the `zip` crate, within its limits, a panic of the crate's caught: a file whole, to a bound or its first bytes alone, holding no open file while idle. For the zip backend and the epub's |
 | `src/source/tree.rs` | The directories an archive's names make, for zip and tar |
@@ -384,13 +384,14 @@ All are on by default, and asked in this order, which settles only claims as sur
 | 1 | `svg.rs` (`svg/html.rs`: its HTML labels, with `svg-html`) | `svg` (`svg-html`) | XML whose root element is `<svg>`, after whatever may come first (a declaration, comments, a doctype), and svgz, gzipped, by what it unpacks to; a file whose first 1024 bytes end before its root element, by its name | Before tar, which would take an svgz, gzipped, as the file it unpacks to |
 | 2 | `mermaid.rs` | `mermaid`, which brings `svg` | Its name alone: `.mermaid` and text; `.mmd` and text whose first line past a BOM, blank lines, `%%` comments and front matter, within the first 1024 bytes, starts with a kind of diagram merman draws (the first word of each label in `merman::diagram_header_facts()`, in its case, followed by a space, a `-` or the line's end), or is an `%%{init` directive, since MultiMarkdown is `.mmd` too | |
 | 3 | `tar.rs` | `tar` | A POSIX or GNU header first (`ustar`, its checksum right); gzip, bzip2 and xz by their signature: a compressed tar as an archive, anything else as the file it unpacks to | After SVG, for an svgz |
-| 4 | `wordcraft.rs` | `word` | An RTF by its first bytes (`{\rtf`); an odt, a zip, by its first file (`mimetype`, saying OpenDocument text); a docx, a zip, by a file in `word/` among those its first 1024 bytes hold, or by a Word name; a Word 97-2003 document, a compound file, by such a name only; HTML by how it starts (a doctype or an `html` element), or by its name and that it is text; Markdown by its name only, and that it is text | Before zip, since a docx and an odt are zips |
-| 5 | `org.rs` | `org`, which brings `word` | Its name, `.org` or `.org_archive` in any case, and text (no NUL, few controls; UTF-16 by its BOM); or text whose first line, or second after a `#!` line, holds an Emacs mode line naming Org (`-*- org -*-`, `mode: org` among its variables), whatever its name | After the documents' backend, which so names its formats before Org's where the viewer names those that have a setting: a `.md` whose first line says Org is Markdown |
-| 6 | `gridcraft.rs` | `sheet`, which brings `pdf` | An ods, a zip, by its first file (`mimetype`, saying OpenDocument spreadsheet); an Excel workbook, a zip, by a file in `xl/` among those its first 1024 bytes hold, or by an Excel name; an Excel 97-2003 workbook, a compound file, by such a name only; values separated by commas or tabs by their name only, and text | Before zip, since an xlsx is a zip |
-| 7 | `epub.rs` | `epub`, which brings `word` | A zip whose first file is `mimetype`, stored, saying `application/epub+zip`, whatever its name; a zip named `.epub` whose first file isn't a stored `mimetype` | Before zip, since an epub is a zip; after the Word and spreadsheet backends, which take the zips that say they are theirs |
-| 8 | `pdfcraft.rs` | `pdf` | `%PDF-` first; loosely, `%PDF-` further in its first 1024 bytes, where ISO 32000-2 lets readers allow bytes before the header | Anywhere: a header further in loses to any backend sure of the file |
-| 9 | `image.rs` | `image` | Their signatures; TGA, which has none, by its name | |
-| 10 | `zip.rs` | `zip` | Its signature (`PK`), whatever its name | Last, for the zips the Word, spreadsheet and epub backends don't take |
+| 4 | `deckcraft.rs` | `slides` | A pptx and its kin, a zip, by a file in `ppt/` among those its first 1024 bytes hold, or by a PowerPoint name, unless the zip's first file is `mimetype` or a file among those its first 1024 bytes hold is in `word/` or `xl/`; a PowerPoint 97-2003 presentation, a compound file, by such a name only; a compound file with a pptx's name, to say that it is protected or not a presentation | Before the Word and spreadsheet backends, which take a zip by a name of theirs, so a pptx named `.docx` is still a presentation; before zip, since a pptx is a zip |
+| 5 | `wordcraft.rs` | `word` | An RTF by its first bytes (`{\rtf`); an odt, a zip, by its first file (`mimetype`, saying OpenDocument text); a docx, a zip, by a file in `word/` among those its first 1024 bytes hold, or by a Word name; a Word 97-2003 document, a compound file, by such a name only; HTML by how it starts (a doctype or an `html` element), or by its name and that it is text; Markdown by its name only, and that it is text | Before zip, since a docx and an odt are zips |
+| 6 | `org.rs` | `org`, which brings `word` | Its name, `.org` or `.org_archive` in any case, and text (no NUL, few controls; UTF-16 by its BOM); or text whose first line, or second after a `#!` line, holds an Emacs mode line naming Org (`-*- org -*-`, `mode: org` among its variables), whatever its name | After the documents' backend, which so names its formats before Org's where the viewer names those that have a setting: a `.md` whose first line says Org is Markdown |
+| 7 | `gridcraft.rs` | `sheet`, which brings `pdf` | An ods, a zip, by its first file (`mimetype`, saying OpenDocument spreadsheet); an Excel workbook, a zip, by a file in `xl/` among those its first 1024 bytes hold, or by an Excel name; an Excel 97-2003 workbook, a compound file, by such a name only; values separated by commas or tabs by their name only, and text | Before zip, since an xlsx is a zip |
+| 8 | `epub.rs` | `epub`, which brings `word` | A zip whose first file is `mimetype`, stored, saying `application/epub+zip`, whatever its name; a zip named `.epub` whose first file isn't a stored `mimetype` | Before zip, since an epub is a zip; after the Word and spreadsheet backends, which take the zips that say they are theirs |
+| 9 | `pdfcraft.rs` | `pdf` | `%PDF-` first; loosely, `%PDF-` further in its first 1024 bytes, where ISO 32000-2 lets readers allow bytes before the header | Anywhere: a header further in loses to any backend sure of the file |
+| 10 | `image.rs` | `image` | Their signatures; TGA, which has none, by its name | |
+| 11 | `zip.rs` | `zip` | Its signature (`PK`), whatever its name | Last, for the zips the presentation, Word, spreadsheet and epub backends don't take |
 
 `source/head.rs` reads what a zip's first files say, for the Word, spreadsheet and epub backends.
 
@@ -906,6 +907,26 @@ through its command) and that a key means one setting
   PDF by the backend that opens it, found the way any file's backend is, not by name; what gridcraft
   said on reading the workbook rides with the first page's warnings
   ([ADR-0006](adr/0006-spreadsheets-printed-by-gridcraft-to-a-pdf-the-pdf-backend-shows.md)).
+- **A presentation** is read and drawn by deckcraft in a worker process, `clv --worker slides`
+  (`deckcraft::SLIDES`, in `source::WORKERS`), and never in the viewer's
+  ([ADR-0047](adr/0047-presentations-drawn-by-deckcraft-in-a-worker-process.md)). `Deckcraft::open`
+  keeps where the file's bytes are (`Kept`, as an Org document's: its path, a pipe's bytes, or the
+  archive's `Again` and `Bounded`), within `MAX_FILE` (512 MiB), and their length and hash. It gives
+  the bytes to the worker (`OPEN_PACKAGE`, `OPEN_BINARY`, or `OPEN_WRAPPED` for a compound file
+  named as a pptx), shared with the link's writer thread (`Link::request_shared`). The worker
+  answers the slides, their size, and deckcraft's warnings on reading them (`OPENED`), and holds
+  the presentation. A page is a `DRAW`: the slide and the scale, answered with its pixels
+  (`DRAWN`). One `Service` serves every presentation in turn, behind a lock, as Mermaid's does: one
+  worker, started on demand, killed by a timer of its own once idle for 10 s (`IDLE`). The service
+  knows the key of the presentation its worker holds (`State::held`), a number each `Deck` gets
+  when it is read. A request for another presentation, or to a worker that answers `NOT_HELD`,
+  gives it the bytes first, read again from where they are and refused if their hash changed.
+  Each `Deck` counts the workers killed on it in a row: at three (`MAX_KILLS`), its requests fail
+  at once. A worker's caps: 2 GiB of heap, the file included (`MAX_HEAP`), and 5 s of CPU time a
+  request (`CPU`), three times that on the clock. Its session catches deckcraft's panics, each its
+  request's failure, and goes on. The kinds of request are numbered, and a later kind takes a
+  number of its own. The pool is `threads.rs` with one thread, since the worker draws one slide
+  at a time.
 - **An image** opens by its header alone and decodes on its renderer's or pool's first render (on a
   render thread, so the keys work while a large photo decodes), which keeps the pixels for its
   renders at other sizes and lets them go with it; a picture on disk is read again to decode, one

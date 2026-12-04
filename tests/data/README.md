@@ -1,7 +1,7 @@
 # Test data
 
 Made for these tests from a synthetic picture: 3 × 2 pixels, red, green and blue over white,
-black and (128, 64, 32), written as a PPM by hand. Nothing here comes from elsewhere.
+black and (128, 64, 32), written as a PPM by hand. Only `old-talk.pps` comes from elsewhere.
 
 | File | Made with |
 |---|---|
@@ -14,3 +14,4 @@ black and (128, 64, 32), written as a PPM by hand. Nothing here comes from elsew
 | `sequence.mermaid` | Written by hand: a Mermaid sequence diagram of two participants and two messages, named `.mermaid` |
 | `notes.mmd` | Written by hand: MultiMarkdown, metadata then a heading and a list, which names its files `.mmd` as Mermaid does, and which the Mermaid backend leaves unopened |
 | `broken.mmd` | Written by hand: a flowchart's header, then brackets that never close, which merman refuses with its parse error |
+| `old-talk.pps` | Copied from deckcraft's `crates/ppt/tests/fixtures/old-talk.pps` at commit `7c5bbeda349105b332b4174e7177c07a95f97796`, under CC0-1.0, as deckcraft's `ATTRIBUTION.md` says. deckcraft's test `the_pps_fixture_is_a_built_presentation` (`crates/ppt/src/tests.rs`) built it from records, with `DECKCRAFT_WRITE_PPT_FIXTURE=1`, without PowerPoint: a PowerPoint 97-2003 show of one slide, its title `Old talk`. The presentations' tests (`tests/it/deckcraft.rs`) copy it under each name of the 97-2003 group that they need |

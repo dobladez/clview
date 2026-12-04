@@ -1,5 +1,5 @@
 //! What a file's first bytes say, for the backends whose files are zips or compound files of a
-//! kind of their own (documents, spreadsheets), which the zip backend would otherwise show as
+//! kind of their own (documents, spreadsheets, presentations), which the zip backend would otherwise show as
 //! archives: the files a zip starts with, and what its first says it is. Where they can't tell,
 //! a [`Format`](super::Format)'s extensions do.
 

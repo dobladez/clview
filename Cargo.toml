@@ -113,6 +113,22 @@ wordcraft-render = { git = "https://github.com/storytold/wordcraft", rev = "bbe3
 # dependency like pdfcraft, pinned to one commit of its `main` (tests/it/gridcraft.rs checks it).
 # The engine because its print layout is there; it needs none of the crates gridcraft patches.
 gridcraft-engine = { git = "https://github.com/storytold/gridcraft", rev = "1d0b311b4a943e19c86f1bfaf85927c3116ea92a", optional = true }
+# PowerPoint presentations (pptx and its kin, ppt), read, drawn and their text placed in Rust by
+# deckcraft, a git dependency like pdfcraft, pinned to one commit of its `main` (every `rev` below
+# moves together; tests/it/deckcraft.rs checks it), all of it in a worker process (ADR-0047). Not
+# its app nor its PDF export, which bring egui, winit and the [patch.crates-io] krilla needs.
+# Its reader of pptx and its kin.
+deckcraft-pptx = { git = "https://github.com/storytold/deckcraft", rev = "7c5bbeda349105b332b4174e7177c07a95f97796", optional = true }
+# Its reader of PowerPoint 97-2003 (ppt, pps, pot).
+deckcraft-ppt = { git = "https://github.com/storytold/deckcraft", rev = "7c5bbeda349105b332b4174e7177c07a95f97796", optional = true }
+# Its renderer: a slide drawn at rest, and its text and links placed.
+deckcraft-render = { git = "https://github.com/storytold/deckcraft", rev = "7c5bbeda349105b332b4174e7177c07a95f97796", optional = true }
+# Its animations' timeline: the clicks a slide's animations take.
+deckcraft-anim = { git = "https://github.com/storytold/deckcraft", rev = "7c5bbeda349105b332b4174e7177c07a95f97796", optional = true }
+# Its model of a presentation, which the readers give and the renderer draws.
+deckcraft-model = { git = "https://github.com/storytold/deckcraft", rev = "7c5bbeda349105b332b4174e7177c07a95f97796", optional = true }
+# Its text: the date a date field shows.
+deckcraft-text = { git = "https://github.com/storytold/deckcraft", rev = "7c5bbeda349105b332b4174e7177c07a95f97796", optional = true }
 # The parameters of a gridcraft command (fitting a CSV's columns), and merman's site config, already
 # in both their trees.
 serde_json = { version = "1", optional = true }
@@ -125,7 +141,7 @@ png = "0.18"
 toml = { version = "1", default-features = false, features = ["std", "parse"] }
 
 [features]
-default = ["pdf", "image", "svg", "svg-html", "mermaid", "zip", "tar", "word", "sheet", "epub", "org"]
+default = ["pdf", "image", "svg", "svg-html", "mermaid", "zip", "tar", "word", "sheet", "epub", "org", "slides"]
 # PDFs: the PDF backend, `source/pdfcraft.rs`, which renders them through pdfcraft. Without it the
 # viewer builds without pdfcraft at all, and shows no PDFs.
 pdf = ["dep:pdfcraft-render", "dep:pdfcraft-engine", "dep:hayro-syntax"]
@@ -172,6 +188,9 @@ org = ["dep:orgize", "word"]
 # through gridcraft for the PDF backend to show, so it brings that backend too, and the zip crate
 # to see what an xlsx's sheets unpack to before gridcraft reads them.
 sheet = ["dep:gridcraft-engine", "dep:zip", "dep:serde_json", "pdf"]
+# PowerPoint presentations (pptx, pptm, ppsx, ppsm, potx, potm, ppt, pps, pot), a slide a page:
+# `source/deckcraft.rs`, which has deckcraft read and draw them in a worker process.
+slides = ["dep:deckcraft-pptx", "dep:deckcraft-ppt", "dep:deckcraft-render", "dep:deckcraft-anim", "dep:deckcraft-model", "dep:deckcraft-text"]
 
 [target.'cfg(unix)'.dependencies]
 # The terminal's size and raw mode (`termios`), and the user and process ids for the temporary

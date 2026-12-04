@@ -2,13 +2,15 @@
 //! pager and the printer in `view` see only the traits here; each backend brings its own renderer
 //! and its own threads, so one can cancel or time out work the way it knows how.
 
+#[cfg(feature = "slides")]
+mod deckcraft;
 mod dir;
 #[cfg(feature = "epub")]
 mod epub;
 mod folder;
 #[cfg(feature = "sheet")]
 mod gridcraft;
-#[cfg(any(feature = "word", feature = "sheet"))]
+#[cfg(any(feature = "word", feature = "sheet", feature = "slides"))]
 mod head;
 #[cfg(feature = "image")]
 mod image;
@@ -60,8 +62,9 @@ pub(crate) use worker::{Worker, serve};
 /// The backends this build has, in the order they are asked whether they open a file. The order
 /// settles only claims as sure ([`opener`]): a mark found anywhere, a PDF's header past its first
 /// byte, loses to any of them wherever it is asked. SVG before tar, which would take an svgz,
-/// gzipped, as the file it unpacks to; documents, spreadsheets and books before zip, since a
-/// docx, an xlsx and an epub are zips. Org after the documents' backend, which so names its
+/// gzipped, as the file it unpacks to; presentations, documents, spreadsheets and books before zip,
+/// since a pptx, a docx, an xlsx and an epub are zips. Presentations before documents, which take a
+/// zip by a name of theirs, so a pptx named `.docx` is still one. Org after the documents' backend, which so names its
 /// formats first where the viewer names those that have a setting (`(Markdown, HTML and others
 /// do)`): a `.md` whose first line says it is Org is Markdown.
 pub(crate) const BACKENDS: &[&dyn Backend] = &[
@@ -71,6 +74,8 @@ pub(crate) const BACKENDS: &[&dyn Backend] = &[
     &mermaid::Mermaid,
     #[cfg(feature = "tar")]
     &tar::Tar,
+    #[cfg(feature = "slides")]
+    &deckcraft::Deckcraft,
     #[cfg(feature = "word")]
     &wordcraft::Wordcraft,
     #[cfg(feature = "org")]
@@ -100,6 +105,8 @@ pub(crate) const WORKERS: &[&'static dyn Worker] = &[
     &epub::PACKAGE,
     #[cfg(feature = "org")]
     &org::DOCUMENTS,
+    #[cfg(feature = "slides")]
+    &deckcraft::SLIDES,
 ];
 
 /// How much of a file a backend sees to decide whether it opens it: a PDF's header may come
@@ -415,6 +422,7 @@ impl Format {
             feature = "tar",
             feature = "word",
             feature = "sheet",
+            feature = "slides",
             test
         )),
         expect(dead_code, reason = "only a backend lists formats")
@@ -445,8 +453,8 @@ impl Format {
 
     /// Whether `path` ends in one of its [`extensions`](Format::extensions), in any case.
     #[cfg_attr(
-        not(any(feature = "svg", feature = "word", feature = "sheet", test)),
-        expect(dead_code, reason = "only drawings, documents and spreadsheets go by a name")
+        not(any(feature = "svg", feature = "word", feature = "sheet", feature = "slides", test)),
+        expect(dead_code, reason = "only drawings, documents, spreadsheets and presentations go by a name")
     )]
     pub(crate) fn named(&self, path: &str) -> bool {
         let extension = std::path::Path::new(path).extension().and_then(|e| e.to_str());
@@ -457,8 +465,8 @@ impl Format {
 /// What a backend opened a file to.
 pub(crate) enum Opened {
     #[cfg_attr(
-        not(any(feature = "pdf", feature = "image", feature = "svg", feature = "word", feature = "sheet", test)),
-        expect(dead_code, reason = "only PDFs, images, drawings, documents and spreadsheets have pages")
+        not(any(feature = "pdf", feature = "image", feature = "svg", feature = "word", feature = "sheet", feature = "slides", test)),
+        expect(dead_code, reason = "only PDFs, images, drawings, documents, spreadsheets and presentations have pages")
     )]
     Pages(Box<dyn Source + Send>),
     #[cfg_attr(not(any(feature = "zip", feature = "tar", test)), expect(dead_code, reason = "only archives hold files"))]
@@ -586,7 +594,10 @@ impl Input {
 
     /// How this file is read again from the file holding it, if it is held in one: whole, and to a
     /// bound where the holder can stop early ([`Bounded`]).
-    #[cfg_attr(not(feature = "org"), expect(dead_code, reason = "only Org documents read a held file to a bound again"))]
+    #[cfg_attr(
+        not(any(feature = "org", feature = "slides")),
+        expect(dead_code, reason = "only Org documents and presentations read a held file to a bound again")
+    )]
     pub(crate) fn holder(&self) -> Option<(Again, Option<Bounded>)> {
         match &self.rest {
             Rest::File(_) => None,
@@ -596,7 +607,7 @@ impl Input {
 
     /// Whether this is a regular file of its own, which can be read again from disk, as a pipe or a
     /// device can't.
-    #[cfg_attr(not(feature = "org"), expect(dead_code, reason = "only Org documents ask"))]
+    #[cfg_attr(not(any(feature = "org", feature = "slides")), expect(dead_code, reason = "only Org documents and presentations ask"))]
     pub(crate) fn is_a_file(&self) -> bool {
         matches!(&self.rest, Rest::File(file) if file.metadata().is_ok_and(|m| m.is_file()))
     }
@@ -617,7 +628,10 @@ impl Input {
     /// a pipe or a device is never read whole, nor an archive's file unpacked whole where its holder
     /// can stop early ([`Bounded`]); otherwise, a file held in another is read within the holder's
     /// limits.
-    #[cfg_attr(not(any(feature = "mermaid", feature = "org", test)), expect(dead_code, reason = "only diagrams and Org documents are read so"))]
+    #[cfg_attr(
+        not(any(feature = "mermaid", feature = "org", feature = "slides", test)),
+        expect(dead_code, reason = "only diagrams, Org documents and presentations are read so")
+    )]
     pub(crate) fn at_most(self, most: u64) -> Result<Option<Vec<u8>>, String> {
         let bytes = match self.rest {
             Rest::File(rest) => {

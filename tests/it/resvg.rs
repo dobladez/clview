@@ -703,11 +703,24 @@ fn a_labels_text_in_a_generic_family_is_drawn_in_the_systems_fonts() {
 }
 
 /// The labels' fonts come from fontdb, never fontconfig, which a static Linux build couldn't link:
-/// nothing in the build names fontconfig's bindings.
+/// nothing Blitz is built with names fontconfig's bindings. Where another backend's library brings
+/// them, they load fontconfig as clv runs (`dlopen`), so the static build still links (ADR-0047).
 #[test]
 fn the_labels_fonts_come_without_fontconfig() {
-    let lock = std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("Cargo.lock")).unwrap();
-    assert!(!lock.contains("name = \"yeslogic-fontconfig-sys\""), "fontconfig is in the build: Blitz's `system-fonts`, or parley's `system`, is on");
+    let metadata = crate::fixtures::metadata();
+    let blitz = crate::fixtures::built_with(&metadata, |name| name.starts_with("blitz-"));
+    assert!(
+        !blitz.iter().any(|p| p["name"] == "yeslogic-fontconfig-sys"),
+        "fontconfig is in Blitz's build: Blitz's `system-fonts`, or parley's `system`, is on"
+    );
+    let bindings = metadata["resolve"]["nodes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|n| n["id"].as_str().is_some_and(|id| id.contains("#yeslogic-fontconfig-sys@")));
+    for node in bindings {
+        assert!(node["features"].as_array().unwrap().iter().any(|f| f == "dlopen"), "fontconfig linked into the build: {}", node["id"]);
+    }
 }
 
 /// Inline content directly in a `display: table` box, Mermaid's edge labels, is drawn, as a

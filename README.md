@@ -1,7 +1,7 @@
 # clview
 
 I hate leaving the terminal, so `clv` was born: it shows images, Markdown, PDFs, Word documents,
-spreadsheets, SVGs, and HTML right in your kitty-compatible terminal.
+spreadsheets, presentations, SVGs, and HTML right in your kitty-compatible terminal.
 
 [demo](https://github.com/user-attachments/assets/1d94ccc3-3a8e-441b-8f64-8813622a1909)
 
@@ -52,6 +52,7 @@ Options such as `--no-pager`, `--per-row` and `--protocol ascii`, and every key,
 | Mermaid diagrams (.mmd, .mermaid), and a ` ```mermaid ` block of Markdown or HTML | [merman](https://github.com/Latias94/merman), a Mermaid in Rust, into SVG that clv then shows |
 | Word documents (docx, doc), OpenDocument text (odt) and RTF | [wordcraft](https://github.com/storytold/wordcraft)'s readers, layout and renderer, with fonts of its own under the SIL Open Font License |
 | Markdown and HTML, with the pictures they refer to on disk | [wordcraft](https://github.com/storytold/wordcraft) again, and [pulldown-cmark](https://crates.io/crates/pulldown-cmark) for Markdown |
+| PowerPoint presentations (pptx, ppt and their kin), a slide a page | [deckcraft](https://github.com/storytold/deckcraft)'s readers and renderer, in a process of clv's own |
 | Spreadsheets (xlsx, xlsm, xlsb, xls, ods, csv, tsv) | [gridcraft](https://github.com/storytold/gridcraft)'s engine, which prints a workbook to a PDF that clv then shows |
 | Ebooks (epub), as books: their chapters in order, with their pictures | [rbook](https://github.com/DevinSterling/rbook) for the book's package, then [wordcraft](https://github.com/storytold/wordcraft) as for HTML |
 | Zip archives (and what is a zip inside: jar, cbz…), as directories | the [`zip`](https://crates.io/crates/zip) crate |

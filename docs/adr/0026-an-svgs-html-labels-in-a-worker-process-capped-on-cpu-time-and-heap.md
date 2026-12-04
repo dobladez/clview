@@ -246,3 +246,11 @@ would single out the edited boxes for layout, is its own, so the document is lai
 controls that draw) is `tests/data/blitz-table.html`; `blitz_still_drops_inline_content_in_a_table`
 renders it through Blitz without the workaround and fails, saying to remove the workaround, the
 day Blitz draws it. CONTRIBUTING's "Moving Blitz" says what else to read then.
+
+## Update 2026-12-03: fontconfig's bindings back in the lock, for presentations
+
+[ADR-0047](0047-presentations-drawn-by-deckcraft-in-a-worker-process.md)'s presentations bring
+`yeslogic-fontconfig-sys`, `dlib`, `libloading` and `objc2-core-text` back to `Cargo.lock`,
+through deckcraft's fonts. The bindings' `dlopen` feature is on, so nothing links fontconfig, and
+the static Linux build links. Blitz's crates still reach none of them. `tests/it/resvg.rs` checks
+both.

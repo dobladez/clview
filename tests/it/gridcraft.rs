@@ -208,7 +208,8 @@ fn packages() -> Vec<Value> {
 
 /// Every gridcraft crate comes from the one commit `Cargo.toml` pins. gridcraft patches crates
 /// (`[patch.crates-io]`, which Cargo honours only in the root manifest) for what this backend
-/// doesn't build, its app: none of them may be built here, stock, without the patch.
+/// doesn't build, its app: none of them may be built for gridcraft, stock, without the patch.
+/// Another backend's library may bring one for itself.
 #[test]
 fn every_gridcraft_crate_is_from_the_pinned_commit_and_none_it_patches_is_built() {
     let packages = packages();
@@ -225,8 +226,9 @@ fn every_gridcraft_crate_is_from_the_pinned_commit_and_none_it_patches_is_built(
     let manifest: toml::Table = std::fs::read_to_string(&root).unwrap().parse().unwrap();
     let patched: Vec<&String> = manifest["patch"]["crates-io"].as_table().unwrap().keys().collect();
     assert!(patched.iter().any(|name| *name == "egui"), "read from {}: {patched:?}", root.display());
-    let built: Vec<&String> = patched.into_iter().filter(|name| packages.iter().any(|p| p["name"] == name.as_str())).collect();
-    assert!(built.is_empty(), "gridcraft patches {built:?}, built here without the patch");
+    let ours = crate::fixtures::built_with(&crate::fixtures::metadata(), |name| name.starts_with("gridcraft-"));
+    let built: Vec<&String> = patched.into_iter().filter(|name| ours.iter().any(|p| p["name"] == name.as_str())).collect();
+    assert!(built.is_empty(), "gridcraft patches {built:?}, built for it without the patch");
 }
 
 /// What the spreadsheet backend reads and prints with is named only by it and its tests
