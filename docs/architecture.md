@@ -2043,8 +2043,11 @@ A slide's text is a `TEXT`: the worker places the slide (`deckcraft_render::plac
 the date its pages are drawn with) and answers what the slide shows of its paragraphs, each
 `PlacedText`'s in the order they were placed (`TEXT_READ`, `text_of`). The worker takes each
 line of a paragraph as deckcraft laid it out (`LineInfo`), and maps the bounds of its characters
-onto the slide by the `PlacedText`'s transform (`mapped`). A line that meets the slide is read
-whole, and a line wholly off it is left out, since no page shows it. The lines on the slide, one
+onto the slide by the `PlacedText`'s transform (`mapped`). `mapped` cuts the quadrilateral that
+the transform makes of a line to the slide's edges (`clipped`, Sutherland and Hodgman's cut), and
+takes the bounds of what is left. So a turned line past a corner of the slide is off it, though
+its own bounds meet the slide. A line that meets the slide is read whole, and a line wholly off
+it is left out, since no page shows it. The lines on the slide, one
 after another, make a piece of the paragraph, a line of the slide's text each (`Line`). A
 paragraph's characters are counted as deckcraft counts them, a line break within it one. The
 worker keeps the slide it placed last, with where each piece starts in its paragraph and in the
@@ -2054,7 +2057,14 @@ line of the piece (`LineInfo::spans`, `boxes`). `lines_of` finds a paragraph's l
 `TextLayout::para_lines`, and the first that a range reaches by a binary search, so a range costs
 the lines it runs over. The box that deckcraft's `selection_rects` adds for a selection across a
 paragraph's end is never made. Each rectangle is mapped onto the slide, its bounds taken square
-to the slide and cut to it, at most 64 (`MAX_RECTS`, `rects_of`). A slide's text past 1 MiB
+to the slide and cut to it, at most 64 (`MAX_RECTS`, `rects_of`). Text that a WordArt warp bends
+is the exception (`bent`). deckcraft maps its glyphs through the warp in its renderer alone, from
+their outlines, so no line's spans say where its characters are drawn. The worker asks
+`deckcraft_render::text_warp` whether the renderer bends a text, through a shape that has the
+text's own body properties: a warp that a placeholder inherits isn't seen. For such a text, a
+match and a link are one box, the text's box grown on each side by its tallest line, which held
+every letter of seven presets in the tests. The text is on the slide or off it whole, as that box
+is. A slide's text past 1 MiB
 (`MAX_SLIDE_TEXT`) is refused. A worker
 killed on a slide's text costs that chunk, said in the words of `said`'s `For::Read`, and counts
 against the presentation as a render's does. The worker places 810 KB of text in mixed scripts in

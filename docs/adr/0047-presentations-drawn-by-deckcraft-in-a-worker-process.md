@@ -196,8 +196,12 @@ system's fonts where they are installed, and deckcraft's own where none are.
   - A list of presentations reads each one in turn, in one worker.
   - A file past 512 MiB is refused.
   - A slide past a cap is a failed page, though PowerPoint may show it.
+  - A match on WordArt that a warp bends tints the whole box the warp bends it within. deckcraft
+    maps the glyphs through the warp in its renderer alone, from their outlines, and copying that
+    is rejected ([A presentation's text](../architecture.md#a-presentations-text-deckcraftrs)).
 - **Follow-ups:** a fallible render in deckcraft (a `try_render_slide`) would replace the read of
-  its counter of panics. Leaving video out before the read would let a larger file open.
+  its counter of panics. Leaving video out before the read would let a larger file open. A public
+  mapping of a text's characters through its warp would let a match on bent text be its own.
 - **Revisit when:** deckcraft's pin moves (measure again with `0047-measure/`), a presentation of
   the owner's takes more than half of a cap, or Spec-0020's requests need more than one
   presentation held at once.

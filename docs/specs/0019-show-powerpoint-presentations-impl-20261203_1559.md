@@ -376,3 +376,50 @@ The test `a_session_is_told_of_a_request_before_its_payload_is_read` of round 1 
 
 Gates: `cargo fmt --check` and `cargo clippy --all-targets -j 2 -- -D warnings` pass. `cargo test
 -j 2` passes: 748 unit tests (1 ignored, Org's measure), 13 of the docs, and 402 in `tests/it`.
+
+## Codex review, round 3
+
+Two findings, both in the text's geometry, each fixed in this commit:
+
+1. A turned line can lie wholly past a corner of the slide while its square bounds meet the
+   slide: the search read it and tinted a rectangle, and a link on it had a label. `mapped` now
+   cuts the quadrilateral that the transform makes of a line to the slide's four edges (`clipped`,
+   Sutherland and Hodgman's cut), and takes the bounds of what is left. Nothing left is no
+   rectangle. The text, its matches and its links all go through `mapped`. A shape's action is
+   still its bounds, which deckcraft gives already squared: a turned shape past a corner keeps its
+   link. The finding named text only.
+2. WordArt that a warp bends (`prstTxWarp`) was tinted where its unbent lines would be. The lead
+   gave an order of preference:
+   - (a) map the spans through the warp, if deckcraft exposes how. It doesn't, in a form clv can use.
+     `deckcraft_render::text_warp` is public and gives the `Warp`, but its `mapper` takes each
+     line's ink, read from the glyphs' outlines, and a reference height from a private function
+     (`ref_offset`, in `render/src/warp.rs`). Building them would copy the renderer.
+   - (b) was taken: a match or a link on bent text is one box, the text's box grown on each side
+     by its tallest line (`bent`). The worker asks `text_warp` whether the renderer bends a text,
+     through a stand-in shape that has the text's own body properties. So `textNoShape`, which
+     deckcraft draws straight, isn't bent. A warp that a placeholder inherits isn't seen, since
+     `PlacedText` doesn't say which shape it came from. Bent text is on the slide or off it whole,
+     as its box is.
+
+   The growth by the tallest line rests on the tests: at 36 points, in a box of 360 × 200, the ink
+   of seven presets (`textArchUp`, `textArchDown`, `textCircle`, `textInflate`, `textWave1`,
+   `textSlantUp`, `textTriangle`) was within it by 18 points at the least. `textArchUp` and
+   `textCircle` draw 18 points past the shape's top and left. In a box of 120 × 60, where the text
+   wraps, all seven were within it too (tried, not kept as a test).
+
+Usage's Presentations section says that a match and a link on bent text cover the whole box.
+Architecture says how (`mapped`, `clipped`, `bent`). The spec's search rule and its Changelog say
+so too.
+ADR-0047's Consequences accept the box, and its Follow-ups name what would let it go: a public
+mapping through the warp in deckcraft.
+
+Each test, with what was reverted and how it failed:
+
+| Test | Reverted | How it failed |
+|---|---|---|
+| `a_turned_line_past_a_corner_of_the_slide_is_off_it` | the cut to the slide's edges (the bounds of the four corners, as before) | `Outside Corner` read |
+| `text_a_warp_bends_is_found_where_it_is_drawn` | no text bent | `textArchUp`'s match at `[307, 154, 433, 197]`, the ink at `[282, 132, 523, 251]` |
+| same | a text bent by its warp's name alone, not by `text_warp` | `textNoShape`'s word the whole box |
+
+Gates: `cargo fmt --check` and `cargo clippy --all-targets -j 2 -- -D warnings` pass. `cargo test
+-j 2` passes: 750 unit tests (1 ignored, Org's measure), 13 of the docs, and 402 in `tests/it`.

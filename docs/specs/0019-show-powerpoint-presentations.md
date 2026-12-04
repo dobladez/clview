@@ -111,9 +111,13 @@ spreadsheet backends claim it by a name ([Backends](../architecture.md#backends)
   `place_slide_with` places, in the order of placement, a line each. `chunks_on(page)` is that
   slide's chunk. A match can run from one paragraph into the next, as on a PDF's page.
 - Positions in a text body are characters (Unicode scalar values), as `TextLayout` counts them.
-- The rectangles of a match come from `TextLayout::selection_rects`, moved onto the slide by the
-  `PlacedText`'s transform. clv takes the bounds of each, square to the page, and clips them to the
-  slide.
+- The rectangles of a match come from its characters' spans on each line, as
+  `TextLayout::selection_rects` gives them within a paragraph, moved onto the slide by the
+  `PlacedText`'s transform. clv cuts what the transform makes of each to the slide, and takes the
+  bounds of what is left, square to the page.
+- Text that a WordArt warp bends (`prstTxWarp`) is drawn where no line's spans say, and deckcraft
+  keeps the warp's mapping to its renderer. A match on such text is the box that the warp bends the
+  text within: its text box, grown on each side by its tallest line. A link on it is that box too.
 - The search places the text with the same `RenderOpts` as the render, so a date field says the
   same date in both.
 - clv tints a match into the slide's pixels, as on the page of a PDF or a document
@@ -427,3 +431,7 @@ One checkbox each: a session's work, and a commit that builds and passes on its 
 - 2026-12-03 — The tests on a pseudo-terminal go in `tests/it/deckcraft.rs`, the one test file
   that may name deckcraft, which writes their presentations; `tests/it/view_pager.rs` gives them
   `Session::pid`. Their Verify lines say so. A tile needs no `open_tile`.
+- 2026-12-04 — Codex's review of the code: a match's rectangles are cut to the slide before their
+  bounds are taken, so a turned line past a corner of the slide is off it. A match on text that a
+  WordArt warp bends is the box the warp bends it within, since deckcraft keeps the warp's mapping
+  to its renderer.

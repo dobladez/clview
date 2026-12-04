@@ -436,7 +436,8 @@ CodeQL's default setup scans the Rust and the workflows.
   read again, a slide's size in pixels, counted as the worker counts them, a presentation let go
   of before the next one's bytes are read, a render that panicked told from a white slide, a
   slide's text and a match's rectangles as the worker answers them, text off the slide left out
-  and each word read on it, a slide's links (a hyperlink on a word that wraps, a rectangle a line,
+  and each word read on it, a turned line past a corner of the slide off it, text that a warp
+  bends found where it is drawn (its letters drawn, under seven warps), a slide's links (a hyperlink on a word that wraps, a rectangle a line,
   two alike with text between them two, a shape's action, each cut to the slide, a shape past any
   size none, the contract's limits) and where each action leads, a side that isn't a number, what
   the viewer checks of them, and answers cut anywhere are unit-tested in

@@ -1597,6 +1597,11 @@ A search finds only the text that a page shows: it reads a line partly on the sl
 leaves out a line wholly off it. `f` follows a slide's links: to another slide, a file or a web
 address ([Following links](#following-links)).
 
+WordArt that a warp bends (an arch, a circle, a wave) is the one place where a match and a link
+aren't where their own letters are. clv knows where such text is only before the warp bends it,
+so it tints the whole box that the warp bends the text within, for each match. A link on such
+text covers that box too.
+
 What deckcraft says on reading the presentation comes with the first page: a slide that it
 couldn't read, and left out, and what it cut at its limits. A slide that deckcraft can't draw is
 a failed page that says so: `deckcraft could not draw this slide`.

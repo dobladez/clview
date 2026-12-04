@@ -19,8 +19,9 @@ use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
-use deckcraft_model::Presentation;
-use deckcraft_model::text::{Action, Hyperlink, Paragraph};
+use deckcraft_model::resolve::Ctx;
+use deckcraft_model::text::{Action, Hyperlink, Paragraph, TextBody};
+use deckcraft_model::{Presentation, Shape};
 use deckcraft_render::{Placed, PlacedText, RenderOpts};
 use deckcraft_text::LineInfo;
 use deckcraft_text::datetime::DateTime;
@@ -285,9 +286,18 @@ struct Held {
     /// The presentation it read last, and the moment its date fields show: the one the viewer sent
     /// with it, the same each time it sends that presentation.
     presentation: Option<(Presentation, Option<DateTime>)>,
-    /// The slide it placed last, with where each paragraph is in its text: a search asks for a
-    /// slide's text, then where its matches are.
-    placed: Option<(usize, Placed, Vec<Line>)>,
+    /// The slide it placed last: a search asks for a slide's text, then where its matches are.
+    placed: Option<Laid>,
+}
+
+/// A slide as the worker placed it: which slide it is, its texts and links, and where each piece of
+/// its text is. With it, for each of its texts, the box in the text's own space that a WordArt warp
+/// bends it within ([`bent`]), or `None` for text drawn straight.
+struct Laid {
+    index: usize,
+    placed: Placed,
+    bent: Vec<Option<[f64; 4]>>,
+    lines: Vec<Line>,
 }
 
 impl Session for Held {
@@ -352,23 +362,23 @@ struct Line {
 }
 
 impl Held {
-    /// Slide `slide` placed, with where each paragraph is in its text, and that text: the one placed
-    /// last, or placed now, with the date its pages are drawn with. `None` for a slide it hasn't.
-    fn placed(&mut self, slide: u32) -> Option<(&Placed, &[Line], Option<String>)> {
+    /// Slide `slide` placed, and its text if it was placed now: the one placed last, or placed now,
+    /// with the date its pages are drawn with. `None` for a slide it hasn't.
+    fn placed(&mut self, slide: u32) -> Option<(&Laid, Option<String>)> {
         let (presentation, now) = self.presentation.as_ref()?;
         let index = usize::try_from(slide).ok().filter(|i| *i < presentation.slides.len())?;
         let mut text = None;
-        if self.placed.as_ref().is_none_or(|(placed, ..)| *placed != index) {
+        if self.placed.as_ref().is_none_or(|laid| laid.index != index) {
             // What it placed before, let go of first.
             self.placed = None;
             let opts = RenderOpts { now: *now, ..RenderOpts::default() };
             let placed = deckcraft_render::place_slide_with(presentation, index, &opts);
-            let (read, lines) = text_of(&placed, size_of(presentation));
+            let bent = bent(presentation, index, &placed);
+            let (read, lines) = text_of(&placed, &bent, size_of(presentation));
             text = Some(read);
-            self.placed = Some((index, placed, lines));
+            self.placed = Some(Laid { index, placed, bent, lines });
         }
-        let (_, placed, lines) = self.placed.as_ref()?;
-        Some((placed, lines, text))
+        Some((self.placed.as_ref()?, text))
     }
 
     /// The answer to slide `slide`'s text: [`TEXT_READ`], or why not.
@@ -376,8 +386,8 @@ impl Held {
         let Some(size) = self.presentation.as_ref().map(|(presentation, _)| size_of(presentation)) else {
             return (NOT_HELD, Vec::new());
         };
-        let Some((placed, _, read)) = self.placed(slide) else { return refused("the presentation has no such slide") };
-        let text = read.unwrap_or_else(|| text_of(placed, size).0);
+        let Some((laid, read)) = self.placed(slide) else { return refused("the presentation has no such slide") };
+        let text = read.unwrap_or_else(|| text_of(&laid.placed, &laid.bent, size).0);
         if text.len() > MAX_SLIDE_TEXT {
             return refused(&format!("slide {} has more text than a search keeps of one slide", u64::from(slide).saturating_add(1)));
         }
@@ -390,9 +400,9 @@ impl Held {
         let Some(size) = self.presentation.as_ref().map(|(presentation, _)| size_of(presentation)) else {
             return (NOT_HELD, Vec::new());
         };
-        let Some((placed, lines, _)) = self.placed(slide) else { return refused("the presentation has no such slide") };
+        let Some((laid, _)) = self.placed(slide) else { return refused("the presentation has no such slide") };
         let at = |n: u32| usize::try_from(n).unwrap_or(usize::MAX);
-        let rects = rects_of(placed, lines, (at(from), at(to)), size);
+        let rects = rects_of(laid, (at(from), at(to)), size);
         (PLACED, rects.iter().flat_map(|rect| rect.iter().flat_map(|side| side.to_le_bytes())).collect())
     }
 
@@ -401,10 +411,10 @@ impl Held {
         if self.placed(slide).is_none() {
             return refused("the presentation has no such slide");
         }
-        let (Some((presentation, _)), Some((index, placed, _))) = (&self.presentation, &self.placed) else {
+        let (Some((presentation, _)), Some(laid)) = (&self.presentation, &self.placed) else {
             return refused("the presentation has no such slide");
         };
-        let (links, more) = links_of(presentation, *index, placed);
+        let (links, more) = links_of(presentation, laid);
         let mut out = Vec::new();
         put_links(&mut out, &links, more);
         (LINKED, out)
@@ -428,18 +438,65 @@ fn on_slide(rect: [f64; 4], (width, height): (f64, f64)) -> Option<[f32; 4]> {
     (left < right && top < bottom).then_some([left as f32, top as f32, right as f32, bottom as f32])
 }
 
-/// The bounds on a slide `size` points of `rect` (left, top, right, bottom) in a placed text's own
-/// space, mapped to the slide by `transform`'s coefficients: square to the slide, and cut to it.
-/// `None` for bounds off it, or with a corner that isn't a number.
-fn mapped([a, b, c, d, e, f]: [f64; 6], [left, top, right, bottom]: [f64; 4], size: (f64, f64)) -> Option<[f32; 4]> {
-    let corners = [(left, top), (right, top), (left, bottom), (right, bottom)].map(|(x, y)| (a * x + c * y + e, b * x + d * y + f));
+/// The bounds on a slide `size` points of what the slide shows of `rect` (left, top, right,
+/// bottom) in a placed text's own space, mapped to the slide by `transform`'s coefficients. The
+/// four corners are mapped, and the shape they make is cut by each of the slide's edges in turn.
+/// The bounds of what is left are square to the slide. `None` for a rectangle wholly off the slide,
+/// as a turned line past a corner is though its bounds meet the slide, or with a corner that isn't
+/// a number.
+fn mapped([a, b, c, d, e, f]: [f64; 6], [left, top, right, bottom]: [f64; 4], (width, height): (f64, f64)) -> Option<[f32; 4]> {
+    let corners = [(left, top), (right, top), (right, bottom), (left, bottom)].map(|(x, y)| (a * x + c * y + e, b * x + d * y + f));
     if !corners.iter().all(|(x, y)| x.is_finite() && y.is_finite()) {
         return None;
     }
-    let (xs, ys) = (corners.map(|corner| corner.0), corners.map(|corner| corner.1));
-    let least = |sides: [f64; 4]| sides.into_iter().fold(f64::INFINITY, f64::min);
-    let most = |sides: [f64; 4]| sides.into_iter().fold(f64::NEG_INFINITY, f64::max);
-    on_slide([least(xs), least(ys), most(xs), most(ys)], size)
+    let mut shown = corners.to_vec();
+    for (axis, edge, side) in [(0, 0.0, 1.0), (0, width, -1.0), (1, 0.0, 1.0), (1, height, -1.0)] {
+        shown = clipped(&shown, axis, edge, side);
+    }
+    let none = [f64::INFINITY, f64::INFINITY, f64::NEG_INFINITY, f64::NEG_INFINITY];
+    let bounds = shown.iter().fold(none, |[left, top, right, bottom], &(x, y)| [left.min(x), top.min(y), right.max(x), bottom.max(y)]);
+    // Nothing left is no number, and no rectangle.
+    on_slide(bounds, (width, height))
+}
+
+/// The polygon `points` cut by the line where coordinate `axis` (0 for x, 1 for y) is `edge`: what
+/// is on its `side` (1 past the line, -1 before it), and where the polygon's edges cross the line,
+/// as Sutherland and Hodgman cut a polygon by a window's edge.
+fn clipped(points: &[(f64, f64)], axis: usize, edge: f64, side: f64) -> Vec<(f64, f64)> {
+    let at = |point: (f64, f64)| if axis == 0 { point.0 } else { point.1 };
+    let kept = |point: (f64, f64)| side * (at(point) - edge) >= 0.0;
+    let mut out = Vec::with_capacity(points.len().saturating_add(1));
+    for (&from, &to) in points.iter().zip(points.iter().cycle().skip(1)) {
+        if kept(from) {
+            out.push(from);
+        }
+        // One end on each side, so the two differ along the axis.
+        if kept(from) != kept(to) {
+            let t = (edge - at(from)) / (at(to) - at(from));
+            out.push((from.0 + t * (to.0 - from.0), from.1 + t * (to.1 - from.1)));
+        }
+    }
+    out
+}
+
+/// For each text of slide `index` of `presentation`, `placed`, the box in its own space that
+/// deckcraft bends it within through a WordArt warp; `None` for text drawn straight. A text is bent
+/// as deckcraft's renderer decides (`text_warp`): by a warp of its own body's that deckcraft draws,
+/// unless the text runs vertically. clv doesn't map a character through the warp, which deckcraft
+/// keeps to its renderer. A warp's guides span the shape's text rectangle, and carry a line up to
+/// about its height past it. So the box is the text's box, grown on each side by its tallest line.
+fn bent(presentation: &Presentation, index: usize, placed: &Placed) -> Vec<Option<[f64; 4]>> {
+    let ctx = presentation.slides.get(index).and_then(|slide| Ctx::for_slide(presentation, slide));
+    let bent = |text: &PlacedText| {
+        // A shape that has the text's own body properties alone: a warp it inherits isn't seen.
+        let own = Shape { text: Some(TextBody { body: text.body.body.clone(), ..TextBody::default() }), ..Shape::default() };
+        let layout = &text.layout;
+        deckcraft_render::text_warp(ctx.as_ref()?, &own, layout.inner).filter(|_| layout.rotation == 0.0)?;
+        let tallest = layout.lines.iter().map(|line| line.bottom - line.top).fold(0.0, f64::max);
+        let inner = layout.inner;
+        Some([inner.x0 - tallest, inner.y0 - tallest, inner.x1 + tallest, inner.y1 + tallest])
+    };
+    placed.texts.iter().map(bent).collect()
 }
 
 /// The lines of paragraph `para` of `text` that may hold characters `from..to`, as deckcraft laid
@@ -453,13 +510,17 @@ fn lines_of(text: &PlacedText, para: usize, (from, to): (usize, usize)) -> impl 
 
 /// The rectangles of characters `from..to` of paragraph `para` of `text`, on a slide `size` points:
 /// one a line they run over, from that line's own characters (more where bidi text parts them),
-/// square to the slide and cut to it. None for a line off the slide.
-fn boxes(text: &PlacedText, para: usize, (from, to): (usize, usize), size: (f64, f64)) -> impl Iterator<Item = [f32; 4]> {
+/// square to the slide and cut to it. None for a line off the slide. For text that a warp bends
+/// within `bent`, that box alone, once, wherever the characters are.
+fn boxes(text: &PlacedText, bent: Option<[f64; 4]>, para: usize, (from, to): (usize, usize), size: (f64, f64)) -> impl Iterator<Item = [f32; 4]> {
     let transform = text.transform.as_coeffs();
-    lines_of(text, para, (from, to)).flat_map(move |line| {
+    let lines = || lines_of(text, para, (from, to));
+    let straight = bent.is_none().then(lines).into_iter().flatten().flat_map(move |line| {
         let spans = line.spans(from, to);
         spans.into_iter().filter_map(move |(left, right)| mapped(transform, [left, line.top, right, line.bottom], size))
-    })
+    });
+    let shown = bent.filter(|_| lines().any(|line| !line.spans(from, to).is_empty()));
+    straight.chain(shown.and_then(|rect| mapped(transform, rect, size)))
 }
 
 /// The hyperlinks on `paragraph`'s text: for each, its first character and one past its last, as
@@ -480,11 +541,11 @@ fn linked(paragraph: &Paragraph) -> Vec<(usize, usize, &Hyperlink)> {
     out
 }
 
-/// The links of slide `index` of `presentation`, `placed`: each hyperlink on text, a rectangle a
-/// line it runs over; then each shape's action, its box. At most [`MAX_LINKS`], each with at most
+/// The links of a slide of `presentation`, `laid`: each hyperlink on text, a rectangle a line it
+/// runs over; then each shape's action, its box. At most [`MAX_LINKS`], each with at most
 /// [`MAX_LINK_RECTS`] rectangles, and how many more there were. None for a link off the slide.
-fn links_of(presentation: &Presentation, index: usize, placed: &Placed) -> (Vec<super::Link>, usize) {
-    let size = size_of(presentation);
+fn links_of(presentation: &Presentation, laid: &Laid) -> (Vec<super::Link>, usize) {
+    let (size, index, placed) = (size_of(presentation), laid.index, &laid.placed);
     let (mut links, mut more) = (Vec::<super::Link>::new(), 0usize);
     let mut add = |rects: &mut dyn Iterator<Item = [f32; 4]>, link: &Hyperlink| {
         let Some(first) = rects.next() else { return };
@@ -498,10 +559,11 @@ fn links_of(presentation: &Presentation, index: usize, placed: &Placed) -> (Vec<
     };
     // A hyperlink on text by the characters it is on, never by where deckcraft's own boxes for it
     // are: a link's runs are its own, whatever text with the same link is beside them.
-    for text in &placed.texts {
+    for (at, text) in placed.texts.iter().enumerate() {
+        let bent = laid.bent.get(at).copied().flatten();
         for (para, paragraph) in text.body.paragraphs.iter().enumerate() {
             for (from, to, link) in linked(paragraph) {
-                add(&mut boxes(text, para, (from, to), size), link);
+                add(&mut boxes(text, bent, para, (from, to), size), link);
             }
         }
     }
@@ -632,11 +694,13 @@ const OTHER: u8 = 3;
 /// The text of a slide `placed`, on a slide `size` points, as a search reads it: what is on the
 /// slide of each paragraph, a line of the search's each, with where each piece is (a piece runs
 /// over the paragraph's lines on the slide, one after another). A line partly on the slide is
-/// read whole; a line wholly off it, and its characters, are left out.
-fn text_of(placed: &Placed, size: (f64, f64)) -> (String, Vec<Line>) {
+/// read whole; a line wholly off it, and its characters, are left out. A text that a warp bends,
+/// within its box in `bent`, is on the slide or off it whole, as that box is.
+fn text_of(placed: &Placed, bent: &[Option<[f64; 4]>], size: (f64, f64)) -> (String, Vec<Line>) {
     let (mut text, mut lines, mut at) = (String::new(), Vec::<Line>::new(), 0usize);
     for (index, placed) in placed.texts.iter().enumerate() {
         let transform = placed.transform.as_coeffs();
+        let bent = bent.get(index).copied().flatten();
         for (para, paragraph) in placed.body.paragraphs.iter().enumerate() {
             // As deckcraft counts the characters of a paragraph: a line break within it is one.
             let chars: Vec<char> = paragraph.text().chars().collect();
@@ -657,7 +721,10 @@ fn text_of(placed: &Placed, size: (f64, f64)) -> (String, Vec<Line>) {
                 if spans.is_empty() {
                     continue;
                 }
-                let on = spans.iter().any(|(left, right)| mapped(transform, [*left, line.top, *right, line.bottom], size).is_some());
+                let on = match bent {
+                    Some(rect) => mapped(transform, rect, size).is_some(),
+                    None => spans.iter().any(|(left, right)| mapped(transform, [*left, line.top, *right, line.bottom], size).is_some()),
+                };
                 match (on, open.as_mut()) {
                     (true, Some((_, end))) => *end = line.end,
                     (true, None) => open = Some((line.start, line.end)),
@@ -673,17 +740,22 @@ fn text_of(placed: &Placed, size: (f64, f64)) -> (String, Vec<Line>) {
     (text, lines)
 }
 
-/// Where characters `from..to` of the text of a slide `placed` are, `lines` saying where each piece
-/// of it is: for each line they run over, its bounds on a slide `size` points, square to it, and
-/// cut to it. At most [`MAX_RECTS`].
-fn rects_of(placed: &Placed, lines: &[Line], (from, to): (usize, usize), size: (f64, f64)) -> Vec<[f32; 4]> {
+/// Where characters `from..to` of the text of a slide `laid` are: for each line they run over, its
+/// bounds on a slide `size` points, square to it, and cut to it; for text that a warp bends, the box
+/// it bends it within, once. At most [`MAX_RECTS`].
+fn rects_of(laid: &Laid, (from, to): (usize, usize), size: (f64, f64)) -> Vec<[f32; 4]> {
     let mut out = Vec::new();
     // Each piece's own: across a paragraph's end, deckcraft would add a box for the line's break.
-    for line in lines.iter().take_while(|line| line.start < to) {
+    for line in laid.lines.iter().take_while(|line| line.start < to) {
         let end = line.start.saturating_add(line.len);
-        let Some(text) = placed.texts.get(line.text).filter(|_| from < end) else { continue };
+        let Some(text) = laid.placed.texts.get(line.text).filter(|_| from < end) else { continue };
+        let bent = laid.bent.get(line.text).copied().flatten();
         let at = |n: usize| n.clamp(line.start, end).saturating_sub(line.start).saturating_add(line.first);
-        for rect in boxes(text, line.para, (at(from), at(to)), size) {
+        for rect in boxes(text, bent, line.para, (at(from), at(to)), size) {
+            // A warped text's box once, across its paragraphs too.
+            if out.contains(&rect) {
+                continue;
+            }
             out.push(rect);
             if out.len() >= MAX_RECTS {
                 return out;
@@ -2304,6 +2376,98 @@ mod tests {
         assert_eq!(links.iter().map(|link| link.rects.len()).collect::<Vec<_>>(), [1, 1], "{links:?}");
         assert!(links[0].rects[0][2] < links[1].rects[0][0], "left, then right: {links:?}");
         assert!(links.iter().all(|link| link.target == Target::Place { page: 1, y: 0.0 }));
+    }
+
+    /// The bounds, in points, of what slide 0 of `p` draws other than white, drawn a pixel a point.
+    fn ink(p: &Presentation) -> Option<[f32; 4]> {
+        let image = deckcraft_render::render_slide(p, 0, &RenderOpts { scale: 1.0, ..RenderOpts::default() });
+        let width = image.width as usize;
+        let inked = image.pixels.as_chunks::<4>().0.iter().enumerate().filter(|(_, pixel)| pixel[..3].iter().any(|channel| *channel < 250));
+        inked.fold(None, |bounds: Option<[f32; 4]>, (at, _)| {
+            let (x, y) = ((at % width) as f32, (at / width) as f32);
+            let [left, top, right, bottom] = bounds.unwrap_or([x, y, x + 1.0, y + 1.0]);
+            Some([left.min(x), top.min(y), right.max(x + 1.0), bottom.max(y + 1.0)])
+        })
+    }
+
+    /// A line turned an eighth of a turn, past the slide's top left corner, is off the slide, though
+    /// its bounds meet the slide: it isn't read for a search, and its link is none. The same line
+    /// turned on the slide is read, and linked. The slide shows what the shape that a turned
+    /// rectangle makes is cut to: a square turned an eighth, through the corner, is the bounds of
+    /// the corner of it on the slide.
+    #[test]
+    fn a_turned_line_past_a_corner_of_the_slide_is_off_it() {
+        use deckcraft_model::text::{Align, ParaProps, Paragraph, Run, RunProps, TextBody};
+        use deckcraft_model::{Shape, Xfrm};
+        let p = with_shapes(|p| {
+            let mut turned = |words: &str, (x, y): (f64, f64)| {
+                let run = Run::with(words, RunProps { link: Some(hyperlink(Action::NextSlide)), size: Some(18.0), ..Default::default() });
+                let props = ParaProps { align: Some(Align::Center), ..Default::default() };
+                let body = TextBody { paragraphs: vec![Paragraph { runs: vec![run], props, ..Default::default() }], ..Default::default() };
+                // 300 × 30 points about its centre, turned an eighth of a turn back.
+                let xfrm = Xfrm { x: x - 150.0, y: y - 15.0, w: 300.0, h: 30.0, rot: 315.0, ..Default::default() };
+                Shape { id: ShapeId(p.alloc_id().unwrap()), xfrm: Some(xfrm), text: Some(body), text_box: true, ..Default::default() }
+            };
+            vec![turned("Outside Corner", (-25.0, -25.0)), turned("Inside Corner", (200.0, 200.0))]
+        });
+        // As the test has it: the line's bounds meet the slide, and nothing of it is drawn there.
+        let placed = deckcraft_render::place_slide(&p, 0);
+        let (outside, line) = (&placed.texts[0], &placed.texts[0].layout.lines[0]);
+        let [a, b, c, d, e, f] = outside.transform.as_coeffs();
+        let corners = [(line.extent.0, line.top), (line.extent.1, line.top), (line.extent.0, line.bottom), (line.extent.1, line.bottom)];
+        let (xs, ys): (Vec<f64>, Vec<f64>) = corners.iter().map(|(x, y)| (a * x + c * y + e, b * x + d * y + f)).unzip();
+        assert!(xs.iter().any(|x| *x > 5.0) && ys.iter().any(|y| *y > 5.0), "{xs:?} {ys:?}");
+        assert!(ink(&p).is_some_and(|ink| ink[0] > 60.0 && ink[1] > 60.0), "{:?}", ink(&p));
+        let mut held = Held { presentation: Some((p.clone(), None)), placed: None };
+        let (_, text) = held.answer(TEXT, 0u32.to_le_bytes().to_vec());
+        assert_eq!(String::from_utf8(text).unwrap(), "Inside Corner");
+        let (links, _) = links_answered(p);
+        assert!(links.len() == 1 && links[0].rects.iter().all(|rect| inside(*rect, [100.0, 100.0, 300.0, 300.0])), "{links:?}");
+        // A square of 10 points turned an eighth, its centre 4 points out of each edge: past the
+        // corner. At 3 points out, the corner of it within the slide, 1.07 points along each edge.
+        let eighth = std::f64::consts::FRAC_1_SQRT_2;
+        let square = |out: f64| mapped([eighth, eighth, -eighth, eighth, -out, -out], [-5.0, -5.0, 5.0, 5.0], (960.0, 540.0));
+        assert_eq!(square(4.0), None);
+        let corner = square(3.0).unwrap();
+        assert!(corner[..2] == [0.0, 0.0] && (corner[2] - 1.071).abs() < 0.01 && (corner[3] - 1.071).abs() < 0.01, "{corner:?}");
+    }
+
+    /// Text that a WordArt warp bends is found where it is drawn: each match on it, and each link,
+    /// is the box the warp bends it within, which holds every letter drawn, whichever the warp. The
+    /// same text with a warp deckcraft doesn't draw (`textNoShape`) is as straight text is.
+    #[test]
+    fn text_a_warp_bends_is_found_where_it_is_drawn() {
+        use deckcraft_model::text::{AutoFit, BodyProps, Paragraph, Run, RunProps, TextBody};
+        use deckcraft_model::{Shape, Xfrm};
+        let warped = |warp: &str| {
+            with_shapes(|p| {
+                let run = Run::with("Warped WordArt", RunProps { link: Some(hyperlink(Action::NextSlide)), size: Some(36.0), ..Default::default() });
+                let body = TextBody {
+                    body: BodyProps { warp: Some(warp.into()), autofit: Some(AutoFit::None), ..Default::default() },
+                    paragraphs: vec![Paragraph { runs: vec![run], ..Default::default() }],
+                    ..Default::default()
+                };
+                let xfrm = Xfrm { x: 300.0, y: 150.0, w: 360.0, h: 200.0, ..Default::default() };
+                vec![Shape { id: ShapeId(p.alloc_id().unwrap()), xfrm: Some(xfrm), text: Some(body), text_box: true, ..Default::default() }]
+            })
+        };
+        for warp in ["textArchUp", "textArchDown", "textCircle", "textInflate", "textWave1", "textSlantUp", "textTriangle"] {
+            let p = warped(warp);
+            let ink = ink(&p).unwrap();
+            let mut held = Held { presentation: Some((p.clone(), None)), placed: None };
+            let (_, text) = held.answer(TEXT, 0u32.to_le_bytes().to_vec());
+            assert_eq!(String::from_utf8(text).unwrap(), "Warped WordArt");
+            let found = rects_for(&mut held, (0, 6));
+            let holds = |rect: [f32; 4]| rect[0] <= ink[0] && rect[1] <= ink[1] && rect[2] >= ink[2] && rect[3] >= ink[3];
+            assert!(found.len() == 1 && holds(found[0]), "{warp}: {found:?} doesn't hold the ink {ink:?}");
+            let (links, _) = links_answered(p);
+            assert!(links.len() == 1 && links[0].rects == found, "{warp}: {links:?}");
+        }
+        let mut held = Held { presentation: Some((warped("textNoShape"), None)), placed: None };
+        let (_, text) = held.answer(TEXT, 0u32.to_le_bytes().to_vec());
+        let word = rects_for(&mut held, (0, 6));
+        let whole = rects_for(&mut held, (0, String::from_utf8(text).unwrap().chars().count() as u32));
+        assert!(word.len() == 1 && word[0][2] < whole[0][2], "a word's own: {word:?}, {whole:?}");
     }
 
     /// A link that does `action`.
