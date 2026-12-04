@@ -318,25 +318,25 @@ One checkbox each: a session's work, and a commit that builds and passes on its 
 
 ## Done
 
-- [ ] The quality gates in [`CONTRIBUTING.md`](../../CONTRIBUTING.md#quality-gates) pass.
-- [ ] Tests added, each seen failing without the change: the `deckcraft::steps`, `deckcraft::notes`,
+- [x] The quality gates in [`CONTRIBUTING.md`](../../CONTRIBUTING.md#quality-gates) pass.
+- [x] Tests added, each seen failing without the change: the `deckcraft::steps`, `deckcraft::notes`,
   `deckcraft::pager_steps`, `deckcraft::pager_steps_search`, `deckcraft::pager_steps_links` and
   `deckcraft::pager_notes` tests, and `the_texts_of_a_slide_are_paired_with_their_shapes`.
-- [ ] The settings combined: `cargo test -j 2 --test it deckcraft::pager_steps_and_notes` turns `a`, then
+- [x] The settings combined: `cargo test -j 2 --test it deckcraft::pager_steps_and_notes` turns `a`, then
   `m`, then `a` again on a slide with 2 clicks and notes. It sees the page's width with the column,
   the label `slide 1, step 3 of 3`, then `slide 1`, and the same slide each time.
-- [ ] A `.ppt`'s notes: `cargo test -j 2 --test it deckcraft::notes_ppt` shows
+- [x] A `.ppt`'s notes: `cargo test -j 2 --test it deckcraft::notes_ppt` shows
   `noted-talk.ppt` (a copy of `tests/data/old-talk.pps`) with `--show-notes beside`, and finds a
   word of its notes with `/`.
   With `a`, it says that the format doesn't have the setting.
-- [ ] The cap: `cargo test -j 2 --test it deckcraft::steps_cap` opens a presentation whose clicks pass
+- [x] The cap: `cargo test -j 2 --test it deckcraft::steps_cap` opens a presentation whose clicks pass
   `MAX_STEP_PAGES` at its third slide. Slides 1 and 2 give their steps, and every slide after them
   gives one page with the warning. The first page says `steps shown up to slide 2 of N`.
 - [ ] Manual: in kitty, open a real presentation with builds and notes, press `a`, then `n` through
   a slide: each click's text appears as PowerPoint shows it. Press `m`: the notes are in the right
   column. Press `/` and a word of a bullet that leaves: it is tinted on the pages that show it only.
 - [ ] Manual: in kitty, open a real `.ppt` with notes, press `m`: its notes are in the column.
-- [ ] The docs say what shipped ([When a spec is Done](README.md#when-a-spec-is-done)).
+- [x] The docs say what shipped ([When a spec is Done](README.md#when-a-spec-is-done)).
 
 ## Changelog
 

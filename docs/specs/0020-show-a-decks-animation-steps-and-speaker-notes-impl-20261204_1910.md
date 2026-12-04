@@ -142,3 +142,18 @@ surprises, and what a later reader would want.
   - the page's limits not checked: `notes_a_page_past_the_limits_…`, the worker asked;
   - notes that fail failing the page: `notes_the_worker_dies_on_…`;
   - a 97-2003 file without the setting: `deckcraft::notes_ppt_…`, the page not wider.
+
+## The Done checklist
+
+- Checked: the gates (fmt, clippy, 757 unit tests, 13 of the docs, 412 integration tests, after the
+  last task's commit), every test seen failing (above), the settings combined, a `.ppt`'s notes, the
+  cap, and the docs: `CHANGELOG.md`, `docs/usage.md` (options, keys, the config's settings, the
+  commands, the status line, Presentations, Limits), `docs/architecture.md` (`Source::label`, the
+  steps, the notes, a step's text and links), ADR-0047's update and the ADR index. The spec delivers
+  none of README's Plans.
+- Open: the two manual checks in kitty, which are the owner's: a real presentation with builds and
+  notes, and a real `.ppt` with notes.
+- The Open questions: the cost of the steps is measured (ADR-0047's update). The cost of notes on
+  the heaviest real slides, and the look of the notes on real presentations, need the owner's
+  presentations, which are private: neither was measured here. A notes' draw is one request under
+  the worker's caps, as a slide's is, and a slide's notes past them cost the column alone.
