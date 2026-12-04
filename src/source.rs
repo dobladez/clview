@@ -605,11 +605,13 @@ impl Input {
         }
     }
 
-    /// Whether this is a regular file of its own, which can be read again from disk, as a pipe or a
-    /// device can't.
+    /// Whether this is a regular file of its own, which can be read again by its path, as a pipe or
+    /// a device can't. Nor can a file read through `/dev` or `/proc` ([`Input::on_disk`]): its path
+    /// opened again (`/dev/stdin`, even redirected from a file) may share the offset this read has
+    /// moved past the head.
     #[cfg_attr(not(any(feature = "org", feature = "slides")), expect(dead_code, reason = "only Org documents and presentations ask"))]
     pub(crate) fn is_a_file(&self) -> bool {
-        matches!(&self.rest, Rest::File(file) if file.metadata().is_ok_and(|m| m.is_file()))
+        self.on_disk().is_ok()
     }
 
     /// The whole file.

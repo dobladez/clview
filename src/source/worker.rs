@@ -88,6 +88,9 @@ pub(crate) trait Worker: Sync {
 
 /// What answers a worker's requests, in turn.
 pub(crate) trait Session {
+    /// That a request of `kind` comes, its payload not yet read: what the session holds that the
+    /// request replaces, let go of here, leaves the payload the room.
+    fn coming(&mut self, _kind: u8) {}
     /// The answer to a request of `kind`, a kind the worker takes: its kind and payload.
     fn answer(&mut self, kind: u8, payload: Vec<u8>) -> (u8, Vec<u8>);
 }
@@ -404,6 +407,11 @@ impl Link {
         self.end(Died::Malformed)
     }
 
+    /// Whether the worker is gone, as far as the viewer has seen: never asked again.
+    pub(crate) fn gone(&self) -> bool {
+        self.shared.dead().is_some()
+    }
+
     /// A way to kill the worker from another thread, while this one waits on its answer.
     pub(crate) fn killer(&self) -> Kill {
         Kill(self.shared.clone())
@@ -463,10 +471,11 @@ fn why(status: ExitStatus) -> Died {
 
 /// The next frame of `from`, of at most `longest(kind)` bytes: its kind, its request's number and
 /// its payload; `None` where `from` ends before one starts. A kind `longest` refuses, or a frame
-/// longer, is an error.
-fn read_frame(from: &mut dyn Read, longest: impl Fn(u8) -> Option<usize>) -> std::io::Result<Option<Frame>> {
+/// longer, is an error. `coming` is told its kind before the rest is read.
+fn read_frame(from: &mut dyn Read, longest: impl Fn(u8) -> Option<usize>, coming: impl FnOnce(u8)) -> std::io::Result<Option<Frame>> {
     let Some(kind) = first_byte(from) else { return Ok(None) };
     let Some(longest) = longest(kind) else { return Err(std::io::Error::from(std::io::ErrorKind::InvalidData)) };
+    coming(kind);
     rest_of_frame(kind, from, longest).map(Some)
 }
 
@@ -523,7 +532,12 @@ fn serve_on(worker: &dyn Worker, from: &mut dyn Read, to: &mut dyn Write, limite
     let mut session = worker.session();
     let longest = |kind: u8| if kind == HELLO { Some(MAX_HELLO) } else { worker.takes(kind).map(|(_, longest)| longest) };
     loop {
-        let Some((kind, number, payload)) = read_frame(from, longest).map_err(|e| format!("not a request: {e}"))? else { return Ok(()) };
+        let coming = |kind: u8| {
+            if kind != HELLO {
+                session.coming(kind)
+            }
+        };
+        let Some((kind, number, payload)) = read_frame(from, longest, coming).map_err(|e| format!("not a request: {e}"))? else { return Ok(()) };
         if limited {
             let budget = if kind == HELLO { HELLO_CPU } else { worker.takes(kind).map_or(HELLO_CPU, |(cpu, _)| cpu) };
             limit_cpu(budget)?;
@@ -720,6 +734,54 @@ mod tests {
         assert!(link.request(1, b"abcde".to_vec(), Duration::from_secs(10), 64).is_err(), "longer than it takes");
         let mut link = spawn(&ECHO).unwrap();
         assert!(link.request(2, Vec::new(), Duration::from_secs(10), 64).is_err(), "a kind it doesn't take");
+    }
+
+    /// A session is told that a request comes once its kind is read, before its payload: what it
+    /// holds can be let go of first.
+    #[test]
+    fn a_session_is_told_of_a_request_before_its_payload_is_read() {
+        // The bytes read of the requests so far, and what that was when the session was told.
+        static READ: AtomicUsize = AtomicUsize::new(0);
+        static TOLD: Mutex<Vec<(u8, usize)>> = Mutex::new(Vec::new());
+        struct Counted(std::io::Cursor<Vec<u8>>);
+        impl Read for Counted {
+            fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+                let n = self.0.read(buf)?;
+                READ.fetch_add(n, Ordering::SeqCst);
+                Ok(n)
+            }
+        }
+        struct Told;
+        impl Worker for Told {
+            fn name(&self) -> &'static str {
+                "told"
+            }
+            fn takes(&self, kind: u8) -> Option<(u64, usize)> {
+                (kind == 1).then_some((1, 64))
+            }
+            fn heap(&self) -> usize {
+                usize::MAX
+            }
+            fn session(&self) -> Box<dyn Session> {
+                struct Tells;
+                impl Session for Tells {
+                    fn coming(&mut self, kind: u8) {
+                        TOLD.lock().unwrap().push((kind, READ.load(Ordering::SeqCst)));
+                    }
+                    fn answer(&mut self, kind: u8, payload: Vec<u8>) -> (u8, Vec<u8>) {
+                        (kind, payload)
+                    }
+                }
+                Box::new(Tells)
+            }
+        }
+        let mut requests = Vec::new();
+        write_frame(&mut requests, 1, 1, &[7; 32]).unwrap();
+        write_frame(&mut requests, 1, 2, &[8; 32]).unwrap();
+        let mut answers = Vec::new();
+        serve_on(&Told, &mut Counted(std::io::Cursor::new(requests)), &mut answers, false).unwrap();
+        // Each frame is 9 bytes, then 32 of its payload: told after its first byte.
+        assert_eq!(*TOLD.lock().unwrap(), [(1, 1), (1, 42)]);
     }
 
     /// A worker whose limit on its CPU time is set: it spins, allocating nothing, and the kernel

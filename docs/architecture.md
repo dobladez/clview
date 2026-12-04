@@ -911,11 +911,16 @@ through its command) and that a key means one setting
   (`deckcraft::SLIDES`, in `source::WORKERS`), and never in the viewer's
   ([ADR-0047](adr/0047-presentations-drawn-by-deckcraft-in-a-worker-process.md)). `Deckcraft::open`
   keeps where the file's bytes are (`Kept`, as an Org document's: its path, a pipe's bytes, or the
-  archive's `Again` and `Bounded`), within `MAX_FILE` (512 MiB), and their length and hash. It gives
-  the bytes to the worker (`OPEN_PACKAGE`, `OPEN_BINARY`, or `OPEN_WRAPPED` for a compound file
-  named as a pptx), shared with the link's writer thread (`Link::request_shared`). The worker
-  answers the slides, their size, and deckcraft's warnings on reading them (`OPENED`), and holds
-  the presentation. A page is a `DRAW`: the slide and the scale, answered with its pixels
+  archive's `Again` and `Bounded`), within `MAX_FILE` (512 MiB). A path under `/dev` or `/proc`
+  is no file to read again (`Input::is_a_file`), so its bytes are kept as a pipe's. `Service::open`
+  reads the bytes in the service's turn, so the viewer holds one presentation's at a time, and
+  keeps their length and hash. It gives the bytes to the worker (`OPEN_PACKAGE`, `OPEN_BINARY`, or
+  `OPEN_WRAPPED` for a compound file named as a pptx), shared with the link's writer thread
+  (`Link::request_shared`). The worker lets go of what it holds as soon as a request's kind says a
+  presentation comes, before its bytes are read (`Session::coming`). It answers the slides, their
+  size in points as `f64`, and deckcraft's warnings on reading them (`OPENED`, `Summary`), and
+  holds the presentation. The viewer counts a slide's pixels from that `f64` size, as the worker
+  does, and narrows it only for `Source::size`. A page is a `DRAW`: the slide and the scale, answered with its pixels
   (`DRAWN`) and its warnings (`slide_warnings`): the slide hidden, and the clicks of its
   animations, the steps of deckcraft-anim's timeline that don't start by themselves. A render that
   panics gives a white image and counts the panic (`deckcraft_render::panics_caught`), so the
@@ -924,9 +929,14 @@ through its command) and that a key means one setting
   worker, started on demand, killed by a timer of its own once idle for 10 s (`IDLE`). The service
   knows the key of the presentation its worker holds (`State::held`), a number each `Deck` gets
   when it is read. A request for another presentation, or to a worker that answers `NOT_HELD`,
-  gives it the bytes first, read again from where they are and refused if their hash changed.
-  Each `Deck` counts the workers killed on it in a row: at three (`MAX_KILLS`), its requests fail
-  at once. A worker's caps: 2 GiB of heap, the file included (`MAX_HEAP`), and 5 s of CPU time a
+  gives it the bytes first, read again from where they are and refused if their hash changed. The
+  worker must then say what it said first (`Summary`). `Service::ask` reads each answer within the
+  turn (its `take`), before it changes the state: the worker that gives an answer that isn't one
+  is let go of, and nothing stays held. Each `Deck` counts the workers lost on it in a row (killed,
+  or let go of for such an answer): at three (`MAX_KILLS`), its requests fail at once. A worker
+  that can't be started, or that is gone between requests (`Link::gone`), is lost on nothing and
+  isn't counted. A worker without an idle timer is let go of at the end of the turn, never within
+  it. A worker's caps: 2 GiB of heap, the file included (`MAX_HEAP`), and 5 s of CPU time a
   request (`CPU`), three times that on the clock. Its session catches deckcraft's panics, each its
   request's failure, and goes on. The kinds of request are numbered, and a later kind takes a
   number of its own. The pool is `threads.rs` with one thread, since the worker draws one slide

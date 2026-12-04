@@ -395,7 +395,7 @@ CodeQL's default setup scans the Rust and the workflows.
   lexer's attributes are in `src/source/markup.rs`.
 - **`tests/it/org.rs`**: Org documents through the viewer, written by the tests: which files are
   Org, by name in any case and by an Emacs mode line whatever the name (a `.txt`, none, a `.md`,
-  UTF-16), through a pipe too; a TODO keyword in colour, done and not, and a picture drawn from
+  UTF-16), through a pipe too, and through `/dev/stdin` redirected from a file; a TODO keyword in colour, done and not, and a picture drawn from
   beside the file, `..` included; in a list, a zip and a tar, its picture read from the archive;
   dark paper and a width; a `#+begin_src mermaid` block drawn, and as code with `--fences code`;
   the documents' limits before it is parsed and HTML's after, said; hostile files (special blocks
@@ -417,7 +417,8 @@ CodeQL's default setup scans the Rust and the workflows.
   pptx whose first part is a stored PDF; `tests/data/old-talk.pps` under each 97-2003 name, and not
   through a pipe); a compound file named `.pptx`, protected or not; one that deckcraft refuses or
   that has no slides, by itself and as a list's tile; a list of them; through a pipe, in a zip and
-  a tar, as text cells; a file past 512 MiB; a hidden slide and the clicks of a slide's
+  a tar, as text cells, through `/dev/stdin` redirected from a file; an empty zip named `.pptx`; a
+  file past 512 MiB; a hidden slide and the clicks of a slide's
   animations said on its page, none in a show without animation, and what deckcraft says on
   reading said with the first page; `/` on a presentation, on a pseudo-terminal, its matches in
   text that wraps, that turns, in a group and in a table each tinted where it is, and a slide whose
@@ -428,8 +429,11 @@ CodeQL's default setup scans the Rust and the workflows.
   worker's heap and a slide
   past its CPU time; on a pseudo-terminal, one worker for a presentation, gone once idle, and one
   for a list's (`ps`); the pin, and that nothing else names deckcraft. The worker's service (a
-  worker that holds nothing, a file changed on disk, three killed in a row, with fake workers that
-  die), the real worker's session on a thread, a slide's size in pixels, a render that panicked
+  worker that holds nothing, a file changed on disk, three killed in a row, a worker that can't be
+  started or is gone between requests, answers that aren't one, no idle timer, a file's bytes read
+  in the service's turn, with fake workers that die), the real worker's session on a thread, a
+  slide's size in pixels, counted as the worker counts them, a presentation let go of before the
+  next one's bytes are read, a render that panicked
   told from a white slide, a slide's text and a match's rectangles as the worker answers them,
   a slide's links (a hyperlink's boxes joined, a shape's action, each cut to the slide, the
   contract's limits) and where each action leads, what the viewer checks of them, and answers cut

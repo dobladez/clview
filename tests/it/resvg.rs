@@ -713,14 +713,35 @@ fn the_labels_fonts_come_without_fontconfig() {
         !blitz.iter().any(|p| p["name"] == "yeslogic-fontconfig-sys"),
         "fontconfig is in Blitz's build: Blitz's `system-fonts`, or parley's `system`, is on"
     );
-    let bindings = metadata["resolve"]["nodes"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .filter(|n| n["id"].as_str().is_some_and(|id| id.contains("#yeslogic-fontconfig-sys@")));
-    for node in bindings {
+    for node in nodes_named(&metadata, "yeslogic-fontconfig-sys") {
         assert!(node["features"].as_array().unwrap().iter().any(|f| f == "dlopen"), "fontconfig linked into the build: {}", node["id"]);
     }
+}
+
+/// The nodes of `metadata`'s resolve that are the packages named `name`: found by the packages'
+/// names, then by their exact ids, which a package from a path or from git spells its own way.
+fn nodes_named<'a>(metadata: &'a serde_json::Value, name: &str) -> Vec<&'a serde_json::Value> {
+    let packages = metadata["packages"].as_array().unwrap();
+    let ids: Vec<&serde_json::Value> = packages.iter().filter(|p| p["name"] == name).map(|p| &p["id"]).collect();
+    metadata["resolve"]["nodes"].as_array().unwrap().iter().filter(|n| ids.contains(&&n["id"])).collect()
+}
+
+/// A package is found by its name whatever its id says: from a path whose directory is its name,
+/// its id has no `#name@`; and nothing else is found with it.
+#[test]
+fn a_packages_nodes_are_found_by_its_name_whatever_its_id_says() {
+    let metadata = serde_json::json!({
+        "packages": [
+            {"name": "yeslogic-fontconfig-sys", "id": "path+file:///vendor/yeslogic-fontconfig-sys#6.0.0"},
+            {"name": "other", "id": "registry+https://github.com/rust-lang/crates.io-index#other@1.0.0"},
+        ],
+        "resolve": {"nodes": [
+            {"id": "registry+https://github.com/rust-lang/crates.io-index#other@1.0.0", "features": []},
+            {"id": "path+file:///vendor/yeslogic-fontconfig-sys#6.0.0", "features": []},
+        ]},
+    });
+    let found: Vec<&serde_json::Value> = nodes_named(&metadata, "yeslogic-fontconfig-sys").into_iter().map(|n| &n["id"]).collect();
+    assert_eq!(found, [&metadata["packages"][0]["id"]]);
 }
 
 /// Inline content directly in a `display: table` box, Mermaid's edge labels, is drawn, as a

@@ -136,6 +136,9 @@ const LINKED: u8 = 7;
 /// Why a worker answered [`FAILED`]: what it was asked isn't a request.
 const MALFORMED: u8 = 1;
 
+/// How an empty zip starts: with the end of its directory, as it has no file.
+const EMPTY_ZIP: &[u8] = b"PK\x05\x06";
+
 /// What kind of presentation a file is.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Kind {
@@ -151,10 +154,15 @@ impl Kind {
     /// The kind of the file at `path`, which starts with `head`, if this backend reads it. A
     /// package is a zip with a file in `ppt/` among the first, or named as a presentation, unless
     /// its first file is a `mimetype` (an epub, an OpenDocument file) or a file among the first is
-    /// a Word document's or a workbook's. A compound file only when named so.
+    /// a Word document's or a workbook's. An empty zip, named as a presentation, is one too, for
+    /// deckcraft to say why it shows nothing. A compound file only when named so.
     fn of(path: &str, head: &[u8]) -> Option<Self> {
+        if head.starts_with(EMPTY_ZIP) {
+            return PPTX.named(path).then_some(Self::Package);
+        }
         if head.starts_with(ZIP) {
-            if Names(head).any(|name| name.starts_with(b"ppt/")) {
+            // A directory's entry (`ppt/`) is no file in it.
+            if Names(head).any(|name| name.starts_with(b"ppt/") && !name.ends_with(b"/")) {
                 return Some(Self::Package);
             }
             let other =
@@ -226,8 +234,7 @@ impl Backend for Deckcraft {
                 None => return Err(error(too_large())),
             },
         };
-        let bytes = kept.bytes().map_err(error)?;
-        let deck = Deck::read(kind, kept, bytes, &SERVICE).map_err(error)?;
+        let deck = Deck::read(kind, kept, &SERVICE).map_err(error)?;
         Ok(Opened::Pages(Box::new(Slides(Arc::new(deck)))))
     }
 }
@@ -281,6 +288,14 @@ struct Held {
 }
 
 impl Session for Held {
+    /// A presentation comes: what it held, let go of before the new one's bytes are read, so an old
+    /// presentation takes none of the room the new one needs.
+    fn coming(&mut self, kind: u8) {
+        if matches!(kind, OPEN_PACKAGE | OPEN_BINARY | OPEN_WRAPPED) {
+            (self.presentation, self.placed) = (None, None);
+        }
+    }
+
     fn answer(&mut self, kind: u8, payload: Vec<u8>) -> (u8, Vec<u8>) {
         // deckcraft's panics cost the request, and the worker goes on: what it holds is read only,
         // and a placement is kept only once whole.
@@ -874,6 +889,33 @@ fn hashed(bytes: &[u8]) -> u64 {
 /// The key of the next presentation read: each has its own.
 static KEYS: AtomicU64 = AtomicU64::new(0);
 
+/// What the worker said of a presentation as it read it ([`OPENED`]): its slides, a slide's width
+/// and height in points, as the worker draws it, and what deckcraft said on reading it.
+#[derive(Clone, Debug, PartialEq)]
+struct Summary {
+    slides: usize,
+    size: (f64, f64),
+    warnings: Vec<String>,
+}
+
+impl Summary {
+    /// What an answer [`OPENED`] says, or why its presentation can't be shown; `None` for an answer
+    /// that isn't one.
+    fn of(answer: &[u8]) -> Option<Result<Self, String>> {
+        let (slides, width, height, warnings) = Cursor::whole(answer, |at| Some((at.u32()?, at.f64()?, at.f64()?, at.strings()?)))?;
+        if slides > MAX_SLIDES {
+            return None;
+        }
+        let points = |p: f64| p.is_finite() && p > 0.0 && p <= f64::from(f32::MAX);
+        Some(match (slides, points(width) && points(height)) {
+            (0, _) => Err("the presentation has no slides".into()),
+            (_, false) => Err("deckcraft gave the slides no size".into()),
+            // At most MAX_SLIDES, so exact as usize.
+            (slides, true) => Ok(Self { slides: slides as usize, size: (width, height), warnings }),
+        })
+    }
+}
+
 /// A presentation, as the viewer knows it: what the worker answered when it read it, and how to
 /// give it the presentation again.
 struct Deck {
@@ -884,38 +926,20 @@ struct Deck {
     /// The length and hash of its bytes when first read: read again, they must be the same.
     len: usize,
     hash: u64,
-    slides: usize,
-    /// A slide's width and height, in points.
-    size: (f32, f32),
-    /// What deckcraft said on reading it, which comes with the first page.
-    warnings: Vec<String>,
-    /// Workers killed on it since one last answered for it.
+    /// What the worker said when it first read it: read again, it must say the same. Its warnings
+    /// come with the first page.
+    summary: Summary,
+    /// Workers lost on it since one last answered for it.
     kills: AtomicU32,
     service: &'static Service,
 }
 
 impl Deck {
-    /// The presentation of `kind` in `bytes`, kept in `kept`, read by `service`'s worker.
-    fn read(kind: Kind, kept: Kept, bytes: Arc<Vec<u8>>, service: &'static Service) -> Result<Self, String> {
+    /// The presentation of `kind`, kept in `kept`, read by `service`'s worker.
+    fn read(kind: Kind, kept: Kept, service: &'static Service) -> Result<Self, String> {
         let key = KEYS.fetch_add(1, Ordering::Relaxed);
-        let (len, hash) = (bytes.len(), hashed(&bytes));
-        let answer = service.open(key, kind, bytes)?;
-        let mut at = Cursor(&answer);
-        let (slides, width, height, warnings) =
-            (|| Some((at.u32()?, at.f64()?, at.f64()?, at.strings()?)))().ok_or_else(|| said(&Died::Malformed, For::Presentation))?;
-        if !at.0.is_empty() || slides > MAX_SLIDES {
-            return Err(said(&Died::Malformed, For::Presentation));
-        }
-        if slides == 0 {
-            return Err("the presentation has no slides".into());
-        }
-        let points = |p: f64| (p.is_finite() && p > 0.0 && p <= f64::from(f32::MAX)).then_some(p as f32);
-        let (Some(width), Some(height)) = (points(width), points(height)) else {
-            return Err("deckcraft gave the slides no size".into());
-        };
-        // At most MAX_SLIDES, so exact as usize.
-        let slides = slides as usize;
-        Ok(Self { key, kind, kept, len, hash, slides, size: (width, height), warnings, kills: AtomicU32::new(0), service })
+        let (summary, (len, hash)) = service.open(key, kind, &kept)?;
+        Ok(Self { key, kind, kept, len, hash, summary, kills: AtomicU32::new(0), service })
     }
 
     /// Its bytes, read again, if they are the bytes it was first read from.
@@ -932,37 +956,41 @@ impl Deck {
     fn drawn(&self, request: Request) -> Frame {
         let mut frame = self.slide(request);
         if request.page == 0 {
-            frame.warnings.splice(0..0, self.warnings.iter().cloned());
+            frame.warnings.splice(0..0, self.summary.warnings.iter().cloned());
         }
         frame
     }
 
     /// Page `request.page` drawn at `request.scale`, with its own warnings, or why not.
     fn slide(&self, request: Request) -> Frame {
-        let Some(slide) = u32::try_from(request.page).ok().filter(|_| request.page < self.slides) else {
+        let Some(slide) = u32::try_from(request.page).ok().filter(|_| request.page < self.summary.slides) else {
             return Frame::failed(request, "no such slide".into());
         };
-        let (width, height) = (f64::from(self.size.0), f64::from(self.size.1));
+        // The slide's size in points as the worker has it, so both round its pixels alike.
+        let (width, height) = self.summary.size;
         let Some((w, h)) = drawn_size(width, height, request.scale) else {
             return Frame::failed(request, "the slide is too large to draw at this size".into());
         };
         let pixels = usize::try_from(u64::from(w).saturating_mul(u64::from(h)).saturating_mul(4)).unwrap_or(usize::MAX);
         let longest = pixels.saturating_add(MAX_OPENED);
-        let answer = match self.service.ask(self, (DRAW, Asked { slide, scale: request.scale }.to_bytes()), DRAWN, longest, For::Slide) {
-            Ok(answer) => answer,
-            Err(why) => return Frame::failed(request, why),
+        let take = |answer: Vec<u8>| {
+            let mut at = Cursor(&answer);
+            let (width, height, warnings) = (at.u32()?, at.u32()?, at.strings()?);
+            if (width, height) != (w, h) || at.0.len() != pixels {
+                return None;
+            }
+            let start = answer.len().saturating_sub(pixels);
+            Some((warnings, Tail(answer, start)))
         };
-        let mut at = Cursor(&answer);
-        let Some((width, height, warnings)) = (|| Some((at.u32()?, at.u32()?, at.strings()?)))() else {
-            return Frame::failed(request, said(&Died::Malformed, For::Slide));
-        };
-        if (width, height) != (w, h) || at.0.len() != pixels {
-            return Frame::failed(request, said(&Died::Malformed, For::Slide));
+        let asked = (DRAW, Asked { slide, scale: request.scale }.to_bytes());
+        match self.service.ask(self, asked, (DRAWN, longest), For::Slide, take) {
+            Ok((warnings, pixels)) => {
+                let mut frame = Frame::failed(request, String::new());
+                (frame.width, frame.height, frame.rgba, frame.error, frame.warnings) = (w, h, Pixels::new(pixels), None, warnings);
+                frame
+            }
+            Err(why) => Frame::failed(request, why),
         }
-        let start = answer.len().saturating_sub(pixels);
-        let mut frame = Frame::failed(request, String::new());
-        (frame.width, frame.height, frame.rgba, frame.error, frame.warnings) = (width, height, Pixels::new(Tail(answer, start)), None, warnings);
-        frame
     }
 }
 
@@ -970,29 +998,34 @@ impl Deck {
     /// Slide `slide`'s text, for a search ([`TEXT_READ`]), or why not, for the reader.
     fn text(&self, slide: usize) -> Result<String, String> {
         let asked = For::Read(slide.saturating_add(1), "text");
-        let Some(at) = u32::try_from(slide).ok().filter(|_| slide < self.slides) else { return Err("the presentation has no such slide".into()) };
-        let text = self.service.ask(self, (TEXT, at.to_le_bytes().to_vec()), TEXT_READ, MAX_SLIDE_TEXT, asked)?;
-        String::from_utf8(text).map_err(|_| said(&Died::Malformed, asked))
+        let Some(at) = u32::try_from(slide).ok().filter(|_| slide < self.summary.slides) else {
+            return Err("the presentation has no such slide".into());
+        };
+        let take = |text: Vec<u8>| String::from_utf8(text).ok();
+        self.service.ask(self, (TEXT, at.to_le_bytes().to_vec()), (TEXT_READ, MAX_SLIDE_TEXT), asked, take)
     }
 
     /// Where characters `from..to` of slide `slide`'s text are on it ([`PLACED`]), or why not, for
     /// the reader.
     fn rects(&self, slide: usize, from: usize, to: usize) -> Result<Vec<(usize, [f32; 4])>, String> {
         let asked = For::Read(slide.saturating_add(1), "text");
-        let (Some(at), Ok(from), Ok(to)) = (u32::try_from(slide).ok().filter(|_| slide < self.slides), u32::try_from(from), u32::try_from(to)) else {
+        let (Some(at), Ok(from), Ok(to)) =
+            (u32::try_from(slide).ok().filter(|_| slide < self.summary.slides), u32::try_from(from), u32::try_from(to))
+        else {
             return Err("the presentation has no such slide".into());
         };
         let payload = [at, from, to].iter().flat_map(|n| n.to_le_bytes()).collect();
-        let answer = self.service.ask(self, (RECTS, payload), PLACED, MAX_RECTS.saturating_mul(16), asked)?;
-        let (rects, rest) = answer.as_chunks::<16>();
         let rect = |rect: &[u8; 16]| {
             let (sides, _) = rect.as_chunks::<4>();
             let mut out = [f32::NAN; 4];
             out.iter_mut().zip(sides).for_each(|(out, side)| *out = f32::from_le_bytes(*side));
             out.iter().all(|side| side.is_finite()).then_some((slide, out))
         };
-        let rects: Option<Vec<_>> = rects.iter().map(rect).collect();
-        rects.filter(|_| rest.is_empty()).ok_or_else(|| said(&Died::Malformed, asked))
+        let take = |answer: Vec<u8>| {
+            let (rects, rest) = answer.as_chunks::<16>();
+            rects.iter().map(rect).collect::<Option<Vec<_>>>().filter(|_| rest.is_empty())
+        };
+        self.service.ask(self, (RECTS, payload), (PLACED, MAX_RECTS.saturating_mul(16)), asked, take)
     }
 }
 
@@ -1001,15 +1034,18 @@ impl Deck {
     /// not, for the reader.
     fn links(&self, slide: usize) -> Result<(Vec<super::Link>, usize), String> {
         let asked = For::Read(slide.saturating_add(1), "links");
-        let Some(at) = u32::try_from(slide).ok().filter(|_| slide < self.slides) else { return Err("the presentation has no such slide".into()) };
-        let answer = self.service.ask(self, (LINKS, at.to_le_bytes().to_vec()), LINKED, MAX_LINKED, asked)?;
-        let read = Cursor::whole(&answer, |at| {
-            let count = usize::try_from(at.u32()?).ok().filter(|n| *n <= MAX_LINKS)?;
-            let more = usize::try_from(at.u32()?).ok()?;
-            let links = (0..count).map(|_| at.link(slide)).collect::<Option<Vec<_>>>()?;
-            Some((links, more))
-        });
-        read.ok_or_else(|| said(&Died::Malformed, asked))
+        let Some(at) = u32::try_from(slide).ok().filter(|_| slide < self.summary.slides) else {
+            return Err("the presentation has no such slide".into());
+        };
+        let take = |answer: Vec<u8>| {
+            Cursor::whole(&answer, |at| {
+                let count = usize::try_from(at.u32()?).ok().filter(|n| *n <= MAX_LINKS)?;
+                let more = usize::try_from(at.u32()?).ok()?;
+                let links = (0..count).map(|_| at.link(slide)).collect::<Option<Vec<_>>>()?;
+                Some((links, more))
+            })
+        };
+        self.service.ask(self, (LINKS, at.to_le_bytes().to_vec()), (LINKED, MAX_LINKED), asked, take)
     }
 }
 
@@ -1052,7 +1088,7 @@ struct SlidesText {
 impl SlidesText {
     fn new(deck: Arc<Deck>) -> Self {
         let queue: Queue = Queue::new();
-        let slides = deck.slides;
+        let slides = deck.summary.slides;
         queue.start("slides text", Reader(deck));
         Self { queue, slides }
     }
@@ -1105,6 +1141,9 @@ struct Service {
     state: Mutex<State>,
     /// How a worker is started: [`SLIDES`], but in the tests.
     spawn: fn() -> Result<Link, Died>,
+    /// Whether a worker started is given an idle timer: always, but in a test of a service whose
+    /// timer can't be started.
+    timer: bool,
 }
 
 struct State {
@@ -1119,6 +1158,25 @@ struct State {
     timed: bool,
 }
 
+/// Why a request to the worker gave nothing to use.
+enum Failed {
+    /// No worker was asked: none could be started, or the presentation's file changed.
+    Unasked(String),
+    /// The worker answered, and said why not.
+    Refused(String),
+    /// The worker was lost on the request: killed, or let go of for an answer that isn't one.
+    Lost(String),
+}
+
+impl Failed {
+    /// Why, for the reader.
+    fn why(self) -> String {
+        match self {
+            Self::Unasked(why) | Self::Refused(why) | Self::Lost(why) => why,
+        }
+    }
+}
+
 /// The wall clock a request may take.
 const fn wall() -> Duration {
     Duration::from_secs(CPU.saturating_mul(WALL as u64))
@@ -1126,7 +1184,13 @@ const fn wall() -> Duration {
 
 impl Service {
     const fn new(spawn: fn() -> Result<Link, Died>) -> Self {
-        Self { state: Mutex::new(State { link: None, held: None, last: None, started: 0, timed: false }), spawn }
+        Self { state: Mutex::new(State { link: None, held: None, last: None, started: 0, timed: false }), spawn, timer: true }
+    }
+
+    /// A service whose workers have no idle timer, as when its thread can't be started.
+    #[cfg(test)]
+    const fn untimed(spawn: fn() -> Result<Link, Died>) -> Self {
+        Self { state: Mutex::new(State { link: None, held: None, last: None, started: 0, timed: false }), spawn, timer: false }
     }
 
     /// The service to this caller alone, while it holds it: a request's turn.
@@ -1134,95 +1198,131 @@ impl Service {
         self.state.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// The worker, in `state`, the turn held: one started first if there is none, for what
-    /// `asked` is for.
+    /// The worker, in `state`, the turn held: one started first if there is none, or if the one
+    /// there is gone, for what `asked` is for.
     fn link<'a>(&'static self, state: &'a mut State, asked: For) -> Result<&'a mut Link, String> {
+        // Gone between requests (killed from outside, or ended): no request of this turn lost it.
+        if state.link.as_ref().is_some_and(Link::gone) {
+            (state.link, state.held) = (None, None);
+        }
         if state.link.is_none() {
             let link = (self.spawn)().map_err(|died| said(&died, asked))?;
             state.held = None;
             state.started = state.started.wrapping_add(1);
             state.last = Some(Instant::now());
             let (service, started) = (self, state.started);
-            // Without a timer, the worker is let go of after this request instead.
-            state.timed = std::thread::Builder::new().name("slides idle".into()).spawn(move || service.idle(started)).is_ok();
+            // Without a timer, the worker is let go of at the end of each turn instead.
+            state.timed = self.timer && std::thread::Builder::new().name("slides idle".into()).spawn(move || service.idle(started)).is_ok();
             state.link = Some(link);
         }
         state.link.as_mut().ok_or_else(|| said(&Died::Unstarted("none started".into()), asked))
     }
 
-    /// The presentation of `kind` in `bytes` read by the worker, which holds it under `key`: the
-    /// answer [`OPENED`], or why not.
-    fn open(&'static self, key: u64, kind: Kind, bytes: Arc<Vec<u8>>) -> Result<Vec<u8>, String> {
+    /// The presentation of `kind`, kept in `kept`, read by the worker, which holds it under `key`:
+    /// what the worker said of it, and the length and hash of its bytes; or why not. Its bytes are
+    /// read in the turn, so the viewer holds one presentation's at a time, however many open at
+    /// once.
+    fn open(&'static self, key: u64, kind: Kind, kept: &Kept) -> Result<(Summary, (usize, u64)), String> {
         let mut state = self.turn();
-        self.read(&mut state, key, kind, bytes)
+        let bytes = kept.bytes()?;
+        let fingerprint = (bytes.len(), hashed(&bytes));
+        let read = self.read(&mut state, key, kind, bytes, None);
+        self.answered(&mut state);
+        read.map(|summary| (summary, fingerprint)).map_err(Failed::why)
     }
 
-    /// [`Service::open`], in `state`, the turn held.
-    fn read(&'static self, state: &mut State, key: u64, kind: Kind, bytes: Arc<Vec<u8>>) -> Result<Vec<u8>, String> {
+    /// The presentation of `kind` in `bytes` read by the worker, in `state`, the turn held, which
+    /// holds it under `key` once it has said what it is: the same as `first` says, if it was read
+    /// before. A worker that answers anything else is let go of.
+    fn read(&'static self, state: &mut State, key: u64, kind: Kind, bytes: Arc<Vec<u8>>, first: Option<&Summary>) -> Result<Summary, Failed> {
         state.held = None;
-        let link = self.link(state, For::Presentation)?;
+        let link = self.link(state, For::Presentation).map_err(Failed::Unasked)?;
         let asked = link.request_shared(kind.request(), bytes, wall(), MAX_OPENED);
-        match answered(link, asked, OPENED) {
-            Ok(Ok(answer)) => {
+        let answer = match answered(link, asked, OPENED) {
+            Ok(Ok(answer)) => answer,
+            Ok(Err(why)) => return Err(Failed::Refused(why)),
+            Err(died) => return Err(self.lost(state, &died, For::Presentation)),
+        };
+        match Summary::of(&answer) {
+            Some(Ok(summary)) if first.is_none_or(|first| *first == summary) => {
                 state.held = Some(key);
-                self.answered(state);
-                Ok(answer)
+                Ok(summary)
             }
-            Ok(Err(why)) => {
-                self.answered(state);
-                Err(why)
-            }
-            Err(died) => {
-                state.link = None;
-                Err(said(&died, For::Presentation))
-            }
+            Some(Err(why)) if first.is_none() => Err(Failed::Refused(why)),
+            _ => Err(self.lost(state, &Died::Malformed, For::Presentation)),
         }
     }
 
-    /// The worker's answer of kind `expected` to a request of `kind` for what `asked` is for, given
-    /// `payload`, about `deck`, at most `longest` bytes; or why not. The presentation is given to
-    /// the worker first if it doesn't hold it. A worker killed on it is counted against `deck`, and
-    /// after [`MAX_KILLS`] in a row, it is asked nothing more.
-    fn ask(&'static self, deck: &Deck, (kind, payload): (u8, Vec<u8>), expected: u8, longest: usize, asked: For) -> Result<Vec<u8>, String> {
+    /// The worker's answer to a request of `kind`, given `payload`, about `deck`: of kind
+    /// `expected`, at most `longest` bytes, and as `take` reads it; or why not, for what `asked` is
+    /// for. The presentation is given to the worker first if it doesn't hold it. A worker lost on
+    /// the request, an answer `take` refuses included, is counted against `deck`. After
+    /// [`MAX_KILLS`] in a row, it is asked nothing more.
+    fn ask<T>(
+        &'static self,
+        deck: &Deck,
+        (kind, payload): (u8, Vec<u8>),
+        (expected, longest): (u8, usize),
+        asked: For,
+        take: impl FnOnce(Vec<u8>) -> Option<T>,
+    ) -> Result<T, String> {
         let mut state = self.turn();
         if deck.kills.load(Ordering::Relaxed) >= MAX_KILLS {
             return Err(format!("deckcraft was stopped {MAX_KILLS} times in a row on this presentation: it is asked nothing more"));
         }
+        let answer = self.asked(&mut state, deck, (kind, payload), (expected, longest), asked, take);
+        // At the turn's end: the presentation given again and the request, one turn of the worker.
+        self.answered(&mut state);
+        match &answer {
+            Ok(_) | Err(Failed::Refused(_)) => deck.kills.store(0, Ordering::Relaxed),
+            Err(Failed::Lost(_)) => {
+                deck.kills.fetch_add(1, Ordering::Relaxed);
+            }
+            Err(Failed::Unasked(_)) => {}
+        }
+        answer.map_err(Failed::why)
+    }
+
+    /// [`Service::ask`], in `state`, the turn held.
+    fn asked<T>(
+        &'static self,
+        state: &mut State,
+        deck: &Deck,
+        (kind, payload): (u8, Vec<u8>),
+        (expected, longest): (u8, usize),
+        asked: For,
+        take: impl FnOnce(Vec<u8>) -> Option<T>,
+    ) -> Result<T, Failed> {
         // Twice at most: a worker that says it holds nothing is given the presentation again.
         for _ in 0..2 {
             if state.held != Some(deck.key) {
-                let read = self.read(&mut state, deck.key, deck.kind, deck.bytes()?);
-                if let Err(why) = read {
-                    if state.link.is_none() {
-                        deck.kills.fetch_add(1, Ordering::Relaxed);
-                    }
-                    return Err(why);
-                }
+                let bytes = deck.bytes().map_err(Failed::Unasked)?;
+                self.read(state, deck.key, deck.kind, bytes, Some(&deck.summary))?;
             }
-            let link = self.link(&mut state, asked)?;
+            let link = self.link(state, asked).map_err(Failed::Unasked)?;
             let answer = link.request(kind, payload.clone(), wall(), longest);
-            if matches!(answer, Ok((NOT_HELD, _))) {
+            if matches!(&answer, Ok((NOT_HELD, said)) if said.is_empty()) {
                 state.held = None;
                 continue;
             }
-            match answered(link, answer, expected) {
-                Ok(answer) => {
-                    deck.kills.store(0, Ordering::Relaxed);
-                    self.answered(&mut state);
-                    return answer;
-                }
-                Err(died) => {
-                    state.link = None;
-                    state.held = None;
-                    deck.kills.fetch_add(1, Ordering::Relaxed);
-                    return Err(said(&died, asked));
-                }
-            }
+            return match answered(link, answer, expected) {
+                Ok(Ok(answer)) => take(answer).ok_or_else(|| self.lost(state, &Died::Malformed, asked)),
+                Ok(Err(why)) => Err(Failed::Refused(why)),
+                Err(died) => Err(self.lost(state, &died, asked)),
+            };
         }
-        Err(said(&Died::Malformed, asked))
+        // Given it, it says again that it holds nothing.
+        Err(self.lost(state, &Died::Malformed, asked))
     }
 
-    /// The worker, as it answered: idle from now, or let go of without a timer.
+    /// The worker, in `state`, let go of, lost on what `asked` was for as `died` says: why, for the
+    /// reader.
+    fn lost(&self, state: &mut State, died: &Died, asked: For) -> Failed {
+        (state.link, state.held) = (None, None);
+        Failed::Lost(said(died, asked))
+    }
+
+    /// The worker, at the end of a turn: idle from now, or let go of without a timer.
     fn answered(&self, state: &mut State) {
         state.last = Some(Instant::now());
         if !state.timed {
@@ -1318,11 +1418,13 @@ struct Slides(Arc<Deck>);
 
 impl Source for Slides {
     fn pages(&self) -> usize {
-        self.0.slides
+        self.0.summary.slides
     }
 
+    /// The size the pager lays a page out by, narrowed from the worker's own.
     fn size(&self, page: usize) -> Option<(f32, f32)> {
-        (page < self.0.slides).then_some(self.0.size)
+        let (width, height) = self.0.summary.size;
+        (page < self.0.summary.slides).then_some((width as f32, height as f32))
     }
 
     fn natural(&self, _page: usize) -> bool {
@@ -1361,8 +1463,16 @@ impl Render for Drawer {
 mod tests {
     use std::sync::atomic::AtomicUsize;
 
+    use super::super::Again;
     use super::super::head::zip_head;
     use super::*;
+
+    /// A turn of the tests that start workers, one at a time: they share six places with every
+    /// other unit test's workers, and a timed service keeps its worker until the test ends it.
+    fn serial() -> MutexGuard<'static, ()> {
+        static SERIAL: Mutex<()> = Mutex::new(());
+        SERIAL.lock().unwrap_or_else(PoisonError::into_inner)
+    }
 
     /// The answer [`OPENED`] for `slides` slides of 960 × 540 points, without warnings.
     fn opened_answer(slides: u32) -> Vec<u8> {
@@ -1430,16 +1540,20 @@ mod tests {
     /// presentation names no place but its slides, so a `#name` is in none.
     #[test]
     fn what_the_worker_answers_of_a_slides_text_is_checked_and_a_slide_it_dies_on_costs_that_slide() {
+        let _turn = serial();
         static MANGLES: Fake = Fake(|| Box::new(Mangles));
         static SERVICE: Service = Service::new(|| worker::spawn(&MANGLES));
-        let deck = Deck::read(Kind::Package, Kept::Memory(some_bytes()), some_bytes(), &SERVICE).unwrap();
+        let deck = Deck::read(Kind::Package, Kept::Memory(some_bytes()), &SERVICE).unwrap();
         let failed = |slide: usize| format!("deckcraft failed on slide {slide}'s text");
         assert_eq!(deck.text(0), Err(failed(1)));
+        assert!(SERVICE.turn().link.is_none(), "a worker that answers what isn't text is let go of");
         assert_eq!(deck.text(1), Err(failed(2)));
         assert_eq!(deck.text(2), Ok("After".to_string()));
         assert_eq!(deck.rects(0, 0, 1), Err(failed(1)));
         assert_eq!(deck.rects(2, 0, 1), Err(failed(3)));
+        assert_eq!(deck.kills.load(Ordering::Relaxed), 2, "each answer that isn't one, a worker lost");
         assert_eq!(deck.text(3), Err("the presentation has no such slide".to_string()));
+        assert_eq!(deck.text(2), Ok("After".to_string()));
         assert_eq!(deck.links(0), Err("deckcraft failed on slide 1's links".to_string()));
         let links = SlidesLinks::new(Arc::new(deck));
         links.set_queue(vec![Ask::Name("x".into()), Ask::Page(2)]);
@@ -1471,14 +1585,15 @@ mod tests {
     /// asked of it after: no worker is started for it again.
     #[test]
     fn three_workers_killed_in_a_row_on_a_presentation_end_what_is_asked_of_it() {
+        let _turn = serial();
         static DYING: Fake = Fake(|| Box::new(DiesDrawing));
         static STARTS: AtomicUsize = AtomicUsize::new(0);
         static SERVICE: Service = Service::new(|| {
             STARTS.fetch_add(1, Ordering::SeqCst);
             worker::spawn(&DYING)
         });
-        let deck = Deck::read(Kind::Package, Kept::Memory(some_bytes()), some_bytes(), &SERVICE).unwrap();
-        assert_eq!((deck.slides, deck.size), (2, (960.0, 540.0)));
+        let deck = Deck::read(Kind::Package, Kept::Memory(some_bytes()), &SERVICE).unwrap();
+        assert_eq!((deck.summary.slides, deck.summary.size), (2, (960.0, 540.0)));
         for _ in 0..MAX_KILLS {
             assert_eq!(deck.drawn(tiny()).error.as_deref(), Some("deckcraft failed on this slide"));
         }
@@ -1521,25 +1636,224 @@ mod tests {
     /// A worker that says it holds no presentation is given it again, and asked again.
     #[test]
     fn a_worker_that_holds_no_presentation_is_given_it_again() {
+        let _turn = serial();
         static FORGETS: Fake = Fake(|| Box::new(Forgets { told: false, reads: 0 }));
         static SERVICE: Service = Service::new(|| worker::spawn(&FORGETS));
-        let deck = Deck::read(Kind::Package, Kept::Memory(some_bytes()), some_bytes(), &SERVICE).unwrap();
+        let deck = Deck::read(Kind::Package, Kept::Memory(some_bytes()), &SERVICE).unwrap();
         let frame = deck.drawn(tiny());
         assert_eq!((frame.error, frame.width, frame.height, &frame.rgba[..]), (None, 2, 1, &[255, 0, 0, 255, 255, 0, 0, 255][..]));
         assert_eq!(frame.warnings, ["read 2 times"]);
         SERVICE.end();
     }
 
+    /// A session that reads any presentation as two slides of 960 × 540 points and draws a slide
+    /// only once it holds one: red, two pixels. Its slides are three in every read but the first,
+    /// with `changes`.
+    struct Holds {
+        reads: usize,
+        changes: bool,
+    }
+
+    impl Session for Holds {
+        fn answer(&mut self, kind: u8, _payload: Vec<u8>) -> (u8, Vec<u8>) {
+            match kind {
+                DRAW if self.reads == 0 => (NOT_HELD, Vec::new()),
+                DRAW => {
+                    let mut out = [2u32.to_le_bytes(), 1u32.to_le_bytes()].concat();
+                    put_strings(&mut out, &[]);
+                    out.extend_from_slice(&[255, 0, 0, 255, 255, 0, 0, 255]);
+                    (DRAWN, out)
+                }
+                _ => {
+                    self.reads += 1;
+                    (OPENED, opened_answer(if self.changes && self.reads > 1 { 3 } else { 2 }))
+                }
+            }
+        }
+    }
+
+    /// A presentation's bytes are read in the service's turn, as it opens and as it is given again
+    /// to a worker that doesn't hold it: the viewer holds one presentation's at a time, however
+    /// many open at once.
+    #[test]
+    fn a_presentations_bytes_are_read_in_the_services_turn() {
+        let _turn = serial();
+        static FORGETS: Fake = Fake(|| Box::new(Forgets { told: false, reads: 0 }));
+        static SERVICE: Service = Service::new(|| worker::spawn(&FORGETS));
+        static READS: AtomicUsize = AtomicUsize::new(0);
+        static OUTSIDE: AtomicUsize = AtomicUsize::new(0);
+        let again: Again = Arc::new(|| {
+            READS.fetch_add(1, Ordering::SeqCst);
+            if SERVICE.state.try_lock().is_ok() {
+                OUTSIDE.fetch_add(1, Ordering::SeqCst);
+            }
+            Ok(some_bytes().to_vec())
+        });
+        let deck = Deck::read(Kind::Package, Kept::Held(again, None), &SERVICE).unwrap();
+        assert_eq!(deck.drawn(tiny()).error, None);
+        assert_eq!((READS.load(Ordering::SeqCst), OUTSIDE.load(Ordering::SeqCst)), (2, 0), "read twice, each in the turn");
+        SERVICE.end();
+    }
+
+    /// A slide's pixels are counted from its size in points as the worker has it, never narrowed:
+    /// 960 × 508.2 points at 800 pixels wide is 423 high, where 508.2 narrowed would be 424.
+    #[test]
+    fn a_slides_pixels_are_counted_as_the_worker_counts_them() {
+        let _turn = serial();
+        static SERVICE: Service = Service::new(|| worker::spawn(&SLIDES));
+        let mut p = with_shapes(|_| Vec::new());
+        p.slide_size.height = 508.2;
+        let bytes = Arc::new(deckcraft_pptx::export(&p).unwrap());
+        let deck = Deck::read(Kind::Package, Kept::Memory(bytes), &SERVICE).unwrap();
+        let (width, height) = deck.summary.size;
+        let scale = 800.0 / 960.0;
+        assert_ne!(drawn_size(width, f64::from(height as f32), scale), drawn_size(width, height, scale), "a size its narrowing rounds apart");
+        let frame = deck.drawn(Request { scale, ..tiny() });
+        assert_eq!((frame.error, frame.width, frame.height), (None, 800, 423));
+        SERVICE.end();
+    }
+
+    /// A worker that can't be started costs the request, and isn't counted against the
+    /// presentation: it was lost on nothing. Nor is a worker gone between requests, which is
+    /// started again.
+    #[test]
+    fn a_worker_that_cant_be_started_or_is_gone_between_requests_is_no_kill() {
+        let _turn = serial();
+        static HOLDS: Fake = Fake(|| Box::new(Holds { reads: 0, changes: false }));
+        static STARTS: AtomicUsize = AtomicUsize::new(0);
+        static SERVICE: Service = Service::new(|| match STARTS.fetch_add(1, Ordering::SeqCst) {
+            0 | 1 => worker::spawn(&HOLDS),
+            _ => Err(Died::TooMany),
+        });
+        let deck = Deck::read(Kind::Package, Kept::Memory(some_bytes()), &SERVICE).unwrap();
+        // Gone, as a kill from outside leaves it: the next request starts another.
+        SERVICE.turn().link.as_ref().unwrap().killer().kill();
+        assert_eq!(deck.drawn(tiny()).error, None);
+        assert_eq!(STARTS.load(Ordering::SeqCst), 2);
+        SERVICE.end();
+        for _ in 0..=MAX_KILLS {
+            let said = deck.drawn(tiny()).error;
+            assert_eq!(said.as_deref(), Some("too many of clv's worker processes at once: the presentation isn't drawn"));
+        }
+        assert_eq!(deck.kills.load(Ordering::Relaxed), 0);
+    }
+
+    /// An answer that isn't one changes nothing before it is found so: the worker that gave it is
+    /// let go of, nothing is held, and it is counted against the presentation. So an answer to a
+    /// read cut short, a slide of another size or another length, a presentation read again that
+    /// says other slides than it said first, and a `NOT_HELD` with something in it.
+    #[test]
+    fn an_answer_that_isnt_one_lets_the_worker_go_and_counts_against_the_presentation() {
+        let _turn = serial();
+        static CUT: Fake = Fake(|| Box::new(Cut));
+        static GARBLES: Fake = Fake(|| Box::new(Garbles));
+        static CHANGES: Fake = Fake(|| Box::new(Holds { reads: 0, changes: true }));
+        static SAYS: Fake = Fake(|| Box::new(Says));
+        static CUT_SERVICE: Service = Service::new(|| worker::spawn(&CUT));
+        static GARBLES_SERVICE: Service = Service::new(|| worker::spawn(&GARBLES));
+        static CHANGES_SERVICE: Service = Service::new(|| worker::spawn(&CHANGES));
+        static SAYS_SERVICE: Service = Service::new(|| worker::spawn(&SAYS));
+        /// Reads any presentation as two slides, its answer cut a byte short.
+        struct Cut;
+        impl Session for Cut {
+            fn answer(&mut self, _kind: u8, _payload: Vec<u8>) -> (u8, Vec<u8>) {
+                let mut answer = opened_answer(2);
+                answer.pop();
+                (OPENED, answer)
+            }
+        }
+        /// Reads any presentation as two slides, and draws a slide 3 × 1 pixels, its pixels one short.
+        struct Garbles;
+        impl Session for Garbles {
+            fn answer(&mut self, kind: u8, _payload: Vec<u8>) -> (u8, Vec<u8>) {
+                match kind {
+                    DRAW => {
+                        let mut out = [3u32.to_le_bytes(), 1u32.to_le_bytes()].concat();
+                        put_strings(&mut out, &[]);
+                        out.extend_from_slice(&[0; 11]);
+                        (DRAWN, out)
+                    }
+                    _ => (OPENED, opened_answer(2)),
+                }
+            }
+        }
+        /// Reads any presentation as two slides, counting its reads, and says it holds none with
+        /// something more.
+        struct Says;
+        static SAYS_READS: AtomicUsize = AtomicUsize::new(0);
+        impl Session for Says {
+            fn answer(&mut self, kind: u8, _payload: Vec<u8>) -> (u8, Vec<u8>) {
+                match kind {
+                    DRAW => (NOT_HELD, vec![1]),
+                    _ => {
+                        SAYS_READS.fetch_add(1, Ordering::SeqCst);
+                        (OPENED, opened_answer(2))
+                    }
+                }
+            }
+        }
+        let refused = Deck::read(Kind::Package, Kept::Memory(some_bytes()), &CUT_SERVICE).err();
+        assert_eq!(refused.as_deref(), Some("deckcraft failed on this presentation"));
+        let state = CUT_SERVICE.turn();
+        assert!(state.held.is_none() && state.link.is_none(), "a read cut short: nothing held, the worker let go of");
+        drop(state);
+        for (service, said) in [
+            (&GARBLES_SERVICE, "deckcraft failed on this slide"),
+            (&CHANGES_SERVICE, "deckcraft failed on this presentation"),
+            (&SAYS_SERVICE, "deckcraft failed on this slide"),
+        ] {
+            let deck = Deck::read(Kind::Package, Kept::Memory(some_bytes()), service).unwrap();
+            // Read again for the request: a worker that holds it says what it said first.
+            service.turn().held = None;
+            assert_eq!(deck.drawn(tiny()).error.as_deref(), Some(said));
+            let state = service.turn();
+            assert!(state.held.is_none() && state.link.is_none(), "{said}: nothing held, the worker let go of");
+            drop(state);
+            assert_eq!(deck.kills.load(Ordering::Relaxed), 1, "{said}");
+            service.end();
+        }
+        assert_eq!(SAYS_READS.load(Ordering::SeqCst), 2, "a NOT_HELD with something in it: the presentation never given again");
+    }
+
+    /// Without an idle timer, the worker is let go of at the end of a turn, not within it: a
+    /// presentation given to a new worker is drawn by that worker.
+    #[test]
+    fn without_an_idle_timer_a_slide_is_drawn_by_the_worker_given_its_presentation() {
+        let _turn = serial();
+        static HOLDS: Fake = Fake(|| Box::new(Holds { reads: 0, changes: false }));
+        static SERVICE: Service = Service::untimed(|| worker::spawn(&HOLDS));
+        let deck = Deck::read(Kind::Package, Kept::Memory(some_bytes()), &SERVICE).unwrap();
+        assert!(SERVICE.turn().link.is_none(), "let go of once it answered");
+        for _ in 0..2 {
+            assert_eq!(deck.drawn(tiny()).error, None);
+        }
+    }
+
+    /// A worker told that a presentation comes lets go of the one it holds, and of the slide it
+    /// placed, before the new one's bytes are read; told of anything else, it keeps them.
+    #[test]
+    fn a_worker_told_a_presentation_comes_lets_go_of_the_one_it_holds() {
+        let mut held = Held { presentation: Some((with_shapes(|_| Vec::new()), None)), placed: None };
+        assert_eq!(held.answer(TEXT, 0u32.to_le_bytes().to_vec()).0, TEXT_READ);
+        for kind in [DRAW, TEXT, RECTS, LINKS] {
+            held.coming(kind);
+            assert!(held.presentation.is_some() && held.placed.is_some(), "{kind}");
+        }
+        held.coming(OPEN_PACKAGE);
+        assert!(held.presentation.is_none() && held.placed.is_none());
+    }
+
     /// A presentation read again for a worker that doesn't hold it fails its request if its file
     /// changed since: it is no longer the presentation shown.
     #[test]
     fn a_presentation_whose_file_changed_since_it_opened_fails_its_requests() {
+        let _turn = serial();
         static FORGETS: Fake = Fake(|| Box::new(Forgets { told: true, reads: 0 }));
         static SERVICE: Service = Service::new(|| worker::spawn(&FORGETS));
         let path = std::env::temp_dir().join(format!("clview-slides-changed-{}.pptx", std::process::id()));
         std::fs::write(&path, b"PK\x03\x04 first").unwrap();
         let kept = Kept::Disk(path.clone());
-        let deck = Deck::read(Kind::Package, kept.clone(), kept.bytes().unwrap(), &SERVICE).unwrap();
+        let deck = Deck::read(Kind::Package, kept.clone(), &SERVICE).unwrap();
         assert_eq!(deck.drawn(tiny()).error, None);
         std::fs::write(&path, b"PK\x03\x04 later").unwrap();
         SERVICE.turn().held = None;
@@ -1552,6 +1866,7 @@ mod tests {
     /// slide it hasn't, refused; and a compound file named as a package, said to be none.
     #[test]
     fn the_worker_reads_a_presentation_and_draws_its_slides() {
+        let _turn = serial();
         static SERVICE: Service = Service::new(|| worker::spawn(&SLIDES));
         let mut p = deckcraft_model::defaults::new_presentation(None);
         p.slides.clear();
@@ -1561,17 +1876,17 @@ mod tests {
             p.slides.push(Arc::new(slide));
         }
         let bytes = Arc::new(deckcraft_pptx::export(&p).unwrap());
-        let deck = Deck::read(Kind::Package, Kept::Memory(bytes.clone()), bytes, &SERVICE).unwrap();
-        assert_eq!(deck.slides, 3);
+        let deck = Deck::read(Kind::Package, Kept::Memory(bytes), &SERVICE).unwrap();
+        assert_eq!(deck.summary.slides, 3);
         let frame = deck.drawn(Request { page: 2, scale: 0.1, ..Request::default() });
-        let (w, h) = drawn_size(f64::from(deck.size.0), f64::from(deck.size.1), 0.1).unwrap();
+        let (w, h) = drawn_size(deck.summary.size.0, deck.summary.size.1, 0.1).unwrap();
         assert_eq!((frame.error, frame.width, frame.height, frame.rgba.len()), (None, w, h, (w * h * 4) as usize));
         assert!(frame.rgba.as_chunks::<4>().0.iter().all(|p| p == &[255, 255, 255, 255]), "a blank slide is white");
         assert_eq!(deck.drawn(Request { page: 3, ..tiny() }).error.as_deref(), Some("no such slide"));
         let mut compound = COMPOUND.to_vec();
         compound.resize(4096, 0);
         let compound = Arc::new(compound);
-        let refused = Deck::read(Kind::Wrapped, Kept::Memory(compound.clone()), compound, &SERVICE).err();
+        let refused = Deck::read(Kind::Wrapped, Kept::Memory(compound), &SERVICE).err();
         assert_eq!(refused.as_deref(), Some("not a presentation: a compound file, named as a package"));
         SERVICE.end();
     }
@@ -1896,6 +2211,11 @@ mod tests {
             assert_eq!(Kind::of(name, &unnamed), Some(Kind::Package), "{name}");
         }
         assert_eq!(Kind::of("talk.zip", &unnamed), None);
+        let folders = zip_head(&[("ppt/", b""), ("ppt/assets/", b""), ("notes.txt", b"notes")]);
+        assert_eq!((Kind::of("talk.zip", &folders), Kind::of("talk.pptx", &folders)), (None, Some(Kind::Package)), "folders named ppt/ only");
+        let mut empty = EMPTY_ZIP.to_vec();
+        empty.resize(22, 0);
+        assert_eq!((Kind::of("talk.zip", &empty), Kind::of("talk.pptx", &empty)), (None, Some(Kind::Package)), "an empty zip");
     }
 
     #[test]

@@ -432,6 +432,27 @@ fn a_presentation_shows_through_a_pipe_in_an_archive_and_as_text_cells() {
     assert!(out.status.success() && !out.stdout.is_empty(), "{}", text(&out.stderr));
 }
 
+/// A presentation through `/dev/stdin`, redirected from a file, is read whole, as through a pipe:
+/// opened again by that path, it would be read on from where its head was read, as on macOS.
+#[test]
+fn a_presentation_through_dev_stdin_from_a_file_is_read_whole() {
+    let path = write(tmp("slides-stdin", "talk.pptx"), &deck(2, 960.0, 540.0));
+    let out = piped().stdin(std::fs::File::open(&path).unwrap()).output().unwrap();
+    assert!(out.status.success() && out.stderr.is_empty(), "{}", text(&out.stderr));
+    assert_eq!(images(&out.stdout).len(), 2);
+}
+
+/// An empty zip named as a presentation is deckcraft's, which says why it shows nothing; named
+/// as a zip, it is the archives'.
+#[test]
+fn an_empty_zip_named_as_a_presentation_says_why_it_shows_nothing() {
+    let empty = [b"PK\x05\x06".as_slice(), &[0; 18]].concat();
+    let out = view(&write(tmp("slides-empty", "talk.pptx"), &empty), &["--protocol", "kitty"]);
+    assert!(!out.status.success() && text(&out.stderr).contains("ppt/presentation.xml"), "{}", text(&out.stderr));
+    let out = view(&write(tmp("slides-empty", "talk.zip"), &empty), &["--protocol", "kitty"]);
+    assert!(text(&out.stderr).contains("nothing in it that clv shows"), "{}", text(&out.stderr));
+}
+
 /// A file past the cap, 512 MiB, is refused, the cap named, before deckcraft is asked.
 #[test]
 fn a_presentation_past_512_mib_is_refused() {

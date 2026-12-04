@@ -244,3 +244,67 @@ Each test, with what was reverted and how it failed:
   presentations, so none comes out.
 - Not done, for a later spec or the backlog: a total time for a presentation's search, as a
   PDF's search has (Task 4).
+
+## Codex review, round 1
+
+Codex reviewed Tasks 1 and 2, and found 11 things to fix. They are one commit, made after Task 5,
+since the review reached the implementer after Task 5's commit. Each fix holds for the requests of
+Tasks 3 to 5 too (`TEXT`, `RECTS`, `LINKS`): those go through the same `Service::ask`.
+
+1. Several tiles could each read a file of 512 MiB before the service's lock. `Service::open` now
+   reads the bytes in the turn, so the viewer holds one presentation's bytes at a time. ADR-0047's
+   Decision 3 says so, and adds the bytes of a presentation through a pipe, which the viewer keeps.
+2. The viewer narrowed a slide's size to `f32` before it counted the pixels, and the worker counts
+   them from `f64`. `Deck` now keeps the worker's `f64` size (`Summary`), and narrows it only for
+   `Source::size`.
+3. `/dev/stdin` redirected from a file was read again by its path, which on macOS goes on from
+   where the head was read. `Input::is_a_file` is now `Input::on_disk().is_ok()`, which refuses
+   paths under `/dev` and `/proc`. It fixes the Org backend too, which read its document without
+   its first 1,024 bytes: `CHANGELOG.md` has a line under `Fixed`.
+4. The worker read a new presentation's bytes while it held the old one. `Session::coming` tells a
+   session a request's kind before its payload is read, and `Held` lets go of what it holds there.
+5. A worker that couldn't be started counted as a kill on the presentation. `Failed` now tells a
+   worker lost on a request (`Lost`) from one never asked (`Unasked`), and only `Lost` counts. A
+   worker gone between requests (`Link::gone`) is started again, and not counted either.
+6. Answers changed the state before they were checked. `Service::ask` now takes a `take` that reads
+   the answer within the turn. An answer `take` refuses lets the worker go, holds nothing, and
+   counts against the presentation. A read again must say what the first read said, and a
+   `NOT_HELD` must be empty. A worker that says `NOT_HELD` again after it was given the
+   presentation is let go of too.
+7. `Session::pid` in `tests/it/view_pager.rs` is now `cfg(feature = "slides")`, as its only caller
+   is. It was not built locally: CONTRIBUTING says not to build other feature sets, so CI's
+   nightly run (or `gh workflow run CI`) checks it.
+8. Without an idle timer, `answered` let the worker go within the turn, between the read again and
+   the request. `answered` is now called once, at the end of each turn.
+9. A zip whose only `ppt/` names were directories' entries was claimed. A name that ends with `/`
+   no longer counts.
+10. An empty zip starts with the end of its directory (`PK\5\6`), not `PK\3\4`. Named as a
+    presentation, it is now deckcraft's, which says `missing or unreadable ppt/presentation.xml`.
+11. The check of fontconfig's bindings found them by their id's spelling. It now finds the packages
+    by name, then their resolve nodes by exact id (`nodes_named`).
+
+A change to the tests that the fixes needed: an answer that isn't one now costs a worker, so the
+test of a slide's text that `Mangles` answers reads slide 3 again before its links, to keep the
+kills under three. The unit tests that start workers now take turns (`serial`): with the new tests,
+they took more than the six places the unit tests' workers share.
+
+Each test, with what was reverted and how it failed:
+
+| Test | Reverted | How it failed |
+|---|---|---|
+| `a_presentations_bytes_are_read_in_the_services_turn` | the bytes read before the turn | one read of two outside the turn |
+| `a_slides_pixels_are_counted_as_the_worker_counts_them` | the size narrowed to `f32` | `deckcraft failed on this slide`, where it draws 800 × 423 |
+| `a_worker_told_a_presentation_comes_lets_go_of_the_one_it_holds` | `Held::coming` | the presentation still held |
+| `a_session_is_told_of_a_request_before_its_payload_is_read` | `coming` called after the payload | told after 41 and 82 bytes, not 1 and 42 |
+| `a_worker_that_cant_be_started_or_is_gone_between_requests_is_no_kill` | an unasked request counted | `deckcraft was stopped 3 times in a row` |
+| same | `Link::gone` not asked | `deckcraft failed on this slide`, where it draws |
+| `an_answer_that_isnt_one_lets_the_worker_go_and_counts_against_the_presentation` | a read cut short, held and refused | the worker kept, the presentation held |
+| same | an answer `take` refuses, refused | the worker kept |
+| same | a read again not compared with the first | the slide drawn |
+| same | a `NOT_HELD` with something in it taken | the presentation read 3 times, not 2 |
+| `without_an_idle_timer_a_slide_is_drawn_by_the_worker_given_its_presentation` | `answered` in the read | `deckcraft failed on this slide` |
+| `a_package_is_a_zip_with_ppt_files_first_or_named_so` | directories' entries counted | `talk.zip` of folders claimed |
+| `an_empty_zip_named_as_a_presentation_says_why_it_shows_nothing` | the empty zip's signature | `nothing in it that clv shows` |
+| `a_presentation_through_dev_stdin_from_a_file_is_read_whole` | `is_a_file` as before | `invalid Zip archive` |
+| `an_org_file_through_dev_stdin_from_a_file_is_read_whole` | `is_a_file` as before | nothing of the document shown |
+| `a_packages_nodes_are_found_by_its_name_whatever_its_id_says` | the id's spelling | the bindings from a path not found |

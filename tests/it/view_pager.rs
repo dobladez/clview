@@ -218,6 +218,7 @@ impl Session {
     }
 
     /// The process id of what runs on the pseudo-terminal, whose descendants `clv`'s workers are.
+    #[cfg(feature = "slides")]
     pub(crate) fn pid(&self) -> u32 {
         self.child.id()
     }

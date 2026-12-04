@@ -88,6 +88,23 @@ fn a_mode_line_says_org_whatever_the_name_and_through_a_pipe() {
     assert_eq!(printed.iter().map(shows).collect::<Vec<_>>(), [[true, true, false]], "through a pipe: {}", text(&out.stderr));
 }
 
+/// An Org file through `/dev/stdin`, redirected from a file, is read whole, as through a pipe:
+/// opened again by that path, it would be read on from where its head was read, as on macOS.
+#[test]
+fn an_org_file_through_dev_stdin_from_a_file_is_read_whole() {
+    let org = format!("# -*- mode: org -*-\n{}", notes("file:blue.png"));
+    let path = write(tmp("org-stdin", "notes.org"), org.as_bytes());
+    let out = crate::bin::clv()
+        .args(["/dev/stdin", "--protocol", "kitty"])
+        .env("TERM", "dumb")
+        .env_remove("TMUX")
+        .stdin(std::fs::File::open(&path).unwrap())
+        .output()
+        .unwrap();
+    let printed: Vec<image::RgbImage> = images(&out.stdout).iter().map(|page| image::load_from_memory(&page.png).unwrap().to_rgb8()).collect();
+    assert_eq!(printed.iter().map(shows).collect::<Vec<_>>(), [[true, true, false]], "{}", text(&out.stderr));
+}
+
 /// Through a pipe, an Org file is read to a byte past the documents' limit and no further: the
 /// viewer refuses it and stops reading, so what writes to the pipe finds it closed.
 #[test]

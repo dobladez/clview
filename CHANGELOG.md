@@ -14,6 +14,11 @@ works today. A version's section becomes the notes of its
   page says when its slide is hidden, and how many clicks of animation it has. `/` searches the
   text of a presentation's slides, and `f` follows their links to slides, files and web addresses.
 
+### Fixed
+
+- On macOS, an Org document given as `/dev/stdin` and redirected from a file showed without its
+  first 1,024 bytes. clv now reads it whole, as through a pipe.
+
 ## 0.7.0 (2026-11-30)
 
 ### Added

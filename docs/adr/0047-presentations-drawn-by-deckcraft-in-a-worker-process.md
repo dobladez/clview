@@ -38,7 +38,9 @@ service that shares one worker among the files that need it.
    pager shows one file at a time, and the tiles of a list each need a read of their own. The
    worker is killed once idle for 10 s, and started again when it is wanted. The most that
    presentations cost at once is that worker's heap and stack, and the viewer's copy of a file
-   while it gives it to the worker: 2 GiB, 64 MiB and 512 MiB.
+   while it gives it to the worker: 2 GiB, 64 MiB and 512 MiB. The viewer reads a file's bytes
+   in the worker's turn, so it holds one copy at a time, however many presentations open at
+   once. A presentation through a pipe adds its bytes, which the viewer keeps.
 4. **The caps:**
 
    | Cap | Value | Why |
@@ -51,8 +53,10 @@ service that shares one worker among the files that need it.
 
 5. **A presentation's file goes to the worker whole,** once for each worker that reads it. The
    viewer keeps where the bytes are, not the bytes: the file on disk, an archive's file read
-   again from the archive, and a pipe's bytes alone in memory. The worker lets its copy go once
-   the presentation is read. deckcraft keeps no part that it doesn't draw: a presentation of
+   again from the archive, and a pipe's bytes alone in memory. A file read through `/dev` or
+   `/proc` (`/dev/stdin`) is kept as a pipe's bytes, since its path opened again can go on from
+   where the first read stopped. The worker lets go of the presentation it holds before it reads
+   the next one's bytes, and lets its copy go once the presentation is read. deckcraft keeps no part that it doesn't draw: a presentation of
    256 MiB of video holds 0.7 MiB once read.
 6. **The search takes a slide's text as one chunk,** as it takes a PDF's page. So the viewer
    knows the chunks when the presentation opens, and asks the worker nothing for them. The
