@@ -1,6 +1,6 @@
 # Spec-0020: Show a deck's animation steps and speaker notes
 
-- **Status:** Ready
+- **Status:** Implementing
 - **Date:** 2026-12-02
 - **Related:**
   - [Spec-0019](0019-show-powerpoint-presentations.md): the presentations backend, which this spec
@@ -346,3 +346,4 @@ One checkbox each: a session's work, and a commit that builds and passes on its 
   linking what it draws, a turn keeping the `Deck` and not the worker, the cap's fallback, the
   limits and failures of notes, and Tasks and Done made concrete. Dropped: "searched on the last
   step's page only", which could tint text that an exit had removed (spec-update).
+- 2026-12-04 — Implementing ([notes](0020-show-a-decks-animation-steps-and-speaker-notes-impl-20261204_1910.md)).
