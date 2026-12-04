@@ -308,3 +308,71 @@ Each test, with what was reverted and how it failed:
 | `a_presentation_through_dev_stdin_from_a_file_is_read_whole` | `is_a_file` as before | `invalid Zip archive` |
 | `an_org_file_through_dev_stdin_from_a_file_is_read_whole` | `is_a_file` as before | nothing of the document shown |
 | `a_packages_nodes_are_found_by_its_name_whatever_its_id_says` | the id's spelling | the bindings from a path not found |
+
+## Codex review, round 2
+
+Ten findings, each fixed in this commit:
+
+1. A hyperlink on a word that wraps where it has no break got a box on its first line alone:
+   deckcraft finds a linked run's line by the run's first character, with the line's end counted
+   in. `links_of` no longer takes deckcraft's boxes for text. A link's rectangles are now the spans
+   of its characters on each line of its paragraph (`boxes`), as a search's are.
+2. Two hyperlinks alike in one box, with text between them, were one link, since boxes were
+   joined by shape and link. `linked` now finds a paragraph's links in its runs: runs side by side
+   under equal links are one, and a character under none between them makes two.
+3. `on_slide` cut a rectangle to the slide before it checked its sides, and `f64::max` makes a
+   number of a NaN, so a shape past any size gave the whole slide. It now checks the sides first.
+   `mapped`, which maps a line's bounds onto the slide, checks each corner too.
+4. The text of a search held paragraphs wholly off the slide, whose matches had no rectangle. A
+   line that meets the slide is now read whole, and a line wholly off it is left out. The lines on
+   the slide, one after another, make a piece of a paragraph (`Line`, with its first character in
+   the paragraph), so a range still maps to the right characters.
+5. A deck's path put back as a FIFO made `File::open` wait for good, with the service's lock held.
+   `Kept::bytes` now checks that the path is still a regular file first. A FIFO put in its place
+   between that check and the open still blocks; the lock is left as it is, as asked.
+6. The worker set a request's CPU budget after `Session::coming`, so the previous deck was let go
+   of under the last request's budget. `serve_on` now sets the budget as soon as it reads the
+   kind, then tells the session. It takes the limit as a function, so a unit test sees the order.
+7. The worker read the clock at each `OPEN`, so a date field could change on a read again, and a
+   search's rectangles tint other characters. The viewer now reads the clock once, when a `Deck` is
+   first read (`Deck::now`), and sends that moment after the bytes of every open request
+   (`MOMENT`, `moment`, `timed`; `Link::request_shared_with` writes bytes of the viewer's own after
+   the shared ones). Spec-0020's requests can use the same moment.
+8. `head::mimetype` had no caller in a build with `slides` and no `word` or `sheet`. It is now
+   `cfg_attr(not(any(feature = "word", feature = "sheet", test)), expect(dead_code))`.
+9. `Link::gone` had no caller without `slides`, in a build with `pdf` and another worker. It is now
+   `cfg_attr(not(feature = "slides"), expect(dead_code))`. Inside `worker.rs`'s own
+   `allow(dead_code)`, which builds without `pdf` take, an `expect` on an item still holds: a
+   scratch file checked that with `rustc`.
+10. The changelog said that presentations open through a pipe and that `f` follows their links,
+    which a PowerPoint 97-2003 one doesn't. The entry now says so.
+
+8 and 9 were made by reading the code. CONTRIBUTING says not to build other feature sets here, so
+CI's nightly run (or `gh workflow run CI`) checks them.
+
+Usage now says that a date field shows the moment clv opened the presentation, and that a search
+leaves out a line wholly off the slide. ADR-0047's Decision 5 has the moment, the FIFO and the
+budget's order. The links come in a new order, the text's first and then the shapes', which the
+contract's limits keep; the viewer sorts them by where they are.
+
+Each test, with what was reverted and how it failed:
+
+| Test | Reverted | How it failed |
+|---|---|---|
+| `a_link_on_a_word_that_wraps_has_a_rectangle_on_each_line` | `links_of` as it was | 1 rectangle of the 8 the search has |
+| `two_links_alike_with_text_between_them_are_two` | `links_of` as it was | one link of two rectangles, not two of one |
+| same | `linked` joining equal links whatever is between them | one link across both words |
+| `a_rectangle_with_a_side_that_isnt_a_number_is_none` | `on_slide` cutting before it checks | a NaN side made 0 |
+| `a_shape_past_any_size_on_the_slide_is_no_link` | the same | the whole slide a link (`[0, 0, 960, 540]`) |
+| `a_slides_text_off_the_slide_is_left_out_and_each_word_read_is_on_it` | every line read | `Gone` and the lines above and below the slide read |
+| same | a piece's first character in its paragraph not counted | no rectangle for `the`, the first word of a piece that starts on a paragraph's third line |
+| `a_presentation_whose_file_turned_into_a_fifo_is_not_opened_again` | the check of a regular file | no answer in 10 s (`Timeout`) |
+| `a_session_is_told_of_a_request_after_its_cpu_budget_and_before_its_payload` | the budget set after `coming` | told with 0 and 1 budgets set, not 1 and 2 |
+| `a_presentations_date_fields_show_the_moment_it_was_first_read_each_time_it_is_read_again` | the worker reading the clock | `12/4/2026`, not `2/3/2001` |
+| same | the viewer reading the clock at each read | the same |
+
+The test `a_session_is_told_of_a_request_before_its_payload_is_read` of round 1 is now
+`a_session_is_told_of_a_request_after_its_cpu_budget_and_before_its_payload`, and checks both.
+
+Gates: `cargo fmt --check` and `cargo clippy --all-targets -j 2 -- -D warnings` pass. `cargo test
+-j 2` passes: 748 unit tests (1 ignored, Org's measure), 13 of the docs, and 402 in `tests/it`.

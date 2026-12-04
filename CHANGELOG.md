@@ -10,9 +10,11 @@ works today. A version's section becomes the notes of its
 
 - PowerPoint presentations: pptx, pptm, ppsx, ppsm, potx and potm, and ppt, pps and pot from
   PowerPoint 97-2003. clv shows a page for each slide, as deckcraft draws it, in a process of its
-  own. A presentation is a tile in a list, and opens through a pipe and from an archive too. A
-  page says when its slide is hidden, and how many clicks of animation it has. `/` searches the
-  text of a presentation's slides, and `f` follows their links to slides, files and web addresses.
+  own. A presentation is a tile in a list, and opens from an archive too. A page says when its
+  slide is hidden, and how many clicks of animation it has. `/` searches the text of a
+  presentation's slides. A pptx and its kin also open through a pipe, and `f` follows their links
+  to slides, files and web addresses. A PowerPoint 97-2003 presentation does neither: clv knows it
+  by its name alone, and deckcraft reads none of its links.
 
 ### Fixed
 

@@ -19,10 +19,10 @@ use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
-use deckcraft_model::text::{Action, Hyperlink};
-use deckcraft_model::{Presentation, ShapeId};
-use deckcraft_render::{Placed, RenderOpts};
-use deckcraft_text::Pos;
+use deckcraft_model::Presentation;
+use deckcraft_model::text::{Action, Hyperlink, Paragraph};
+use deckcraft_render::{Placed, PlacedText, RenderOpts};
+use deckcraft_text::LineInfo;
 use deckcraft_text::datetime::DateTime;
 
 use super::head::{COMPOUND, Names, ZIP};
@@ -95,13 +95,16 @@ const MAX_LINKED: usize = 8 + MAX_LINKS * (4 + MAX_LINK_RECTS * 16 + 4 + MAX_ADD
 // The requests, each its kind's number: a later kind takes a number of its own, and these keep
 // theirs.
 
-/// A package's bytes, to read and hold.
+/// A package's bytes, to read and hold, then the moment its date fields show ([`moment`]).
 const OPEN_PACKAGE: u8 = 1;
-/// A PowerPoint 97-2003 file's bytes, to read and hold.
+/// A PowerPoint 97-2003 file's bytes, to read and hold, then the moment its date fields show.
 const OPEN_BINARY: u8 = 2;
 /// A compound file named as a package: protected with a password, or not a presentation, to say
-/// which.
+/// which. Then a moment, as the others have.
 const OPEN_WRAPPED: u8 = 3;
+/// The bytes of a moment after a presentation's: whether there is one, the year, then the month,
+/// the day, the hour, the minute and the second.
+const MOMENT: usize = 10;
 /// A slide of the presentation held, to draw: its index, then the scale, in pixels a point.
 const DRAW: u8 = 4;
 /// A slide's text, for a search: its index.
@@ -258,7 +261,7 @@ impl Worker for Presentations {
 
     fn takes(&self, kind: u8) -> Option<(u64, usize)> {
         match kind {
-            OPEN_PACKAGE | OPEN_BINARY | OPEN_WRAPPED => Some((CPU, MAX_FILE)),
+            OPEN_PACKAGE | OPEN_BINARY | OPEN_WRAPPED => Some((CPU, MAX_FILE.saturating_add(MOMENT))),
             DRAW => Some((CPU, 8)),
             TEXT => Some((CPU, 4)),
             RECTS => Some((CPU, 12)),
@@ -279,8 +282,8 @@ impl Worker for Presentations {
 /// What the worker keeps between requests.
 #[derive(Default)]
 struct Held {
-    /// The presentation it read last, and the date and time it was read at, which its date fields
-    /// show.
+    /// The presentation it read last, and the moment its date fields show: the one the viewer sent
+    /// with it, the same each time it sends that presentation.
     presentation: Option<(Presentation, Option<DateTime>)>,
     /// The slide it placed last, with where each paragraph is in its text: a search asks for a
     /// slide's text, then where its matches are.
@@ -303,10 +306,11 @@ impl Session for Held {
             OPEN_PACKAGE | OPEN_BINARY | OPEN_WRAPPED => {
                 // What it held, let go of first: the new one may need the room.
                 (self.presentation, self.placed) = (None, None);
+                let Some((payload, now)) = timed(payload) else { return (FAILED, vec![MALFORMED]) };
                 match read(kind, payload) {
                     Ok((presentation, warnings)) => {
                         let opened = opened(&presentation, &warnings);
-                        self.presentation = Some((presentation, DateTime::now_local()));
+                        self.presentation = Some((presentation, now));
                         opened
                     }
                     Err(why) => refused(&why),
@@ -336,11 +340,13 @@ impl Session for Held {
     }
 }
 
-/// A paragraph's place in a slide's text: which of the slide's placed texts it is in, which of that
-/// text's paragraphs it is, and its first character and length in the slide's text.
+/// A piece of a slide's text: lines of a paragraph that are on the slide, one after another. Which
+/// of the slide's placed texts it is in, and which of that text's paragraphs; its first character
+/// in the paragraph; its first character in the slide's text, and its length.
 struct Line {
     text: usize,
     para: usize,
+    first: usize,
     start: usize,
     len: usize,
 }
@@ -357,7 +363,7 @@ impl Held {
             self.placed = None;
             let opts = RenderOpts { now: *now, ..RenderOpts::default() };
             let placed = deckcraft_render::place_slide_with(presentation, index, &opts);
-            let (read, lines) = text_of(&placed);
+            let (read, lines) = text_of(&placed, size_of(presentation));
             text = Some(read);
             self.placed = Some((index, placed, lines));
         }
@@ -367,8 +373,11 @@ impl Held {
 
     /// The answer to slide `slide`'s text: [`TEXT_READ`], or why not.
     fn text(&mut self, slide: u32) -> (u8, Vec<u8>) {
+        let Some(size) = self.presentation.as_ref().map(|(presentation, _)| size_of(presentation)) else {
+            return (NOT_HELD, Vec::new());
+        };
         let Some((placed, _, read)) = self.placed(slide) else { return refused("the presentation has no such slide") };
-        let text = read.unwrap_or_else(|| text_of(placed).0);
+        let text = read.unwrap_or_else(|| text_of(placed, size).0);
         if text.len() > MAX_SLIDE_TEXT {
             return refused(&format!("slide {} has more text than a search keeps of one slide", u64::from(slide).saturating_add(1)));
         }
@@ -378,7 +387,7 @@ impl Held {
     /// The answer to where characters `from..to` of slide `slide`'s text are: [`PLACED`], or why
     /// not.
     fn rects(&mut self, slide: u32, from: u32, to: u32) -> (u8, Vec<u8>) {
-        let Some(size) = self.presentation.as_ref().map(|(p, _)| (p.slide_size.width, p.slide_size.height)) else {
+        let Some(size) = self.presentation.as_ref().map(|(presentation, _)| size_of(presentation)) else {
             return (NOT_HELD, Vec::new());
         };
         let Some((placed, lines, _)) = self.placed(slide) else { return refused("the presentation has no such slide") };
@@ -402,42 +411,102 @@ impl Held {
     }
 }
 
-/// The bounds of `rect` (left, top, right, bottom) on a slide `size` points, cut to it: `None` for
-/// one off it, or that isn't a number.
-fn on_slide([left, top, right, bottom]: [f64; 4], (width, height): (f64, f64)) -> Option<[f32; 4]> {
-    let (left, top, right, bottom) = (left.max(0.0), top.max(0.0), right.min(width), bottom.min(height));
-    ([left, top, right, bottom].iter().all(|side| side.is_finite()) && left < right && top < bottom).then_some([
-        left as f32,
-        top as f32,
-        right as f32,
-        bottom as f32,
-    ])
+/// A slide's width and height in points.
+fn size_of(presentation: &Presentation) -> (f64, f64) {
+    (presentation.slide_size.width, presentation.slide_size.height)
 }
 
-/// The links of slide `index` of `presentation`, `placed`: each hyperlink on text, its boxes, one a
-/// line it runs over, joined; and each shape's action. At most [`MAX_LINKS`], each with at most
-/// [`MAX_LINK_RECTS`] rectangles, and how many more there were.
+/// The bounds of `rect` (left, top, right, bottom) on a slide `size` points, cut to it: `None` for
+/// one off it, or with a side that isn't a number. The sides are checked before they are cut, as a
+/// cut would make a number of one that isn't.
+fn on_slide(rect: [f64; 4], (width, height): (f64, f64)) -> Option<[f32; 4]> {
+    if !rect.iter().all(|side| side.is_finite()) {
+        return None;
+    }
+    let [left, top, right, bottom] = rect;
+    let (left, top, right, bottom) = (left.max(0.0), top.max(0.0), right.min(width), bottom.min(height));
+    (left < right && top < bottom).then_some([left as f32, top as f32, right as f32, bottom as f32])
+}
+
+/// The bounds on a slide `size` points of `rect` (left, top, right, bottom) in a placed text's own
+/// space, mapped to the slide by `transform`'s coefficients: square to the slide, and cut to it.
+/// `None` for bounds off it, or with a corner that isn't a number.
+fn mapped([a, b, c, d, e, f]: [f64; 6], [left, top, right, bottom]: [f64; 4], size: (f64, f64)) -> Option<[f32; 4]> {
+    let corners = [(left, top), (right, top), (left, bottom), (right, bottom)].map(|(x, y)| (a * x + c * y + e, b * x + d * y + f));
+    if !corners.iter().all(|(x, y)| x.is_finite() && y.is_finite()) {
+        return None;
+    }
+    let (xs, ys) = (corners.map(|corner| corner.0), corners.map(|corner| corner.1));
+    let least = |sides: [f64; 4]| sides.into_iter().fold(f64::INFINITY, f64::min);
+    let most = |sides: [f64; 4]| sides.into_iter().fold(f64::NEG_INFINITY, f64::max);
+    on_slide([least(xs), least(ys), most(xs), most(ys)], size)
+}
+
+/// The lines of paragraph `para` of `text` that may hold characters `from..to`, as deckcraft laid
+/// them out: those from the first that ends past `from` (a paragraph's lines are in its order).
+fn lines_of(text: &PlacedText, para: usize, (from, to): (usize, usize)) -> impl Iterator<Item = &LineInfo> {
+    let (first, count) = text.layout.para_lines.get(para).copied().unwrap_or((0, 0));
+    let lines = text.layout.lines.get(first..first.saturating_add(count)).unwrap_or(&[]);
+    let lines = lines.get(lines.partition_point(|line| line.end <= from)..).unwrap_or(&[]);
+    lines.iter().take_while(move |line| line.start < to).filter(move |line| line.para == para)
+}
+
+/// The rectangles of characters `from..to` of paragraph `para` of `text`, on a slide `size` points:
+/// one a line they run over, from that line's own characters (more where bidi text parts them),
+/// square to the slide and cut to it. None for a line off the slide.
+fn boxes(text: &PlacedText, para: usize, (from, to): (usize, usize), size: (f64, f64)) -> impl Iterator<Item = [f32; 4]> {
+    let transform = text.transform.as_coeffs();
+    lines_of(text, para, (from, to)).flat_map(move |line| {
+        let spans = line.spans(from, to);
+        spans.into_iter().filter_map(move |(left, right)| mapped(transform, [left, line.top, right, line.bottom], size))
+    })
+}
+
+/// The hyperlinks on `paragraph`'s text: for each, its first character and one past its last, as
+/// deckcraft counts them. Runs side by side under equal hyperlinks are one link; a character
+/// between them that is under none makes them two.
+fn linked(paragraph: &Paragraph) -> Vec<(usize, usize, &Hyperlink)> {
+    let mut out: Vec<(usize, usize, &Hyperlink)> = Vec::new();
+    let mut at = 0usize;
+    for run in &paragraph.runs {
+        let end = at.saturating_add(run.char_len());
+        match (&run.props.link, out.last_mut()) {
+            (Some(link), Some(last)) if last.1 == at && last.2 == link => last.1 = end,
+            (Some(link), _) => out.push((at, end, link)),
+            (None, _) => {}
+        }
+        at = end;
+    }
+    out
+}
+
+/// The links of slide `index` of `presentation`, `placed`: each hyperlink on text, a rectangle a
+/// line it runs over; then each shape's action, its box. At most [`MAX_LINKS`], each with at most
+/// [`MAX_LINK_RECTS`] rectangles, and how many more there were. None for a link off the slide.
 fn links_of(presentation: &Presentation, index: usize, placed: &Placed) -> (Vec<super::Link>, usize) {
-    let size = (presentation.slide_size.width, presentation.slide_size.height);
+    let size = size_of(presentation);
     let (mut links, mut more) = (Vec::<super::Link>::new(), 0usize);
-    // The hyperlink on text that the last box was, and whether it was kept: its next box joins it.
-    let mut last: Option<(ShapeId, &Hyperlink, bool)> = None;
-    for link in &placed.links {
-        let Some(rect) = on_slide([link.rect.x0, link.rect.y0, link.rect.x1, link.rect.y1], size) else { continue };
-        if let Some((_, _, kept)) = last.filter(|(shape, hyperlink, _)| link.text && *shape == link.shape && **hyperlink == link.link) {
-            if let Some(joined) = links.last_mut().filter(|joined| kept && joined.rects.len() < MAX_LINK_RECTS) {
-                joined.rects.push(rect);
-            }
-            continue;
-        }
-        let kept = links.len() < MAX_LINKS;
-        last = link.text.then_some((link.shape, &link.link, kept));
-        if !kept {
+    let mut add = |rects: &mut dyn Iterator<Item = [f32; 4]>, link: &Hyperlink| {
+        let Some(first) = rects.next() else { return };
+        if links.len() >= MAX_LINKS {
             more = more.saturating_add(1);
-            continue;
+            return;
         }
-        let (address, target) = leads(presentation, index, &link.link);
-        links.push(super::Link { page: index, rects: vec![rect], address, target });
+        let rects = std::iter::once(first).chain(rects.take(MAX_LINK_RECTS.saturating_sub(1))).collect();
+        let (address, target) = leads(presentation, index, link);
+        links.push(super::Link { page: index, rects, address, target });
+    };
+    // A hyperlink on text by the characters it is on, never by where deckcraft's own boxes for it
+    // are: a link's runs are its own, whatever text with the same link is beside them.
+    for text in &placed.texts {
+        for (para, paragraph) in text.body.paragraphs.iter().enumerate() {
+            for (from, to, link) in linked(paragraph) {
+                add(&mut boxes(text, para, (from, to), size), link);
+            }
+        }
+    }
+    for action in placed.links.iter().filter(|link| !link.text) {
+        add(&mut on_slide([action.rect.x0, action.rect.y0, action.rect.x1, action.rect.y1], size).into_iter(), &action.link);
     }
     (links, more)
 }
@@ -560,47 +629,95 @@ const WEB: u8 = 1;
 const FILE: u8 = 2;
 const OTHER: u8 = 3;
 
-/// The text of a slide `placed`, as a search reads it: the paragraphs of each of its texts in the
-/// order they were placed, a line each. With it, where each paragraph is in it.
-fn text_of(placed: &Placed) -> (String, Vec<Line>) {
-    let (mut text, mut lines, mut at) = (String::new(), Vec::new(), 0usize);
+/// The text of a slide `placed`, on a slide `size` points, as a search reads it: what is on the
+/// slide of each paragraph, a line of the search's each, with where each piece is (a piece runs
+/// over the paragraph's lines on the slide, one after another). A line partly on the slide is
+/// read whole; a line wholly off it, and its characters, are left out.
+fn text_of(placed: &Placed, size: (f64, f64)) -> (String, Vec<Line>) {
+    let (mut text, mut lines, mut at) = (String::new(), Vec::<Line>::new(), 0usize);
     for (index, placed) in placed.texts.iter().enumerate() {
+        let transform = placed.transform.as_coeffs();
         for (para, paragraph) in placed.body.paragraphs.iter().enumerate() {
-            if !lines.is_empty() {
-                text.push('\n');
-                at = at.saturating_add(1);
-            }
             // As deckcraft counts the characters of a paragraph: a line break within it is one.
-            let content = paragraph.text();
-            let len = content.chars().count();
-            lines.push(Line { text: index, para, start: at, len });
-            text.push_str(&content);
-            at = at.saturating_add(len);
+            let chars: Vec<char> = paragraph.text().chars().collect();
+            let mut piece = |(first, end): (usize, usize)| {
+                let Some(read) = chars.get(first..end) else { return };
+                if !lines.is_empty() {
+                    text.push('\n');
+                    at = at.saturating_add(1);
+                }
+                lines.push(Line { text: index, para, first, start: at, len: read.len() });
+                text.extend(read);
+                at = at.saturating_add(read.len());
+            };
+            let mut open: Option<(usize, usize)> = None;
+            for line in lines_of(placed, para, (0, usize::MAX)) {
+                let spans = line.spans(line.start, line.end);
+                // A line with nothing to see, a break's own, neither ends a piece nor starts one.
+                if spans.is_empty() {
+                    continue;
+                }
+                let on = spans.iter().any(|(left, right)| mapped(transform, [*left, line.top, *right, line.bottom], size).is_some());
+                match (on, open.as_mut()) {
+                    (true, Some((_, end))) => *end = line.end,
+                    (true, None) => open = Some((line.start, line.end)),
+                    (false, Some(_)) => piece(open.take().unwrap_or_default()),
+                    (false, None) => {}
+                }
+            }
+            if let Some(last) = open {
+                piece(last);
+            }
         }
     }
     (text, lines)
 }
 
-/// Where characters `from..to` of the text of a slide `placed` are, `lines` saying where each
-/// paragraph is in it: for each line they run over, its bounds on a slide `size` points, square to
-/// it, and cut to it. At most [`MAX_RECTS`]; none for what isn't on the slide.
+/// Where characters `from..to` of the text of a slide `placed` are, `lines` saying where each piece
+/// of it is: for each line they run over, its bounds on a slide `size` points, square to it, and
+/// cut to it. At most [`MAX_RECTS`].
 fn rects_of(placed: &Placed, lines: &[Line], (from, to): (usize, usize), size: (f64, f64)) -> Vec<[f32; 4]> {
     let mut out = Vec::new();
-    // Each paragraph's own: across its end, deckcraft would add a box for the line's break.
+    // Each piece's own: across a paragraph's end, deckcraft would add a box for the line's break.
     for line in lines.iter().take_while(|line| line.start < to) {
         let end = line.start.saturating_add(line.len);
         let Some(text) = placed.texts.get(line.text).filter(|_| from < end) else { continue };
-        let (first, last) = (from.max(line.start).saturating_sub(line.start), to.min(end).saturating_sub(line.start));
-        let selected = text.layout.selection_rects(Pos { para: line.para, ch: first }, Pos { para: line.para, ch: last });
-        for rect in selected {
-            let rect = text.transform.transform_rect_bbox(rect);
-            out.extend(on_slide([rect.x0, rect.y0, rect.x1, rect.y1], size));
+        let at = |n: usize| n.clamp(line.start, end).saturating_sub(line.start).saturating_add(line.first);
+        for rect in boxes(text, line.para, (at(from), at(to)), size) {
+            out.push(rect);
             if out.len() >= MAX_RECTS {
                 return out;
             }
         }
     }
     out
+}
+
+/// `now` as an open request ends with it: [`MOMENT`] bytes.
+fn moment(now: Option<DateTime>) -> [u8; MOMENT] {
+    let mut out = [0; MOMENT];
+    if let Some(now) = now {
+        let small = |n: u32| u8::try_from(n).unwrap_or(u8::MAX);
+        let year = now.year.to_le_bytes();
+        out = [1, year[0], year[1], year[2], year[3], small(now.month), small(now.day), small(now.hour), small(now.minute), small(now.second)];
+    }
+    out
+}
+
+/// An open request's `payload` parted: the presentation's bytes, and the moment after them.
+/// `None` for a payload that ends with no moment.
+fn timed(mut payload: Vec<u8>) -> Option<(Vec<u8>, Option<DateTime>)> {
+    let at = payload.len().checked_sub(MOMENT)?;
+    let now = match payload.get(at..)? {
+        [0, rest @ ..] if rest.iter().all(|byte| *byte == 0) => None,
+        [1, year @ .., month, day, hour, minute, second] => {
+            let year = i32::from_le_bytes(year.try_into().ok()?);
+            Some(DateTime::new(year, (*month).into(), (*day).into(), (*hour).into(), (*minute).into(), (*second).into()))
+        }
+        _ => return None,
+    };
+    payload.truncate(at);
+    Some((payload, now))
 }
 
 /// The presentation in `bytes`, read by the reader that `kind` asks for, and deckcraft's warnings
@@ -863,6 +980,11 @@ impl Kept {
         let most = u64::try_from(MAX_FILE).unwrap_or(u64::MAX);
         let bytes = match self {
             Self::Disk(path) => {
+                // A regular file still, or opening it could wait for good (a FIFO put in its place),
+                // and every presentation's turn with it.
+                if !std::fs::metadata(path).is_ok_and(|meta| meta.is_file()) {
+                    return Err(CHANGED.into());
+                }
                 let file = std::fs::File::open(path).map_err(|e| format!("reading the file: {e}"))?;
                 let mut bytes = Vec::new();
                 file.take(most.saturating_add(1)).read_to_end(&mut bytes).map_err(|e| format!("reading the file: {e}"))?;
@@ -878,6 +1000,9 @@ impl Kept {
         }
     }
 }
+
+/// Why a presentation isn't read again: its file isn't the one first read.
+const CHANGED: &str = "the presentation changed since it was opened";
 
 /// The hash of a file's bytes, to know them again.
 fn hashed(bytes: &[u8]) -> u64 {
@@ -929,6 +1054,9 @@ struct Deck {
     /// What the worker said when it first read it: read again, it must say the same. Its warnings
     /// come with the first page.
     summary: Summary,
+    /// The moment its date fields show, read from the clock when it was first read: given to the
+    /// worker each time it is read again, so its pages and its text show the same.
+    now: Option<DateTime>,
     /// Workers lost on it since one last answered for it.
     kills: AtomicU32,
     service: &'static Service,
@@ -937,9 +1065,9 @@ struct Deck {
 impl Deck {
     /// The presentation of `kind`, kept in `kept`, read by `service`'s worker.
     fn read(kind: Kind, kept: Kept, service: &'static Service) -> Result<Self, String> {
-        let key = KEYS.fetch_add(1, Ordering::Relaxed);
-        let (summary, (len, hash)) = service.open(key, kind, &kept)?;
-        Ok(Self { key, kind, kept, len, hash, summary, kills: AtomicU32::new(0), service })
+        let (key, now) = (KEYS.fetch_add(1, Ordering::Relaxed), DateTime::now_local());
+        let (summary, (len, hash)) = service.open((key, kind, now), &kept)?;
+        Ok(Self { key, kind, kept, len, hash, summary, now, kills: AtomicU32::new(0), service })
     }
 
     /// Its bytes, read again, if they are the bytes it was first read from.
@@ -947,7 +1075,7 @@ impl Deck {
         let bytes = self.kept.bytes()?;
         match bytes.len() == self.len && hashed(&bytes) == self.hash {
             true => Ok(bytes),
-            false => Err("the presentation changed since it was opened".into()),
+            false => Err(CHANGED.into()),
         }
     }
 
@@ -1218,26 +1346,32 @@ impl Service {
         state.link.as_mut().ok_or_else(|| said(&Died::Unstarted("none started".into()), asked))
     }
 
-    /// The presentation of `kind`, kept in `kept`, read by the worker, which holds it under `key`:
-    /// what the worker said of it, and the length and hash of its bytes; or why not. Its bytes are
-    /// read in the turn, so the viewer holds one presentation's at a time, however many open at
-    /// once.
-    fn open(&'static self, key: u64, kind: Kind, kept: &Kept) -> Result<(Summary, (usize, u64)), String> {
+    /// The presentation of `kind`, kept in `kept`, read by the worker, which holds it under `key`,
+    /// its date fields showing `now`: what the worker said of it, and the length and hash of its
+    /// bytes; or why not. Its bytes are read in the turn, so the viewer holds one presentation's at
+    /// a time, however many open at once.
+    fn open(&'static self, deck: (u64, Kind, Option<DateTime>), kept: &Kept) -> Result<(Summary, (usize, u64)), String> {
         let mut state = self.turn();
         let bytes = kept.bytes()?;
         let fingerprint = (bytes.len(), hashed(&bytes));
-        let read = self.read(&mut state, key, kind, bytes, None);
+        let read = self.read(&mut state, deck, bytes, None);
         self.answered(&mut state);
         read.map(|summary| (summary, fingerprint)).map_err(Failed::why)
     }
 
-    /// The presentation of `kind` in `bytes` read by the worker, in `state`, the turn held, which
-    /// holds it under `key` once it has said what it is: the same as `first` says, if it was read
-    /// before. A worker that answers anything else is let go of.
-    fn read(&'static self, state: &mut State, key: u64, kind: Kind, bytes: Arc<Vec<u8>>, first: Option<&Summary>) -> Result<Summary, Failed> {
+    /// The presentation of `kind` in `bytes` read by the worker, in `state`, the turn held, its date
+    /// fields showing `now`. The worker holds it under `key` once it has said what it is: the same
+    /// as `first` says, if it was read before. A worker that answers anything else is let go of.
+    fn read(
+        &'static self,
+        state: &mut State,
+        (key, kind, now): (u64, Kind, Option<DateTime>),
+        bytes: Arc<Vec<u8>>,
+        first: Option<&Summary>,
+    ) -> Result<Summary, Failed> {
         state.held = None;
         let link = self.link(state, For::Presentation).map_err(Failed::Unasked)?;
-        let asked = link.request_shared(kind.request(), bytes, wall(), MAX_OPENED);
+        let asked = link.request_shared_with(kind.request(), bytes, moment(now).to_vec(), wall(), MAX_OPENED);
         let answer = match answered(link, asked, OPENED) {
             Ok(Ok(answer)) => answer,
             Ok(Err(why)) => return Err(Failed::Refused(why)),
@@ -1297,7 +1431,7 @@ impl Service {
         for _ in 0..2 {
             if state.held != Some(deck.key) {
                 let bytes = deck.bytes().map_err(Failed::Unasked)?;
-                self.read(state, deck.key, deck.kind, bytes, Some(&deck.summary))?;
+                self.read(state, (deck.key, deck.kind, deck.now), bytes, Some(&deck.summary))?;
             }
             let link = self.link(state, asked).map_err(Failed::Unasked)?;
             let answer = link.request(kind, payload.clone(), wall(), longest);
@@ -1462,6 +1596,8 @@ impl Render for Drawer {
 #[cfg(test)]
 mod tests {
     use std::sync::atomic::AtomicUsize;
+
+    use deckcraft_model::ShapeId;
 
     use super::super::Again;
     use super::super::head::zip_head;
@@ -1862,6 +1998,69 @@ mod tests {
         SERVICE.end();
     }
 
+    /// A presentation whose file was put back as a FIFO isn't opened again: opening it would wait for
+    /// a writer for good, with the service's turn, so every presentation's requests would wait too.
+    #[test]
+    fn a_presentation_whose_file_turned_into_a_fifo_is_not_opened_again() {
+        let _turn = serial();
+        static FORGETS: Fake = Fake(|| Box::new(Forgets { told: true, reads: 0 }));
+        static SERVICE: Service = Service::new(|| worker::spawn(&FORGETS));
+        let path = std::env::temp_dir().join(format!("clview-slides-fifo-{}.pptx", std::process::id()));
+        std::fs::write(&path, b"PK\x03\x04 first").unwrap();
+        let deck = Arc::new(Deck::read(Kind::Package, Kept::Disk(path.clone()), &SERVICE).unwrap());
+        std::fs::remove_file(&path).unwrap();
+        assert!(std::process::Command::new("mkfifo").arg(&path).status().unwrap().success());
+        SERVICE.turn().held = None;
+        let (tell, told) = std::sync::mpsc::channel();
+        let asking = deck.clone();
+        std::thread::spawn(move || tell.send(asking.drawn(tiny()).error));
+        let error = told.recv_timeout(Duration::from_secs(10));
+        if error.is_err() {
+            // The open that waits let go, for the test to end: a writer, gone at once.
+            drop(std::fs::OpenOptions::new().write(true).open(&path));
+        }
+        std::fs::remove_file(&path).unwrap();
+        assert_eq!(error, Ok(Some(CHANGED.to_string())));
+        SERVICE.end();
+    }
+
+    /// A presentation's date fields show the moment it was first read, however many times a worker
+    /// reads it again: the viewer sends that moment with it each time, and the worker shows it. An
+    /// open request without a moment is refused.
+    #[test]
+    fn a_presentations_date_fields_show_the_moment_it_was_first_read_each_time_it_is_read_again() {
+        use deckcraft_model::text::{Paragraph, Run, RunKind, TextBody};
+        let _turn = serial();
+        static SERVICE: Service = Service::new(|| worker::spawn(&SLIDES));
+        let p = with_shapes(|p| {
+            let field = Run { kind: RunKind::Field { field: "datetime1".into() }, ..Run::new("saved") };
+            let body = TextBody { paragraphs: vec![Paragraph { runs: vec![field], ..Default::default() }], ..Default::default() };
+            let xfrm = deckcraft_model::Xfrm { x: 36.0, y: 36.0, w: 300.0, h: 50.0, ..Default::default() };
+            vec![deckcraft_model::Shape {
+                id: ShapeId(p.alloc_id().unwrap()),
+                xfrm: Some(xfrm),
+                text: Some(body),
+                text_box: true,
+                ..Default::default()
+            }]
+        });
+        let bytes = Arc::new(deckcraft_pptx::export(&p).unwrap());
+        let mut deck = Deck::read(Kind::Package, Kept::Memory(bytes.clone()), &SERVICE).unwrap();
+        let first = deck.now.unwrap();
+        assert_eq!(deck.text(0), Ok(format!("{}/{}/{}", first.month, first.day, first.year)));
+        // As if it had been first read on 3 February 2001: read again, it shows that day.
+        deck.now = Some(DateTime::new(2001, 2, 3, 4, 5, 6));
+        SERVICE.turn().held = None;
+        assert_eq!(deck.text(0), Ok("2/3/2001".to_string()));
+        SERVICE.end();
+        let at = DateTime::new(2001, 2, 3, 4, 5, 6);
+        assert_eq!(timed([b"PK".to_vec(), moment(Some(at)).to_vec()].concat()), Some((b"PK".to_vec(), Some(at))));
+        assert_eq!(timed(moment(None).to_vec()), Some((Vec::new(), None)));
+        assert_eq!(timed(vec![0; MOMENT - 1]), None);
+        assert_eq!(timed([vec![2], vec![0; MOMENT - 1]].concat()), None);
+        assert_eq!(Held::default().answer(OPEN_PACKAGE, bytes.to_vec()), (FAILED, vec![MALFORMED]));
+    }
+
     /// The real worker's session, on a thread: a presentation deckcraft wrote, read and drawn; a
     /// slide it hasn't, refused; and a compound file named as a package, said to be none.
     #[test]
@@ -1990,6 +2189,121 @@ mod tests {
         assert_eq!(held.answer(TEXT, 1u32.to_le_bytes().to_vec()).0, REFUSED);
         assert_eq!(held.answer(RECTS, vec![0; 8]), (FAILED, vec![MALFORMED]));
         assert_eq!(Held::default().answer(TEXT, vec![0; 4]).0, NOT_HELD);
+    }
+
+    /// Text wholly off the slide isn't read for a search, and a line partly on it is read whole: a
+    /// box past the slide's right edge, and lines of a paragraph above its top and below its
+    /// bottom. Every word read has a rectangle on the slide where it is, a paragraph read from a line
+    /// after its first too.
+    #[test]
+    fn a_slides_text_off_the_slide_is_left_out_and_each_word_read_is_on_it() {
+        use deckcraft_model::text::{Paragraph, Run, RunProps, TextBody};
+        use deckcraft_model::{Shape, Xfrm};
+        let at = |x, y, w, h| Some(Xfrm { x, y, w, h, ..Default::default() });
+        let p = with_shapes(|p| {
+            let mut text = |xfrm, words: &str| {
+                let run = Run::with(words, RunProps { size: Some(18.0), ..Default::default() });
+                let body = TextBody { paragraphs: vec![Paragraph { runs: vec![run], ..Default::default() }], ..Default::default() };
+                Shape { id: ShapeId(p.alloc_id().unwrap()), xfrm, text: Some(body), text_box: true, ..Default::default() }
+            };
+            vec![
+                text(at(36.0, 36.0, 200.0, 50.0), "Seen"),
+                text(at(2000.0, 36.0, 200.0, 50.0), "Gone"),
+                text(at(300.0, -50.0, 110.0, 200.0), "Above under onto the slide from above"),
+                text(at(600.0, 500.0, 110.0, 200.0), "Below the slide past its edge and gone"),
+            ]
+        });
+        let mut held = Held { presentation: Some((p, None)), placed: None };
+        let (kind, text) = held.answer(TEXT, 0u32.to_le_bytes().to_vec());
+        let text = String::from_utf8(text).unwrap();
+        assert_eq!(kind, TEXT_READ);
+        assert!(text.starts_with("Seen\n") && !text.contains("Gone"), "{text:?}");
+        assert!(!text.contains("Above") && text.contains("slide from above"), "the lines above the slide left out: {text:?}");
+        assert!(text.contains("Below") && !text.contains("and gone"), "the lines below the slide left out: {text:?}");
+        let mut from = 0;
+        for word in text.split(['\n', ' ']) {
+            let start = text[from..].find(word).unwrap() + from;
+            let (first, end) = (text[..start].chars().count() as u32, (text[..start].chars().count() + word.chars().count()) as u32);
+            from = start + word.len();
+            let rects = rects_for(&mut held, (first, end));
+            assert!(!rects.is_empty() && rects.iter().all(|rect| inside(*rect, [0.0, 0.0, 960.0, 540.0])), "{word}: {rects:?}");
+        }
+        let onto = rects_for(&mut held, chars_of(&text, "from"));
+        assert!(onto.len() == 1 && inside(onto[0], [300.0, 0.0, 410.0, 110.0]), "{onto:?}");
+    }
+
+    /// A side that isn't a number, or is past any, is no rectangle, whatever cutting it to the slide
+    /// would make of it; nor is a corner mapped by a transform that makes one so.
+    #[test]
+    fn a_rectangle_with_a_side_that_isnt_a_number_is_none() {
+        let slide = (960.0, 540.0);
+        assert_eq!(on_slide([-10.0, -10.0, 970.0, 550.0], slide), Some([0.0, 0.0, 960.0, 540.0]));
+        for side in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+            for at in 0..4 {
+                let mut rect = [10.0, 10.0, 20.0, 20.0];
+                rect[at] = side;
+                assert_eq!(on_slide(rect, slide), None, "{rect:?}");
+            }
+        }
+        assert_eq!(mapped([1.0, 0.0, 0.0, 1.0, 5.0, 5.0], [0.0, 0.0, 10.0, 10.0], slide), Some([5.0, 5.0, 15.0, 15.0]));
+        assert_eq!(mapped([f64::MAX, 0.0, 0.0, 1.0, 0.0, 0.0], [0.0, 0.0, 10.0, 10.0], slide), None);
+        assert_eq!(mapped([1.0, 0.0, f64::NAN, 1.0, 0.0, 0.0], [0.0, 0.0, 10.0, 10.0], slide), None);
+    }
+
+    /// A shape in a group that doubles it past any size on the slide: its action is no link, never
+    /// the whole slide.
+    #[test]
+    fn a_shape_past_any_size_on_the_slide_is_no_link() {
+        use deckcraft_model::{Shape, ShapeKind, Xfrm};
+        let at = |x, y, w, h| Xfrm { x, y, w, h, ..Default::default() };
+        let p = with_shapes(|p| {
+            let mut id = || ShapeId(p.alloc_id().unwrap());
+            let huge = Shape { id: id(), xfrm: Some(at(0.0, 0.0, 1e308, 1e308)), click: Some(hyperlink(Action::NextSlide)), ..Default::default() };
+            let doubles = ShapeKind::Group { children: vec![huge], child: at(0.0, 0.0, 480.0, 270.0) };
+            vec![Shape { id: id(), xfrm: Some(at(0.0, 0.0, 960.0, 540.0)), kind: doubles, ..Default::default() }]
+        });
+        assert_eq!(deckcraft_render::place_slide(&p, 0).links.len(), 1, "deckcraft places it");
+        assert_eq!(links_answered(p), (Vec::new(), 0));
+    }
+
+    /// A hyperlink on a word that wraps where no break is has a rectangle on each line, as a search
+    /// for the word has.
+    #[test]
+    fn a_link_on_a_word_that_wraps_has_a_rectangle_on_each_line() {
+        let word = "Unbreakablylongwordwithoutabreak";
+        let narrow = deckcraft_model::Xfrm { x: 36.0, y: 36.0, w: 60.0, h: 300.0, ..Default::default() };
+        let p = with_shapes(|p| vec![linked_text(p, narrow, word, 18.0, Action::LastSlide)]);
+        let mut held = Held { presentation: Some((p.clone(), None)), placed: None };
+        let (_, text) = held.answer(TEXT, 0u32.to_le_bytes().to_vec());
+        let searched = rects_for(&mut held, chars_of(&String::from_utf8(text).unwrap(), word));
+        let (links, _) = links_answered(p);
+        assert!(searched.len() >= 3, "the word wraps: {searched:?}");
+        assert_eq!(links.len(), 1, "{links:?}");
+        assert_eq!(links[0].rects, searched, "a rectangle a line, as the search has");
+    }
+
+    /// Two hyperlinks alike in one box, with text between them, are two links, each its own word.
+    #[test]
+    fn two_links_alike_with_text_between_them_are_two() {
+        use deckcraft_model::text::{Paragraph, Run, RunProps, TextBody};
+        let p = with_shapes(|p| {
+            let link = || RunProps { link: Some(hyperlink(Action::NextSlide)), size: Some(18.0), ..Default::default() };
+            let runs =
+                vec![Run::with("left", link()), Run::with(" and ", RunProps { size: Some(18.0), ..Default::default() }), Run::with("right", link())];
+            let body = TextBody { paragraphs: vec![Paragraph { runs, ..Default::default() }], ..Default::default() };
+            let xfrm = deckcraft_model::Xfrm { x: 400.0, y: 36.0, w: 400.0, h: 50.0, ..Default::default() };
+            vec![deckcraft_model::Shape {
+                id: ShapeId(p.alloc_id().unwrap()),
+                xfrm: Some(xfrm),
+                text: Some(body),
+                text_box: true,
+                ..Default::default()
+            }]
+        });
+        let (links, _) = links_answered(p);
+        assert_eq!(links.iter().map(|link| link.rects.len()).collect::<Vec<_>>(), [1, 1], "{links:?}");
+        assert!(links[0].rects[0][2] < links[1].rects[0][0], "left, then right: {links:?}");
+        assert!(links.iter().all(|link| link.target == Target::Place { page: 1, y: 0.0 }));
     }
 
     /// A link that does `action`.

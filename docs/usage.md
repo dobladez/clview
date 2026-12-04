@@ -1583,7 +1583,7 @@ A PowerPoint presentation (pptx, pptm, ppsx, ppsm, potx, potm) or a PowerPoint 9
 pps, pot) is shown as [deckcraft](https://github.com/storytold/deckcraft) draws it: a page for each
 slide, in the presentation's order, at the slide's size. deckcraft draws each slide at rest, as
 PowerPoint's editor shows it: every shape in its place, and no animation run. A date field shows
-today's date.
+the date and time at which clv opened the presentation, the same on every page and in a search.
 
 A page says what the reader should know of its slide, as a warning:
 
@@ -1593,8 +1593,9 @@ A page says what the reader should know of its slide, as a warning:
   A presentation set to show without animation has none.
 
 `/` searches the text of the slides ([Searching a document's text](#searching-a-documents-text)).
-`f` follows a slide's links: to another slide, a file or a web address
-([Following links](#following-links)).
+A search finds only the text that a page shows: it reads a line partly on the slide whole, and
+leaves out a line wholly off it. `f` follows a slide's links: to another slide, a file or a web
+address ([Following links](#following-links)).
 
 What deckcraft says on reading the presentation comes with the first page: a slide that it
 couldn't read, and left out, and what it cut at its limits. A slide that deckcraft can't draw is

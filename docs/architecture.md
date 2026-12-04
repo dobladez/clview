@@ -912,12 +912,18 @@ through its command) and that a key means one setting
   ([ADR-0047](adr/0047-presentations-drawn-by-deckcraft-in-a-worker-process.md)). `Deckcraft::open`
   keeps where the file's bytes are (`Kept`, as an Org document's: its path, a pipe's bytes, or the
   archive's `Again` and `Bounded`), within `MAX_FILE` (512 MiB). A path under `/dev` or `/proc`
-  is no file to read again (`Input::is_a_file`), so its bytes are kept as a pipe's. `Service::open`
+  is no file to read again (`Input::is_a_file`), so its bytes are kept as a pipe's. A path read
+  again must still be a regular file (`Kept::bytes`): opening a FIFO put in its place would wait
+  for a writer, with the service's lock held. `Service::open`
   reads the bytes in the service's turn, so the viewer holds one presentation's at a time, and
   keeps their length and hash. It gives the bytes to the worker (`OPEN_PACKAGE`, `OPEN_BINARY`, or
   `OPEN_WRAPPED` for a compound file named as a pptx), shared with the link's writer thread
-  (`Link::request_shared`). The worker lets go of what it holds as soon as a request's kind says a
-  presentation comes, before its bytes are read (`Session::coming`). It answers the slides, their
+  (`Link::request_shared_with`). After the bytes comes the moment the date fields show
+  (`MOMENT`, `moment`): the viewer reads the clock once, when the `Deck` is first read
+  (`Deck::now`), and sends that moment each time it gives the bytes again. So a slide's pages and
+  its text show the same date, whichever worker reads it. The worker sets the request's CPU
+  budget as soon as it reads the request's kind. Then it lets go of what it holds, where the kind
+  says a presentation comes, before its bytes are read (`Session::coming`). It answers the slides, their
   size in points as `f64`, and deckcraft's warnings on reading them (`OPENED`, `Summary`), and
   holds the presentation. The viewer counts a slide's pixels from that `f64` size, as the worker
   does, and narrows it only for `Source::size`. A page is a `DRAW`: the slide and the scale, answered with its pixels
@@ -2034,15 +2040,22 @@ headers, footers and notes: a body paragraph's pieces come from the layout's ind
 the presentations' `Service` for each thing, so the search takes turns with the slides' renders
 for the one worker ([ADR-0047](adr/0047-presentations-drawn-by-deckcraft-in-a-worker-process.md)).
 A slide's text is a `TEXT`: the worker places the slide (`deckcraft_render::place_slide_with`, with
-the date its pages are drawn with) and answers its paragraphs, each `PlacedText`'s in the order
-they were placed, a line each (`TEXT_READ`, `text_of`). A paragraph's characters are counted as
-deckcraft counts them, a line break within it one. The worker keeps the slide it placed last, with
-where each paragraph starts in its text (`Held::placed`, `Line`), since a search asks for a
-slide's text and then for its matches. A range's rectangles are a `RECTS`: for each paragraph it
-runs over, `TextLayout::selection_rects` within that paragraph alone, so the box deckcraft adds
-for a selection across a paragraph's end is left out. Each rectangle is moved onto the slide by the
-`PlacedText`'s transform, its bounds taken square to the slide and cut to it, at most 64
-(`MAX_RECTS`, `rects_of`). A slide's text past 1 MiB (`MAX_SLIDE_TEXT`) is refused. A worker
+the date its pages are drawn with) and answers what the slide shows of its paragraphs, each
+`PlacedText`'s in the order they were placed (`TEXT_READ`, `text_of`). The worker takes each
+line of a paragraph as deckcraft laid it out (`LineInfo`), and maps the bounds of its characters
+onto the slide by the `PlacedText`'s transform (`mapped`). A line that meets the slide is read
+whole, and a line wholly off it is left out, since no page shows it. The lines on the slide, one
+after another, make a piece of the paragraph, a line of the slide's text each (`Line`). A
+paragraph's characters are counted as deckcraft counts them, a line break within it one. The
+worker keeps the slide it placed last, with where each piece starts in its paragraph and in the
+text (`Held::placed`), since a search asks for a slide's text and then for its matches. A range's
+rectangles are a `RECTS`: for each piece that it runs over, the spans of its characters on each
+line of the piece (`LineInfo::spans`, `boxes`). `lines_of` finds a paragraph's lines through
+`TextLayout::para_lines`, and the first that a range reaches by a binary search, so a range costs
+the lines it runs over. The box that deckcraft's `selection_rects` adds for a selection across a
+paragraph's end is never made. Each rectangle is mapped onto the slide, its bounds taken square
+to the slide and cut to it, at most 64 (`MAX_RECTS`, `rects_of`). A slide's text past 1 MiB
+(`MAX_SLIDE_TEXT`) is refused. A worker
 killed on a slide's text costs that chunk, said in the words of `said`'s `For::Read`, and counts
 against the presentation as a render's does. The worker places 810 KB of text in mixed scripts in
 11 s, from a file of 26 KB that it reads in 3 ms, so the CPU cap is what bounds a slide's text.
@@ -2243,10 +2256,17 @@ its `Shown` only makes a link marked as not followed say what it is.
 `Slides::links` gives a `SlidesLinks`, a queue whose thread asks the presentations' `Service` for a
 slide's links (`Deck::links`), as a search asks for a slide's text. The worker answers a `LINKS`
 from the slide placed last, or placed now (`Held::placed`), so a search and the links share one
-placement. `place_slide_with` gives a box for each line of a linked run, and a box for each shape
-that a click acts on, in the slide's points. `links_of` joins the boxes that follow each other
-with the same shape and the same `Hyperlink` into one `Link`, a rectangle a line. It cuts each
-rectangle to the slide (`on_slide`), drops one off it, and keeps the contract's limits. Where a
+placement. A hyperlink on text is found in the text that the slide shows (`PlacedText::body`):
+`linked` walks a paragraph's runs, and runs side by side under equal `Hyperlink`s are one link.
+A character under no link between two runs makes them two links. A link's rectangles are the
+spans of its characters on each line of its paragraph (`boxes`), as a search's are, so a word that
+wraps where it has no break has one on each line. `links_of` doesn't use the boxes that
+`place_slide_with` gives for a linked run. deckcraft finds a run's line by the run's first
+character, with the line's end counted in, so a run that goes on past a line's last character got
+a box of no width. A shape that a click acts on has the box `place_slide_with` gives it, in the
+slide's points. `on_slide` cuts each rectangle to the slide, and drops one off it or with a side
+that isn't a number. It checks the sides before the cut, since `f64::max` makes a number of a NaN.
+`links_of` keeps the contract's limits, the text's links first and then the shapes'. Where a
 link leads is decided in the worker (`leads`), since only it holds the slides' ids: a slide, or
 the next, the previous, the first and the last, to a `Place` at its top. A URL is a `Web` where it
 starts with a scheme, and else a `File`, its path and its name percent-decoded (`addressed`). The

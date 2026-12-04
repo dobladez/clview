@@ -12,6 +12,7 @@ pub(super) const COMPOUND: &[u8] = &[0xD0, 0xCF, 0x11, 0xE0, 0xA1, 0xB1, 0x1A, 0
 
 /// What the zip starting with `head` says it is in its first file, `mimetype`, stored as it is, as
 /// OpenDocument has it (OpenDocument 1.3 part 2, §3.3): as much of it as `head` holds.
+#[cfg_attr(not(any(feature = "word", feature = "sheet", test)), expect(dead_code, reason = "presentations don't say what they are in a mimetype"))]
 pub(super) fn mimetype(head: &[u8]) -> Option<&[u8]> {
     let header = |at: usize| head.get(at..at.saturating_add(2)).map_or(0, |b| usize::from(u16::from_le_bytes([b[0], b[1]])));
     let size = head.get(18..22).map_or(0, |b| u32::from_le_bytes([b[0], b[1], b[2], b[3]]));

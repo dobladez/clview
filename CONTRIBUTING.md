@@ -429,15 +429,17 @@ CodeQL's default setup scans the Rust and the workflows.
   worker's heap and a slide
   past its CPU time; on a pseudo-terminal, one worker for a presentation, gone once idle, and one
   for a list's (`ps`); the pin, and that nothing else names deckcraft. The worker's service (a
-  worker that holds nothing, a file changed on disk, three killed in a row, a worker that can't be
-  started or is gone between requests, answers that aren't one, no idle timer, a file's bytes read
-  in the service's turn, with fake workers that die), the real worker's session on a thread, a
-  slide's size in pixels, counted as the worker counts them, a presentation let go of before the
-  next one's bytes are read, a render that panicked
-  told from a white slide, a slide's text and a match's rectangles as the worker answers them,
-  a slide's links (a hyperlink's boxes joined, a shape's action, each cut to the slide, the
-  contract's limits) and where each action leads, what the viewer checks of them, and answers cut
-  anywhere are unit-tested in
+  worker that holds nothing, a file changed on disk or turned into a FIFO, three killed in a row,
+  a worker that can't be started or is gone between requests, answers that aren't one, no idle
+  timer, a file's bytes read in the service's turn, with fake workers that die), the real worker's
+  session on a thread, date fields showing the moment a presentation was first read when it is
+  read again, a slide's size in pixels, counted as the worker counts them, a presentation let go
+  of before the next one's bytes are read, a render that panicked told from a white slide, a
+  slide's text and a match's rectangles as the worker answers them, text off the slide left out
+  and each word read on it, a slide's links (a hyperlink on a word that wraps, a rectangle a line,
+  two alike with text between them two, a shape's action, each cut to the slide, a shape past any
+  size none, the contract's limits) and where each action leads, a side that isn't a number, what
+  the viewer checks of them, and answers cut anywhere are unit-tested in
   `src/source/deckcraft.rs`.
 
 - **`tests/docs.rs`**: that every relative link in the docs leads to a file, and its anchor to a

@@ -141,18 +141,23 @@ impl Drop for Alive {
 type Frame = (u8, u32, Vec<u8>);
 
 /// A request's payload: the viewer's own, or one it shares with whoever else holds it (a file's
-/// bytes), written from where it is.
+/// bytes), written from where it is, with a few bytes of its own after them.
 enum Payload {
     Owned(Vec<u8>),
-    Shared(Arc<Vec<u8>>),
+    Shared(Arc<Vec<u8>>, Vec<u8>),
 }
 
 impl Payload {
-    fn bytes(&self) -> &[u8] {
+    /// Its bytes, in the order they are written.
+    fn parts(&self) -> [&[u8]; 2] {
         match self {
-            Self::Owned(bytes) => bytes,
-            Self::Shared(bytes) => bytes,
+            Self::Owned(bytes) => [bytes, &[]],
+            Self::Shared(bytes, after) => [bytes, after],
         }
+    }
+
+    fn len(&self) -> usize {
+        self.parts().iter().map(|part| part.len()).fold(0, usize::saturating_add)
     }
 }
 
@@ -274,7 +279,7 @@ pub(crate) fn spawn(worker: &'static dyn Worker) -> Result<Link, Died> {
     std::thread::Builder::new()
         .name("worker".into())
         .stack_size(STACK)
-        .spawn(move || serve_on(worker, &mut from_viewer, &mut to_viewer, false))
+        .spawn(move || serve_on(worker, &mut from_viewer, &mut to_viewer, &mut |_| Ok(())))
         .map_err(unstarted)?;
     greeted(linked(Process::Thread, Box::new(to_worker), Box::new(from_worker), alive)?)
 }
@@ -304,7 +309,8 @@ fn linked(process: Process, mut to: Box<dyn Write + Send>, mut from: Box<dyn Rea
     let mut link = Link { shared: shared.clone(), to: frames, written, ask, read, number: 0 };
     let writer = std::thread::Builder::new().name("to worker".into()).spawn(move || {
         while let Ok((header, payload)) = take.recv() {
-            let written = to.write_all(&header).and_then(|()| to.write_all(payload.bytes())).and_then(|()| to.flush());
+            let written =
+                to.write_all(&header).and_then(|()| payload.parts().iter().try_for_each(|part| to.write_all(part))).and_then(|()| to.flush());
             // Let go of before the answer is waited for: a file's bytes may be the last thing shared.
             drop(payload);
             if wrote.send(written).is_err() {
@@ -361,7 +367,19 @@ impl Link {
     /// [`Link::request`], with a payload the viewer shares (a file's bytes), written to the worker
     /// from where it is, never copied here.
     pub(crate) fn request_shared(&mut self, kind: u8, payload: Arc<Vec<u8>>, wall: Duration, longest: usize) -> Result<(u8, Vec<u8>), Died> {
-        self.ask(kind, Payload::Shared(payload), wall, longest)
+        self.request_shared_with(kind, payload, Vec::new(), wall, longest)
+    }
+
+    /// [`Link::request_shared`], with bytes of the viewer's own written after the shared ones.
+    pub(crate) fn request_shared_with(
+        &mut self,
+        kind: u8,
+        payload: Arc<Vec<u8>>,
+        after: Vec<u8>,
+        wall: Duration,
+        longest: usize,
+    ) -> Result<(u8, Vec<u8>), Died> {
+        self.ask(kind, Payload::Shared(payload, after), wall, longest)
     }
 
     fn ask(&mut self, kind: u8, payload: Payload, wall: Duration, longest: usize) -> Result<(u8, Vec<u8>), Died> {
@@ -370,7 +388,7 @@ impl Link {
         }
         let deadline = Instant::now().checked_add(wall);
         self.number = self.number.wrapping_add(1);
-        let Ok(length) = u32::try_from(payload.bytes().len()) else { return Err(self.end(Died::Malformed)) };
+        let Ok(length) = u32::try_from(payload.len()) else { return Err(self.end(Died::Malformed)) };
         let ([n0, n1, n2, n3], [l0, l1, l2, l3]) = (self.number.to_le_bytes(), length.to_le_bytes());
         let header = [kind, n0, n1, n2, n3, l0, l1, l2, l3];
         if self.to.send((header, payload)).is_err() || self.ask.send(longest).is_err() {
@@ -408,6 +426,7 @@ impl Link {
     }
 
     /// Whether the worker is gone, as far as the viewer has seen: never asked again.
+    #[cfg_attr(not(feature = "slides"), expect(dead_code, reason = "only the presentations' service asks"))]
     pub(crate) fn gone(&self) -> bool {
         self.shared.dead().is_some()
     }
@@ -469,16 +488,6 @@ fn why(status: ExitStatus) -> Died {
     }
 }
 
-/// The next frame of `from`, of at most `longest(kind)` bytes: its kind, its request's number and
-/// its payload; `None` where `from` ends before one starts. A kind `longest` refuses, or a frame
-/// longer, is an error. `coming` is told its kind before the rest is read.
-fn read_frame(from: &mut dyn Read, longest: impl Fn(u8) -> Option<usize>, coming: impl FnOnce(u8)) -> std::io::Result<Option<Frame>> {
-    let Some(kind) = first_byte(from) else { return Ok(None) };
-    let Some(longest) = longest(kind) else { return Err(std::io::Error::from(std::io::ErrorKind::InvalidData)) };
-    coming(kind);
-    rest_of_frame(kind, from, longest).map(Some)
-}
-
 /// The rest of a frame of `kind` from `from`, its first byte read: its request's number and its
 /// payload, of at most `longest` bytes, else an error.
 fn rest_of_frame(kind: u8, from: &mut dyn Read, longest: usize) -> std::io::Result<Frame> {
@@ -521,27 +530,25 @@ pub(crate) fn serve(name: &str, workers: &[&'static dyn Worker]) -> Result<(), S
     let thread = std::thread::Builder::new()
         .name("worker".into())
         .stack_size(STACK)
-        .spawn(move || serve_on(worker, &mut std::io::stdin().lock(), &mut std::io::stdout().lock(), true))
+        .spawn(move || serve_on(worker, &mut std::io::stdin().lock(), &mut std::io::stdout().lock(), &mut limit_cpu))
         .map_err(|e| format!("no thread to work on: {e}"))?;
     thread.join().map_err(|_| "it failed".to_string())?
 }
 
-/// `worker`'s answers to the requests read from `from`, written to `to`, until `from` ends; with
-/// `limited`, its CPU time limited before each request.
-fn serve_on(worker: &dyn Worker, from: &mut dyn Read, to: &mut dyn Write, limited: bool) -> Result<(), String> {
+/// `worker`'s answers to the requests read from `from`, written to `to`, until `from` ends. Each
+/// request's CPU budget is armed through `limit` as soon as its kind is read: before the session is
+/// told it comes, so what the session lets go of for it is the request's, and before its payload.
+fn serve_on(worker: &dyn Worker, from: &mut dyn Read, to: &mut dyn Write, limit: &mut dyn FnMut(u64) -> Result<(), String>) -> Result<(), String> {
     let mut session = worker.session();
-    let longest = |kind: u8| if kind == HELLO { Some(MAX_HELLO) } else { worker.takes(kind).map(|(_, longest)| longest) };
+    let takes = |kind: u8| if kind == HELLO { Some((HELLO_CPU, MAX_HELLO)) } else { worker.takes(kind) };
     loop {
-        let coming = |kind: u8| {
-            if kind != HELLO {
-                session.coming(kind)
-            }
-        };
-        let Some((kind, number, payload)) = read_frame(from, longest, coming).map_err(|e| format!("not a request: {e}"))? else { return Ok(()) };
-        if limited {
-            let budget = if kind == HELLO { HELLO_CPU } else { worker.takes(kind).map_or(HELLO_CPU, |(cpu, _)| cpu) };
-            limit_cpu(budget)?;
+        let Some(kind) = first_byte(from) else { return Ok(()) };
+        let Some((budget, longest)) = takes(kind) else { return Err(format!("not a request: a kind it doesn't take ({kind})")) };
+        limit(budget)?;
+        if kind != HELLO {
+            session.coming(kind);
         }
+        let (kind, number, payload) = rest_of_frame(kind, from, longest).map_err(|e| format!("not a request: {e}"))?;
         let (kind, payload) = match kind {
             HELLO if payload == hello() => (HELLO, payload),
             HELLO => (FAILED, vec![VERSION]),
@@ -739,10 +746,12 @@ mod tests {
     /// A session is told that a request comes once its kind is read, before its payload: what it
     /// holds can be let go of first.
     #[test]
-    fn a_session_is_told_of_a_request_before_its_payload_is_read() {
-        // The bytes read of the requests so far, and what that was when the session was told.
+    fn a_session_is_told_of_a_request_after_its_cpu_budget_and_before_its_payload() {
+        // The bytes read of the requests so far, the budgets armed, and what both were when the
+        // session was told.
         static READ: AtomicUsize = AtomicUsize::new(0);
-        static TOLD: Mutex<Vec<(u8, usize)>> = Mutex::new(Vec::new());
+        static ARMED: AtomicUsize = AtomicUsize::new(0);
+        static TOLD: Mutex<Vec<(u8, usize, usize)>> = Mutex::new(Vec::new());
         struct Counted(std::io::Cursor<Vec<u8>>);
         impl Read for Counted {
             fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
@@ -766,7 +775,7 @@ mod tests {
                 struct Tells;
                 impl Session for Tells {
                     fn coming(&mut self, kind: u8) {
-                        TOLD.lock().unwrap().push((kind, READ.load(Ordering::SeqCst)));
+                        TOLD.lock().unwrap().push((kind, READ.load(Ordering::SeqCst), ARMED.load(Ordering::SeqCst)));
                     }
                     fn answer(&mut self, kind: u8, payload: Vec<u8>) -> (u8, Vec<u8>) {
                         (kind, payload)
@@ -779,9 +788,15 @@ mod tests {
         write_frame(&mut requests, 1, 1, &[7; 32]).unwrap();
         write_frame(&mut requests, 1, 2, &[8; 32]).unwrap();
         let mut answers = Vec::new();
-        serve_on(&Told, &mut Counted(std::io::Cursor::new(requests)), &mut answers, false).unwrap();
-        // Each frame is 9 bytes, then 32 of its payload: told after its first byte.
-        assert_eq!(*TOLD.lock().unwrap(), [(1, 1), (1, 42)]);
+        let mut arm = |budget: u64| {
+            assert_eq!(budget, 1, "the request's own budget");
+            ARMED.fetch_add(1, Ordering::SeqCst);
+            Ok(())
+        };
+        serve_on(&Told, &mut Counted(std::io::Cursor::new(requests)), &mut answers, &mut arm).unwrap();
+        // Each frame is 9 bytes, then 32 of its payload: told after its first byte, its budget
+        // armed, so that what the session lets go of for it is spent within that budget.
+        assert_eq!(*TOLD.lock().unwrap(), [(1, 1, 1), (1, 42, 2)]);
     }
 
     /// A worker whose limit on its CPU time is set: it spins, allocating nothing, and the kernel
@@ -815,7 +830,7 @@ mod tests {
                 Box::new(Spinning)
             }
         }
-        let _ = serve_on(&Spin, &mut std::io::stdin().lock(), &mut std::io::sink(), true);
+        let _ = serve_on(&Spin, &mut std::io::stdin().lock(), &mut std::io::sink(), &mut limit_cpu);
     }
 
     /// A worker is stopped by the kernel past its CPU time, 1 s here, not by a deadline: this

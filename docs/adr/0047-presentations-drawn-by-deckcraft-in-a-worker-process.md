@@ -55,8 +55,12 @@ service that shares one worker among the files that need it.
    viewer keeps where the bytes are, not the bytes: the file on disk, an archive's file read
    again from the archive, and a pipe's bytes alone in memory. A file read through `/dev` or
    `/proc` (`/dev/stdin`) is kept as a pipe's bytes, since its path opened again can go on from
-   where the first read stopped. The worker lets go of the presentation it holds before it reads
-   the next one's bytes, and lets its copy go once the presentation is read. deckcraft keeps no part that it doesn't draw: a presentation of
+   where the first read stopped. A path read again must still be a regular file, since opening a
+   FIFO would wait for good. With the bytes goes the moment the date fields show, which the viewer
+   reads from the clock once, when the presentation opens: each worker that reads it again shows
+   the same date, on its pages and in its text. The worker sets a request's CPU budget before it lets go of the presentation it holds, and
+   it lets go of it before it reads the next one's bytes. It lets its copy go once the
+   presentation is read. deckcraft keeps no part that it doesn't draw: a presentation of
    256 MiB of video holds 0.7 MiB once read.
 6. **The search takes a slide's text as one chunk,** as it takes a PDF's page. So the viewer
    knows the chunks when the presentation opens, and asks the worker nothing for them. The
