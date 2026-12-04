@@ -196,8 +196,9 @@ These apply to the first group of formats alone.
 
 ## Out of scope
 
-- The steps of a slide's animations as pages, and the speaker notes beside each slide. A later
-  spec can add them, with a label for a page such as "slide 7, step 2 of 3".
+- The steps of a slide's animations as pages, and the speaker notes beside each slide:
+  [Spec-0020](0020-show-a-decks-animation-steps-and-speaker-notes.md) adds them, with a label for a
+  page such as "slide 7, step 2 of 3".
 - Transitions, animations that start by time or by a trigger, video and audio played. A video
   shows what deckcraft draws for it at rest.
 - A presentation protected with a password opened.
