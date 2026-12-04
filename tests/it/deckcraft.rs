@@ -1005,3 +1005,137 @@ fn pager_steps_a_turns_them_and_keeps_the_slide() {
     view.press("q");
     assert!(view.finish().success());
 }
+
+/// Where the boxes of [`zebra_steps`] are, in points: `Zebra` entering, leaving, a build whose second
+/// paragraph is `Zebra`, and moving half the slide's width right, before and after.
+const ENTERS: [f32; 4] = [40.0, 40.0, 340.0, 100.0];
+const LEAVES: [f32; 4] = [40.0, 140.0, 340.0, 200.0];
+const BUILT: [f32; 4] = [40.0, 240.0, 340.0, 360.0];
+const MOVES: [f32; 4] = [40.0, 400.0, 340.0, 460.0];
+const MOVED: [f32; 4] = [520.0, 400.0, 820.0, 460.0];
+
+/// One slide of five clicks: `Zebra enters` on the first, `Zebra leaves` on the second, `Plain`
+/// then `Zebra built` a paragraph a click on the third and the fourth, and `Zebra moves` half the
+/// slide's width right on the fifth.
+fn zebra_steps() -> Vec<u8> {
+    let mut p = presentation(&[String::new()], 960.0, 540.0);
+    let (enters, leaves, built, moves) = (
+        boxed(&mut p, ENTERS, "Zebra enters"),
+        boxed(&mut p, LEAVES, "Zebra leaves"),
+        boxed(&mut p, BUILT, "Plain\nZebra built"),
+        boxed(&mut p, MOVES, "Zebra moves"),
+    );
+    let animation = |shape: &Shape, class| Animation { shape: shape.id, class, ..Default::default() };
+    let slide = Arc::make_mut(&mut p.slides[0]);
+    slide.animations = vec![
+        animation(&enters, AnimClass::Entrance),
+        animation(&leaves, AnimClass::Exit),
+        Animation { text_build: TextBuild::ByParagraph, ..animation(&built, AnimClass::Entrance) },
+        Animation { effect: "customPath".into(), path: Some("M 0 0 L 0.5 0 E".into()), ..animation(&moves, AnimClass::Path) },
+    ];
+    slide.shapes = vec![enters, leaves, built, moves];
+    deckcraft_pptx::export(&p).unwrap()
+}
+
+/// With steps as pages, `/` searches what each page draws: a word matches on each page that shows
+/// it, not on a page before its entrance nor after its exit, nor in a paragraph a build hasn't shown
+/// yet; 2, 3, 2, 2, 3 and 3 matches on the six pages. A word that a motion path moved is tinted
+/// where it is drawn, and nowhere it was.
+#[test]
+fn pager_steps_search_finds_what_each_page_draws() {
+    use crate::view_pager::{PLACED, Session, drawn, ids_after, last_bar, next_image, pngs, pty_works};
+    if !pty_works() {
+        return;
+    }
+    let path = write(tmp("slides-steps-search", "zebras.pptx"), &zebra_steps());
+    let mut view = Session::start(&path, &["--protocol", "kitty", "--per-row", "1", "--steps-as-pages", "on"], 160, 60);
+    view.wait_until("the first step", |t| drawn(t, "page 1/6 · slide 1, step 1 of 6"));
+    view.press("/zebra\r");
+    view.wait_until("every match counted", |t| last_bar(t).contains(" /zebra 1/15 "));
+    // Each match in turn, page by page: as many on each page as it draws.
+    let mut pages = Vec::new();
+    for _ in 0..15 {
+        let at = last_bar(&view.text());
+        pages.push(at.split(" page ").nth(1).and_then(|rest| rest.split('/').next()).unwrap().to_owned());
+        let before = view.text().len();
+        view.press("n");
+        view.wait_until("the next match", |t| t.get(before..).is_some_and(|t| last_bar(t) != at && last_bar(t).contains(" /zebra ")));
+    }
+    let counts: Vec<usize> = (1..=6).map(|page| pages.iter().filter(|at| **at == page.to_string()).count()).collect();
+    assert_eq!(counts, [2, 3, 2, 2, 3, 3], "{pages:?}");
+    view.press("\x7f");
+    // The last page: Zebra moved is tinted where it is drawn.
+    let before = view.text().len();
+    view.press("G");
+    view.wait_until("the last step", |t| t.get(before..).is_some_and(|t| drawn(t, "page 6/6 · slide 1, step 6 of 6")));
+    let plain_id = ids_after(&view.text(), PLACED).last().copied().unwrap();
+    let plain = pngs(&view.text()).into_iter().rfind(|(id, _)| *id == plain_id).unwrap().1;
+    view.press("/moves\r");
+    view.wait_until("the moved word, on each page", |t| {
+        last_bar(t).contains(" /moves ") && last_bar(t).contains("/6 ") && last_bar(t).contains(" page 6/6 ")
+    });
+    let (_, tinted) = next_image(&view, "the slide tinted", plain_id);
+    let scale = plain.width() as f32 / 960.0;
+    let changed: Vec<(f32, f32)> = tinted
+        .enumerate_pixels()
+        .zip(plain.pixels())
+        .filter(|((_, _, is), was)| is != was)
+        .map(|((x, y, _), _)| (x as f32 / scale, y as f32 / scale))
+        .collect();
+    let within = |(x, y): (f32, f32), [left, top, right, bottom]: [f32; 4]| (left..right).contains(&x) && (top..bottom).contains(&y);
+    assert!(changed.iter().filter(|at| within(**at, MOVED)).count() > 50, "no tint where the word is drawn");
+    assert!(!changed.iter().any(|at| within(*at, MOVES)), "tinted where the word was");
+    view.press("\x7fq");
+    assert!(view.finish().success());
+}
+
+/// Three slides: the first with a shape whose action leads to the third slide, which enters on its
+/// click, and a hyperlink on text to the next slide, which leaves on the same click; the second
+/// plain; the third with a click of its own.
+fn linked_steps() -> Vec<u8> {
+    let mut p = presentation(&[String::new(), "Two".into(), "Three".into()], 960.0, 540.0);
+    let third = p.slides[2].id;
+    let go = Shape { click: Some(hyperlink(Action::Slide { slide: third })), ..boxed(&mut p, [40.0, 40.0, 340.0, 100.0], "Go") };
+    let run = Run::with("Leaves", RunProps { link: Some(hyperlink(Action::NextSlide)), ..Default::default() });
+    let body = TextBody { paragraphs: vec![Paragraph { runs: vec![run], ..Default::default() }], ..Default::default() };
+    let leaves = Shape { text: Some(body), ..boxed(&mut p, [40.0, 200.0, 340.0, 260.0], "") };
+    let animation = |shape: &Shape, class, start| Animation { shape: shape.id, class, start, ..Default::default() };
+    let first = Arc::make_mut(&mut p.slides[0]);
+    first.animations = vec![animation(&go, AnimClass::Entrance, AnimStart::OnClick), animation(&leaves, AnimClass::Exit, AnimStart::WithPrevious)];
+    first.shapes = vec![go, leaves];
+    let three = p.slides[2].shapes[0].clone();
+    Arc::make_mut(&mut p.slides[2]).animations = vec![animation(&three, AnimClass::Emphasis, AnimStart::OnClick)];
+    deckcraft_pptx::export(&p).unwrap()
+}
+
+/// With steps as pages, `f` labels only the links that a page draws: before the click, the text's
+/// hyperlink and not the shape that hasn't entered; after it, the shape and not the text that left.
+/// A link to a slide goes to the page of its first step.
+#[test]
+fn pager_steps_links_are_those_each_page_draws() {
+    use crate::view_pager::{Session, drawn, letters, pty_works};
+    if !pty_works() {
+        return;
+    }
+    let path = write(tmp("slides-steps-links", "linked.pptx"), &linked_steps());
+    let mut view = Session::start(&path, &["--protocol", "kitty", "--per-row", "1", "--steps-as-pages", "on"], 160, 60);
+    view.wait_until("the first step", |t| drawn(t, "page 1/5 · slide 1, step 1 of 2"));
+    let follow = |view: &mut Session, then: &dyn Fn(&str) -> bool, what: &str| {
+        let before = view.text().len();
+        view.press("f");
+        view.wait_until("one label", |t| letters(&t[before..]).len() == 1);
+        let before = view.text().len();
+        view.press("s");
+        view.wait_until(what, |t| t.get(before..).is_some_and(then));
+    };
+    follow(&mut view, &|t| drawn(t, "page 3/5 · slide 2"), "the next slide, by the text's link");
+    let before = view.text().len();
+    view.press("\x7f");
+    view.wait_until("back", |t| t.get(before..).is_some_and(|t| drawn(t, "page 1/5 · slide 1, step 1 of 2")));
+    let before = view.text().len();
+    view.press("n");
+    view.wait_until("after the click", |t| t.get(before..).is_some_and(|t| drawn(t, "page 2/5 · slide 1, step 2 of 2")));
+    follow(&mut view, &|t| drawn(t, "page 4/5 · slide 3, step 1 of 2"), "the third slide's first step, by the shape's action");
+    view.press("q");
+    assert!(view.finish().success());
+}

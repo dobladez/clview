@@ -74,3 +74,29 @@ surprises, and what a later reader would want.
   - `tests/it/view_pager.rs`: `a` is faint in `?` on a PDF and on Markdown
     (`the_keys_at_80_columns_…`). The setting's help is short, `a slide's clicks as pages, or at
     rest`, so that `?` still fits 80 × 40 without a line cut.
+
+## What a step shows, searched and linked
+
+- **The slide is placed once.** `Laid` keeps the placement, the walk (`owners`, made at the first
+  step asked) and what the step asked last draws (`Drawn`, one a text; and a move for each action).
+  A request at another step of the same slide computes only what that step draws, not the
+  placement again.
+- **No kurbo.** The moves are affine maps written as their six coefficients (`times`, `inverse`,
+  `translated`), since only `svg/html.rs` may name kurbo. `xfrm.affine().as_coeffs()` reads
+  deckcraft's own maps without naming the type. A group's children are mapped as craft-libs'
+  `group_child_affine` maps them, its child box scaled to its own box; the unit test checks a
+  shape in a group lands where it is.
+- **A paragraph's own offset** (a build that moves it) moves its rectangles in the text's space, as
+  the renderer translates its glyphs by `ParaState::offset`.
+- **An action whose shape the walk didn't find** stays as deckcraft placed it. With the pairing
+  checked, that doesn't happen at the pin.
+- **The test's expectations, corrected while writing them:** `Zebra moves` is drawn on every page,
+  so its search finds six matches, not one; and a link to the last slide goes to that slide's first
+  step, as the spec says, so the text link of the test leads to the next slide instead.
+- **Seen failing**, each fix reverted and the file copied back (`cmp`):
+  - a hidden shape walked: `the_texts_of_a_slide_are_paired_with_their_shapes`, 5 texts and 6;
+  - every text drawn whatever its shape's state: both `deckcraft::pager_steps_search_…` (the count)
+    and `deckcraft::pager_steps_links_…` (two labels);
+  - a build's paragraphs all drawn: `deckcraft::pager_steps_search_…`, the count;
+  - no move: `deckcraft::pager_steps_search_…`, no tint where the moved word is drawn;
+  - a link to a slide to its page as at rest: `deckcraft::pager_steps_links_…`, page 2 for 3.

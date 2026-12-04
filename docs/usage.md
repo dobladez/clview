@@ -1657,7 +1657,10 @@ the show leaves it. A shape that an entrance shows isn't there before its click,
 exit removes is gone after its click. A paragraph that a build shows one at a time does the same, and
 a shape that a motion path moves is where the path leaves it. An animation that a click on a shape
 starts is never played. With the steps, a presentation set to show without animation has its clicks
-too, as you asked for them. The status line names each page by its slide and its step
+too, as you asked for them. Each page searches the text that it draws, and only that: the same word
+matches once on each page that shows it, where that page draws it, and a shape gone or not yet there
+has no match. `f` labels the links that a page draws, and a link to a slide goes to the page before
+its first click. The status line names each page by its slide and its step
 ([The status line](#the-status-line)), and `a` keeps you on the same slide: on its last step when the
 steps come, and on the slide when they go. `a` on a PowerPoint 97-2003 presentation says that the
 format doesn't have steps. In a list, a tile is the first slide at rest, whatever the setting.

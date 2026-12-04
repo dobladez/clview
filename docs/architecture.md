@@ -974,8 +974,8 @@ through its command) and that a key means one setting
   its key, its `Summary`, its `now`, its kills and its steps. It never reads the file itself, and asks
   the worker only for the steps, once: a worker that lost the presentation gets it again through
   `Service::ask`. A list's tile is opened at rest (`Deckcraft::open_tile`, `Source::tile`), and laid out
-  at the settings when gone into. Until the text of a step is placed, a page at a step searches
-  nothing and has no links.
+  at the settings when gone into. A page at a step searches and links what it draws
+  ([A presentation's text](#a-presentations-text-deckcraftrs)).
 - **An image** opens by its header alone and decodes on its renderer's or pool's first render (on a
   render thread, so the keys work while a large photo decodes), which keeps the pixels for its
   renders at other sizes and lets them go with it; a picture on disk is read again to decode, one
@@ -2156,6 +2156,23 @@ killed on a slide's text costs that chunk, said in the words of `said`'s `For::R
 against the presentation as a render's does. The worker places 810 KB of text in mixed scripts in
 11 s, from a file of 26 KB that it reads in 3 ms, so the CPU cap is what bounds a slide's text.
 
+With steps as pages, a chunk is a page, and `TEXT`, `RECTS` and `LINKS` take the page's step
+(`AT_REST` for none). The slide is placed once, and `Laid` keeps it at the step asked last. A
+`PlacedText` names no shape, so the worker pairs each with its shape by a walk of its own
+(`walked`): `place_slide_with`'s order and conditions, the master's shapes but placeholders, then
+the layout's, then the slide's, depth first, no hidden shape, none past 32 groups deep, a table's
+cells with text one each, no text of a chart or of ink, and no empty text. `paired` checks the walk
+against the placement: as many texts, and each with as many paragraphs. When they don't agree, the
+slide's pages at a step answer no text and no links, and say why. The page at rest is as before.
+At a step (`at_step`), a text is drawn only where its shape and every group above it are visible
+and not fully transparent, as the renderer's `shape_at` asks each. Its paragraphs that a build
+hasn't shown are left out, and the rest moved by their own offset in the text's space. Its shape's
+state moves it as the renderer moves a shape: the offset in the parent's space, the scale and the
+turn around the shape's centre (`moved`, from the shape's place in its parent, `Owner`). A group's
+state moves nothing in it, as at the pin. The same holds for a shape's action. Each `Drawn` holds
+the moved transform, so `text_of`, `boxes` and `links_of` read, tint and link what the page draws.
+`the_texts_of_a_slide_are_paired_with_their_shapes` checks the walk at the pin.
+
 ## Following a file's links (`hints.rs`, `link.rs`, `pager.rs`)
 
 `f` in a file's pages labels the links on screen, and a label typed follows its link
@@ -2366,7 +2383,9 @@ that isn't a number. It checks the sides before the cut, since `f64::max` makes 
 link leads is decided in the worker (`leads`), since only it holds the slides' ids: a slide, or
 the next, the previous, the first and the last, to a `Place` at its top. A URL is a `Web` where it
 starts with a scheme, and else a `File`, its path and its name percent-decoded (`addressed`). The
-show's own actions, a program and media are an `Other`, in the words the reader sees. The answer
+show's own actions, a program and media are an `Other`, in the words the reader sees. With steps
+as pages, a page's links are those drawn at its step, and a link to a slide leads to its first page
+(`page_links`, `Table::find`). The answer
 (`LINKED`, `put_links`) is read back by `Cursor::link`, which refuses a link with no rectangle, a
 rectangle that isn't a number, or a string past the contract's limits. `Ask::Name` is answered
 with no place, since deckcraft names no place within a slide.

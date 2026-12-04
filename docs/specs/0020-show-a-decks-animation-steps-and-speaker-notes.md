@@ -299,7 +299,7 @@ One checkbox each: a session's work, and a commit that builds and passes on its 
   the warning with `off`, and the cap (a slide that doesn't fit, one after it that would, both
   warnings). `cargo test -j 2 --test it deckcraft::pager_steps`: `a` and the label, the slide kept across
   each turn, `a` on a `.ppt`, and a turn after the worker was killed once idle (`ps`).
-- [ ] **What a step shows, searched and linked** — the pairing of texts with shapes, the text,
+- [x] **What a step shows, searched and linked** — the pairing of texts with shapes, the text,
   rectangles and links of a page at a step, and a link to a slide to its first step. *Files:*
   `src/source/deckcraft.rs`, `tests/it/deckcraft.rs`, `tests/it/view_pager.rs`. *Verify:* `cargo
   test -j 2 --bin clv the_texts_of_a_slide_are_paired_with_their_shapes` (a master's text, a group,
