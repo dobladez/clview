@@ -389,7 +389,7 @@ One checkbox each: a session's work, and a commit that builds and passes on its 
   search that slide. *Files:* `src/source/deckcraft.rs`,
   `tests/it/deckcraft.rs`, the docs. *Verify:*
   `cargo test -j 2 --test it deckcraft::`, and `cargo test -j 2 --bin clv deckcraft`.
-- [ ] **Follow a presentation's links** — `Links` from `place_slide_with`, in the worker: the boxes
+- [x] **Follow a presentation's links** — `Links` from `place_slide_with`, in the worker: the boxes
   of a hyperlink that wraps joined, a shape's action, and each target as Links says. *Files:*
   `src/source/deckcraft.rs`, `tests/it/deckcraft.rs`, the docs.
   *Verify:* `cargo test -j 2 --test it deckcraft::`, and `cargo test -j 2 --bin clv deckcraft`.

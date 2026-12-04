@@ -978,6 +978,14 @@ Which files have links:
   another file's `::*clash` goes to its heading `clash` where it has a `<<clash>>` too, and `F`
   copies such a link as `other.org#*clash`. Nothing hidden is a place, nor a note: a target or a
   footnote's definition in a drawer is left out with it.
+- **Presentations** (not PowerPoint 97-2003, whose links deckcraft doesn't read): the hyperlinks
+  on a slide's text, each over the lines its text is on, and a shape that does something when it
+  is clicked, over the shape. A link to a slide goes to its page, and so do the next, the previous,
+  the first and the last slide. A hidden slide counts, since it has a page. A link past the first
+  or the last slide says that there is no slide there. A path goes to the file, read as a URL's
+  (`other%20talk.pptx` is `other talk.pptx`), and the place after its `#` is in no presentation.
+  What only a slide show does is said and not done: the end of the show, the last slide seen, a
+  custom show, a program to start, and a sound or a video to play. A link's sound is never played.
 - **Places in Markdown and HTML:** in HTML, any element with an `id` (`<h2 id="usage">`,
   `<div id="usage">`), as well as `<a id>` and `<a name>`. Markdown's headings get the ids GitHub
   gives them: lower case, punctuation dropped, each space a hyphen, and `-1`, `-2` after it for a
@@ -1585,6 +1593,8 @@ A page says what the reader should know of its slide, as a warning:
   A presentation set to show without animation has none.
 
 `/` searches the text of the slides ([Searching a document's text](#searching-a-documents-text)).
+`f` follows a slide's links: to another slide, a file or a web address
+([Following links](#following-links)).
 
 What deckcraft says on reading the presentation comes with the first page: a slide that it
 couldn't read, and left out, and what it cut at its limits. A slide that deckcraft can't draw is

@@ -14,8 +14,8 @@ use std::time::{Duration, Instant};
 use ::zip::write::SimpleFileOptions;
 use ::zip::{CompressionMethod, ZipArchive, ZipWriter};
 use deckcraft_model::table::{Cell, Table};
-use deckcraft_model::text::TextBody;
-use deckcraft_model::{AnimStart, Animation, LayoutType, Presentation, Shape, ShapeId, ShapeKind, Size, Xfrm, defaults};
+use deckcraft_model::text::{Action, Hyperlink, Paragraph, Run, RunProps, TextBody};
+use deckcraft_model::{AnimStart, Animation, CustomShow, LayoutType, Presentation, Shape, ShapeId, ShapeKind, Size, Xfrm, defaults};
 use serde_json::Value;
 
 use crate::view::{images, names, png_size, text, tmp, view};
@@ -599,6 +599,88 @@ fn a_slide_past_the_workers_caps_costs_the_search_that_slide() {
     view.wait_until("the slides around it read", |t| last_bar(t).contains(" /after 1/1 · page 2 unread "));
     assert!(view.text().contains("slide 2's text took too long to read"), "why, said: {}", last_bar(&view.text()));
     view.press("\x7fq");
+    assert!(view.finish().success());
+}
+
+/// A link that does `action`.
+fn hyperlink(action: Action) -> Hyperlink {
+    Hyperlink { action, tooltip: String::new(), highlight_click: false, sound: None, stop_sound: false, zoom_return: None }
+}
+
+/// Four slides of 960 × 540 points, the second hidden, the first with seven links, one under
+/// another, each in the order of their labels: a hyperlink on text that wraps over two lines of its
+/// box, to the third slide; shapes to the next slide, the last and the one before; one that ends
+/// the show; a hyperlink on text to `other talk.pptx`, written as a URL; and a shape to a custom
+/// show.
+fn linked() -> Vec<u8> {
+    let mut p = presentation(&["Links".into(), "Hidden".into(), "Third".into(), "Last".into()], 960.0, 540.0);
+    Arc::make_mut(&mut p.slides[1]).hidden = true;
+    let third = p.slides[2].id;
+    let at = |y: f64, w: f64| Some(Xfrm { x: 600.0, y, w, h: 50.0, ..Default::default() });
+    let text = |p: &mut Presentation, y, w, words: &str, action| {
+        let run = Run::with(words, RunProps { link: Some(hyperlink(action)), ..Default::default() });
+        let body = TextBody { paragraphs: vec![Paragraph { runs: vec![run], ..Default::default() }], ..Default::default() };
+        Shape { id: ShapeId(p.alloc_id().unwrap()), xfrm: at(y, w), text: Some(body), text_box: true, ..Default::default() }
+    };
+    let shape = |p: &mut Presentation, y, action| Shape {
+        id: ShapeId(p.alloc_id().unwrap()),
+        xfrm: at(y, 200.0),
+        click: Some(hyperlink(action)),
+        ..Default::default()
+    };
+    let links = vec![
+        text(&mut p, 10.0, 150.0, "A link that wraps round", Action::Slide { slide: third }),
+        shape(&mut p, 90.0, Action::NextSlide),
+        shape(&mut p, 150.0, Action::LastSlide),
+        shape(&mut p, 210.0, Action::PreviousSlide),
+        shape(&mut p, 270.0, Action::EndShow),
+        text(&mut p, 330.0, 300.0, "Another talk", Action::Url { url: "other%20talk.pptx".into() }),
+        shape(&mut p, 390.0, Action::CustomShow { name: "Short".into(), returns: true }),
+    ];
+    Arc::make_mut(&mut p.slides[0]).shapes.extend(links);
+    p.custom_shows.push(CustomShow { name: "Short".into(), slides: vec![third] });
+    deckcraft_pptx::export(&p).unwrap()
+}
+
+/// `f` on a slide labels its links, a hyperlink on text that wraps one link, and each leads where
+/// it says: to a slide, the next (a hidden slide counts), the last; another presentation beside
+/// it, its path a URL's; Backspace back each time. One past the first slide, the end of the show
+/// and a custom show are said.
+#[test]
+fn f_follows_a_slides_links_to_slides_and_files_and_says_the_shows_own() {
+    use crate::view_pager::{Session, bar, drawn, letters, pty_works};
+    if !pty_works() {
+        return;
+    }
+    let path = write(tmp("slides-links", "talk.pptx"), &linked());
+    write(path.with_file_name("other talk.pptx"), &deck(1, 960.0, 540.0));
+    let mut view = Session::start(&path, &["--protocol", "kitty", "--per-row", "1"], 160, 60);
+    view.wait_until("the first slide", |t| drawn(t, "page 1/4"));
+    let follow = |view: &mut Session, label: &str, then: &dyn Fn(&str) -> bool, what: &str| {
+        let before = view.text().len();
+        view.press("f");
+        view.wait_until("the labels", |t| letters(&t[before..]).len() == 7);
+        let before = view.text().len();
+        view.press(label);
+        view.wait_until(what, |t| t.get(before..).is_some_and(then));
+    };
+    let back = |view: &mut Session| {
+        let before = view.text().len();
+        view.press("\x7f");
+        view.wait_until("back", |t| t.get(before..).is_some_and(|t| bar(t).contains(" talk.pptx ") && drawn(t, "page 1/4")));
+    };
+    follow(&mut view, "s", &|t| drawn(t, "page 3/4"), "the third slide");
+    back(&mut view);
+    follow(&mut view, "a", &|t| drawn(t, "page 2/4"), "the hidden slide, next");
+    back(&mut view);
+    follow(&mut view, "d", &|t| drawn(t, "page 4/4"), "the last slide");
+    back(&mut view);
+    follow(&mut view, "f", &|t| t.contains("no slide before the first"), "said: no slide before");
+    follow(&mut view, "j", &|t| t.contains("a link that ends the slide show, which clv doesn't play"), "said: the end of the show");
+    follow(&mut view, "k", &|t| bar(t).contains(" other talk.pptx ") && drawn(t, "page 1/1"), "the other talk");
+    back(&mut view);
+    follow(&mut view, "l", &|t| t.contains("a link to the custom show Short, which clv doesn't play"), "said: a custom show");
+    view.press("q");
     assert!(view.finish().success());
 }
 

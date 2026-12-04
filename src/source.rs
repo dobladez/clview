@@ -1142,7 +1142,10 @@ pub(crate) enum Ask {
 }
 
 /// What a source gives of its links ([`Links::try_recv`]), or why not, in words for the reader.
-#[cfg_attr(not(any(feature = "pdf", feature = "word")), expect(dead_code, reason = "only PDFs and documents have links"))]
+#[cfg_attr(
+    not(any(feature = "pdf", feature = "word", feature = "slides")),
+    expect(dead_code, reason = "only PDFs, documents and presentations have links")
+)]
 pub(crate) enum Told {
     /// A page's links, in any order, at most [`MAX_LINKS`], and how many more it has that were
     /// left out. Why not costs that page's links alone.
@@ -1171,7 +1174,10 @@ pub(crate) struct Link {
 
 /// Where a link leads, as the source reads it: nothing here is checked, nor opened.
 #[derive(Clone, Debug, PartialEq)]
-#[cfg_attr(not(any(feature = "pdf", feature = "word", test)), expect(dead_code, reason = "only PDFs and documents have links"))]
+#[cfg_attr(
+    not(any(feature = "pdf", feature = "word", feature = "slides", test)),
+    expect(dead_code, reason = "only PDFs, documents and presentations have links")
+)]
 pub(crate) enum Target {
     /// A place in this document: its page (0-based), and how far down it, in the page's unit from
     /// its top.

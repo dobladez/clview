@@ -12,7 +12,7 @@ works today. A version's section becomes the notes of its
   PowerPoint 97-2003. clv shows a page for each slide, as deckcraft draws it, in a process of its
   own. A presentation is a tile in a list, and opens through a pipe and from an archive too. A
   page says when its slide is hidden, and how many clicks of animation it has. `/` searches the
-  text of a presentation's slides.
+  text of a presentation's slides, and `f` follows their links to slides, files and web addresses.
 
 ## 0.7.0 (2026-11-30)
 

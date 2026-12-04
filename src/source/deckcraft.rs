@@ -19,7 +19,8 @@ use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
-use deckcraft_model::Presentation;
+use deckcraft_model::text::{Action, Hyperlink};
+use deckcraft_model::{Presentation, ShapeId};
 use deckcraft_render::{Placed, RenderOpts};
 use deckcraft_text::Pos;
 use deckcraft_text::datetime::DateTime;
@@ -28,7 +29,10 @@ use super::head::{COMPOUND, Names, ZIP};
 use super::texts::{Answer, Queue};
 use super::threads::Threads;
 use super::worker::{self, Died, FAILED, Link, Session, WALL, Worker};
-use super::{Again, Backend, Bounded, Deferred, Format, Frame, Got, Input, Opened, Pixels, Pool, Render, Request, Source, Texts, Want, guarded};
+use super::{
+    Again, Ask, Backend, Bounded, Deferred, Format, Frame, Got, Input, Links, MAX_ADDRESS, MAX_LINK_RECTS, MAX_LINKS, MAX_NAME, Opened, Pixels, Pool,
+    Render, Request, Source, Target, Texts, Told, Want, guarded,
+};
 use crate::args::{OptionSpec, Parsed};
 
 /// A presentation of PowerPoint 2007 on, by what it is named where its first bytes can't tell: a
@@ -80,6 +84,14 @@ const MAX_SLIDE_TEXT: usize = 1 << 20;
 /// The most rectangles a match is given: one a line of each paragraph it runs over.
 const MAX_RECTS: usize = 64;
 
+/// The longest words for a link that isn't followed, and the most of a custom show's name in them.
+const MAX_SAID: usize = 256;
+const MAX_SHOW_NAME: usize = 64;
+
+/// The longest answer of a slide's links: each with its rectangles, its address, and where it
+/// leads, at its longest.
+const MAX_LINKED: usize = 8 + MAX_LINKS * (4 + MAX_LINK_RECTS * 16 + 4 + MAX_ADDRESS + 1 + 4 + MAX_ADDRESS + 4 + MAX_NAME);
+
 // The requests, each its kind's number: a later kind takes a number of its own, and these keep
 // theirs.
 
@@ -97,6 +109,8 @@ const TEXT: u8 = 5;
 /// Where characters of a slide's text are on the slide: its index, then the first character and
 /// the one past the last.
 const RECTS: u8 = 6;
+/// A slide's links: its index.
+const LINKS: u8 = 7;
 
 // The answers.
 
@@ -116,6 +130,8 @@ const TEXT_READ: u8 = 5;
 /// Where the characters asked for are: a rectangle for each line they run over, at most
 /// [`MAX_RECTS`], each its left, top, right and bottom in points from the slide's top left.
 const PLACED: u8 = 6;
+/// A slide's links, at most [`MAX_LINKS`], and how many more it has ([`put_links`]).
+const LINKED: u8 = 7;
 
 /// Why a worker answered [`FAILED`]: what it was asked isn't a request.
 const MALFORMED: u8 = 1;
@@ -239,6 +255,7 @@ impl Worker for Presentations {
             DRAW => Some((CPU, 8)),
             TEXT => Some((CPU, 4)),
             RECTS => Some((CPU, 12)),
+            LINKS => Some((CPU, 4)),
             _ => None,
         }
     }
@@ -285,13 +302,17 @@ impl Session for Held {
                 (Some((presentation, now)), Some(asked)) => drawn(presentation, now, asked),
                 (Some(_), None) => (FAILED, vec![MALFORMED]),
             },
-            TEXT | RECTS if self.presentation.is_none() => (NOT_HELD, Vec::new()),
+            TEXT | RECTS | LINKS if self.presentation.is_none() => (NOT_HELD, Vec::new()),
             TEXT => match Cursor::whole(&payload, |at| at.u32()) {
                 Some(slide) => self.text(slide),
                 None => (FAILED, vec![MALFORMED]),
             },
             RECTS => match Cursor::whole(&payload, |at| Some((at.u32()?, at.u32()?, at.u32()?))) {
                 Some((slide, from, to)) => self.rects(slide, from, to),
+                None => (FAILED, vec![MALFORMED]),
+            },
+            LINKS => match Cursor::whole(&payload, |at| at.u32()) {
+                Some(slide) => self.links(slide),
                 None => (FAILED, vec![MALFORMED]),
             },
             _ => (FAILED, vec![MALFORMED]),
@@ -350,7 +371,179 @@ impl Held {
         let rects = rects_of(placed, lines, (at(from), at(to)), size);
         (PLACED, rects.iter().flat_map(|rect| rect.iter().flat_map(|side| side.to_le_bytes())).collect())
     }
+
+    /// The answer to slide `slide`'s links: [`LINKED`], or why not.
+    fn links(&mut self, slide: u32) -> (u8, Vec<u8>) {
+        if self.placed(slide).is_none() {
+            return refused("the presentation has no such slide");
+        }
+        let (Some((presentation, _)), Some((index, placed, _))) = (&self.presentation, &self.placed) else {
+            return refused("the presentation has no such slide");
+        };
+        let (links, more) = links_of(presentation, *index, placed);
+        let mut out = Vec::new();
+        put_links(&mut out, &links, more);
+        (LINKED, out)
+    }
 }
+
+/// The bounds of `rect` (left, top, right, bottom) on a slide `size` points, cut to it: `None` for
+/// one off it, or that isn't a number.
+fn on_slide([left, top, right, bottom]: [f64; 4], (width, height): (f64, f64)) -> Option<[f32; 4]> {
+    let (left, top, right, bottom) = (left.max(0.0), top.max(0.0), right.min(width), bottom.min(height));
+    ([left, top, right, bottom].iter().all(|side| side.is_finite()) && left < right && top < bottom).then_some([
+        left as f32,
+        top as f32,
+        right as f32,
+        bottom as f32,
+    ])
+}
+
+/// The links of slide `index` of `presentation`, `placed`: each hyperlink on text, its boxes, one a
+/// line it runs over, joined; and each shape's action. At most [`MAX_LINKS`], each with at most
+/// [`MAX_LINK_RECTS`] rectangles, and how many more there were.
+fn links_of(presentation: &Presentation, index: usize, placed: &Placed) -> (Vec<super::Link>, usize) {
+    let size = (presentation.slide_size.width, presentation.slide_size.height);
+    let (mut links, mut more) = (Vec::<super::Link>::new(), 0usize);
+    // The hyperlink on text that the last box was, and whether it was kept: its next box joins it.
+    let mut last: Option<(ShapeId, &Hyperlink, bool)> = None;
+    for link in &placed.links {
+        let Some(rect) = on_slide([link.rect.x0, link.rect.y0, link.rect.x1, link.rect.y1], size) else { continue };
+        if let Some((_, _, kept)) = last.filter(|(shape, hyperlink, _)| link.text && *shape == link.shape && **hyperlink == link.link) {
+            if let Some(joined) = links.last_mut().filter(|joined| kept && joined.rects.len() < MAX_LINK_RECTS) {
+                joined.rects.push(rect);
+            }
+            continue;
+        }
+        let kept = links.len() < MAX_LINKS;
+        last = link.text.then_some((link.shape, &link.link, kept));
+        if !kept {
+            more = more.saturating_add(1);
+            continue;
+        }
+        let (address, target) = leads(presentation, index, &link.link);
+        links.push(super::Link { page: index, rects: vec![rect], address, target });
+    }
+    (links, more)
+}
+
+/// Where `link`, on slide `index` of `presentation`, leads, and its address for the reader to copy,
+/// if it has one. A slide goes to its page, the next, the previous, the first and the last
+/// slide too; an address as a document's does. A sound is never played, nor the show's own
+/// actions taken: those are said.
+fn leads(presentation: &Presentation, index: usize, link: &Hyperlink) -> (Option<String>, Target) {
+    let slides = presentation.slides.len();
+    let page = |page: Option<usize>, none: &str| match page.filter(|page| *page < slides) {
+        Some(page) => (None, Target::Place { page, y: 0.0 }),
+        None => (None, Target::Other(none.into())),
+    };
+    let said = |words: &str| (None, Target::Other(cut(words, MAX_SAID).to_owned()));
+    match &link.action {
+        Action::Url { url } => addressed(url),
+        Action::Slide { slide } => {
+            page(presentation.slides.iter().position(|held| held.id == *slide), "a link to a slide this presentation doesn't have")
+        }
+        Action::NextSlide => page(index.checked_add(1), "no slide after the last"),
+        Action::PreviousSlide => page(index.checked_sub(1), "no slide before the first"),
+        Action::FirstSlide => page(Some(0), "no slide"),
+        Action::LastSlide => page(slides.checked_sub(1), "no slide"),
+        Action::EndShow => said("a link that ends the slide show, which clv doesn't play"),
+        Action::LastViewed => said("a link to the last slide seen in the slide show, which clv doesn't play"),
+        Action::CustomShow { name, .. } => said(&format!("a link to the custom show {}, which clv doesn't play", cut(name, MAX_SHOW_NAME))),
+        Action::Program { .. } => said("a link that starts a program, which clv doesn't"),
+        Action::PlayMedia => said("a link that plays a sound or a video, which clv doesn't"),
+    }
+}
+
+/// Where the address `url` leads, as a document's does: what starts as a URI does, a scheme and a
+/// colon, to a web address, whatever the scheme; anything else to a file, by its path, with the
+/// place in it after a `#`. A path and a name are a URL's: percent-decoded, where that gives text.
+fn addressed(url: &str) -> (Option<String>, Target) {
+    let said = |words: &str| (None, Target::Other(words.into()));
+    if url.len() > MAX_ADDRESS {
+        return said("a link whose address is too long to follow");
+    }
+    let address = Some(url.to_owned());
+    let scheme = url.split_once(':').map(|(scheme, _)| scheme);
+    let is_scheme = |scheme: &str| {
+        scheme.starts_with(|c: char| c.is_ascii_alphabetic()) && scheme.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '+' | '-' | '.'))
+    };
+    if scheme.is_some_and(is_scheme) {
+        return (address, Target::Web(url.to_owned()));
+    }
+    let (path, fragment) = match url.split_once('#') {
+        Some((path, name)) => (path, Some(decoded(name)).filter(|name| !name.is_empty())),
+        None => (url, None),
+    };
+    match fragment.as_ref().is_some_and(|name| name.len() > MAX_NAME) {
+        true => said("a link to a place whose name is too long to follow"),
+        false => (address, Target::File { path: decoded(path), fragment, page: None }),
+    }
+}
+
+/// `text` with each `%` and two hexadecimal digits made the byte they say, as a URL's path or
+/// fragment is read; as it is where that isn't UTF-8.
+fn decoded(text: &str) -> String {
+    let bytes = text.as_bytes();
+    let digit = |at: usize| bytes.get(at).and_then(|b| char::from(*b).to_digit(16)).and_then(|d| u8::try_from(d).ok());
+    let (mut out, mut at) = (Vec::with_capacity(bytes.len()), 0usize);
+    while let Some(byte) = bytes.get(at) {
+        match (*byte, digit(at.saturating_add(1)), digit(at.saturating_add(2))) {
+            (b'%', Some(high), Some(low)) => {
+                out.push(high.saturating_mul(16).saturating_add(low));
+                at = at.saturating_add(3);
+            }
+            _ => {
+                out.push(*byte);
+                at = at.saturating_add(1);
+            }
+        }
+    }
+    String::from_utf8(out).unwrap_or_else(|_| text.to_owned())
+}
+
+/// `links` and how many `more` there were, as [`LINKED`] gives them: the two counts, then each
+/// link's rectangles after their count, its address (empty for none), and where it leads, a byte
+/// for its kind before what it holds ([`Cursor::link`]).
+fn put_links(out: &mut Vec<u8>, links: &[super::Link], more: usize) {
+    let count = |n: usize| u32::try_from(n).unwrap_or(u32::MAX).to_le_bytes();
+    let put = |out: &mut Vec<u8>, text: &str| {
+        out.extend_from_slice(&count(text.len()));
+        out.extend_from_slice(text.as_bytes());
+    };
+    out.extend_from_slice(&count(links.len()));
+    out.extend_from_slice(&count(more));
+    for link in links {
+        out.extend_from_slice(&count(link.rects.len()));
+        link.rects.iter().for_each(|rect| rect.iter().for_each(|side| out.extend_from_slice(&side.to_le_bytes())));
+        put(out, link.address.as_deref().unwrap_or_default());
+        match &link.target {
+            Target::Place { page, .. } => {
+                out.push(PLACE);
+                out.extend_from_slice(&count(*page));
+            }
+            Target::Web(address) => {
+                out.push(WEB);
+                put(out, address);
+            }
+            Target::File { path, fragment, .. } => {
+                out.push(FILE);
+                put(out, path);
+                put(out, fragment.as_deref().unwrap_or_default());
+            }
+            Target::Other(said) => {
+                out.push(OTHER);
+                put(out, cut(said, MAX_SAID));
+            }
+        }
+    }
+}
+
+/// The kinds of where a link leads, in a [`LINKED`] answer.
+const PLACE: u8 = 0;
+const WEB: u8 = 1;
+const FILE: u8 = 2;
+const OTHER: u8 = 3;
 
 /// The text of a slide `placed`, as a search reads it: the paragraphs of each of its texts in the
 /// order they were placed, a line each. With it, where each paragraph is in it.
@@ -376,7 +569,7 @@ fn text_of(placed: &Placed) -> (String, Vec<Line>) {
 /// Where characters `from..to` of the text of a slide `placed` are, `lines` saying where each
 /// paragraph is in it: for each line they run over, its bounds on a slide `size` points, square to
 /// it, and cut to it. At most [`MAX_RECTS`]; none for what isn't on the slide.
-fn rects_of(placed: &Placed, lines: &[Line], (from, to): (usize, usize), (width, height): (f64, f64)) -> Vec<[f32; 4]> {
+fn rects_of(placed: &Placed, lines: &[Line], (from, to): (usize, usize), size: (f64, f64)) -> Vec<[f32; 4]> {
     let mut out = Vec::new();
     // Each paragraph's own: across its end, deckcraft would add a box for the line's break.
     for line in lines.iter().take_while(|line| line.start < to) {
@@ -386,10 +579,7 @@ fn rects_of(placed: &Placed, lines: &[Line], (from, to): (usize, usize), (width,
         let selected = text.layout.selection_rects(Pos { para: line.para, ch: first }, Pos { para: line.para, ch: last });
         for rect in selected {
             let rect = text.transform.transform_rect_bbox(rect);
-            let (left, top, right, bottom) = (rect.x0.max(0.0), rect.y0.max(0.0), rect.x1.min(width), rect.y1.min(height));
-            if [left, top, right, bottom].iter().all(|side| side.is_finite()) && left < right && top < bottom {
-                out.push([left as f32, top as f32, right as f32, bottom as f32]);
-            }
+            out.extend(on_slide([rect.x0, rect.y0, rect.x1, rect.y1], size));
             if out.len() >= MAX_RECTS {
                 return out;
             }
@@ -584,6 +774,45 @@ impl<'a> Cursor<'a> {
         Some(f64::from_le_bytes(self.take(8)?.try_into().ok()?))
     }
 
+    fn u8(&mut self) -> Option<u8> {
+        self.take(1)?.first().copied()
+    }
+
+    /// A string after its length, at most `most` bytes, and UTF-8.
+    fn string(&mut self, most: usize) -> Option<String> {
+        let len = usize::try_from(self.u32()?).ok().filter(|n| *n <= most)?;
+        String::from_utf8(self.take(len)?.to_vec()).ok()
+    }
+
+    /// A link on page `page` as [`put_links`] writes it: at least one rectangle and at most
+    /// [`MAX_LINK_RECTS`], each a number, and what it holds within the limits of the [`Links`]
+    /// contract.
+    fn link(&mut self, page: usize) -> Option<super::Link> {
+        let rects = usize::try_from(self.u32()?).ok().filter(|n| (1..=MAX_LINK_RECTS).contains(n))?;
+        let rects = (0..rects)
+            .map(|_| {
+                let mut rect = [0.0; 4];
+                for side in &mut rect {
+                    *side = f32::from_bits(self.u32()?);
+                }
+                rect.iter().all(|side| side.is_finite()).then_some(rect)
+            })
+            .collect::<Option<Vec<_>>>()?;
+        let address = Some(self.string(MAX_ADDRESS)?).filter(|address| !address.is_empty());
+        let target = match self.u8()? {
+            PLACE => Target::Place { page: usize::try_from(self.u32()?).ok()?, y: 0.0 },
+            WEB => Target::Web(self.string(MAX_ADDRESS)?),
+            FILE => {
+                let path = self.string(MAX_ADDRESS)?;
+                let fragment = Some(self.string(MAX_NAME)?).filter(|name| !name.is_empty());
+                Target::File { path, fragment, page: None }
+            }
+            OTHER => Target::Other(self.string(MAX_SAID)?),
+            _ => return None,
+        };
+        Some(super::Link { page, rects, address, target })
+    }
+
     /// Strings as [`put_strings`] writes them, at most [`MAX_WARNINGS`], each UTF-8.
     fn strings(&mut self) -> Option<Vec<String>> {
         let count = usize::try_from(self.u32()?).ok().filter(|n| *n <= MAX_WARNINGS)?;
@@ -764,6 +993,51 @@ impl Deck {
         };
         let rects: Option<Vec<_>> = rects.iter().map(rect).collect();
         rects.filter(|_| rest.is_empty()).ok_or_else(|| said(&Died::Malformed, asked))
+    }
+}
+
+impl Deck {
+    /// Slide `slide`'s links, at most [`MAX_LINKS`], and how many more it has ([`LINKED`]), or why
+    /// not, for the reader.
+    fn links(&self, slide: usize) -> Result<(Vec<super::Link>, usize), String> {
+        let asked = For::Read(slide.saturating_add(1), "links");
+        let Some(at) = u32::try_from(slide).ok().filter(|_| slide < self.slides) else { return Err("the presentation has no such slide".into()) };
+        let answer = self.service.ask(self, (LINKS, at.to_le_bytes().to_vec()), LINKED, MAX_LINKED, asked)?;
+        let read = Cursor::whole(&answer, |at| {
+            let count = usize::try_from(at.u32()?).ok().filter(|n| *n <= MAX_LINKS)?;
+            let more = usize::try_from(at.u32()?).ok()?;
+            let links = (0..count).map(|_| at.link(slide)).collect::<Option<Vec<_>>>()?;
+            Some((links, more))
+        });
+        read.ok_or_else(|| said(&Died::Malformed, asked))
+    }
+}
+
+/// A presentation's links for the viewer ([`Links`]): a slide's, asked of the service on the
+/// queue's thread. A presentation names no place but its slides, so a `#name` is in none.
+struct SlidesLinks(Queue<Told>);
+
+impl SlidesLinks {
+    fn new(deck: Arc<Deck>) -> Self {
+        let queue = Queue::new();
+        queue.serve("slides links", move |ask| match ask {
+            Ask::Page(page) => match deck.links(page) {
+                Ok((links, more)) => Told::Page { page, links: Ok(links), more },
+                Err(why) => Told::Page { page, links: Err(why), more: 0 },
+            },
+            Ask::Name(name) => Told::Name { name, at: Ok(None) },
+        });
+        Self(queue)
+    }
+}
+
+impl Links for SlidesLinks {
+    fn set_queue(&self, wanted: Vec<Ask>) {
+        self.0.set_queue(wanted);
+    }
+
+    fn try_recv(&self) -> Option<Told> {
+        self.0.try_recv()
     }
 }
 
@@ -1007,7 +1281,7 @@ enum For {
     Presentation,
     /// A slide, drawn.
     Slide,
-    /// A part of slide number `.0` (from 1), read: its `"text"`.
+    /// A part of slide number `.0` (from 1), read: its `"text"` or its `"links"`.
     Read(usize, &'static str),
 }
 
@@ -1068,6 +1342,10 @@ impl Source for Slides {
     fn texts(&self) -> Option<Box<dyn Texts>> {
         Some(Box::new(SlidesText::new(self.0.clone())))
     }
+
+    fn links(&self) -> Option<Box<dyn Links>> {
+        Some(Box::new(SlidesLinks::new(self.0.clone())))
+    }
 }
 
 /// A presentation's slides drawn on the caller's thread.
@@ -1127,8 +1405,8 @@ mod tests {
     }
 
     /// A session that reads any presentation as three slides, gives slide 1's text as bytes that
-    /// aren't UTF-8 and its rectangles cut short, dies on slide 2's text, and gives slide 3's text
-    /// whole and a rectangle that isn't a number.
+    /// aren't UTF-8 and its rectangles and links cut short, dies on slide 2's text, and gives slide
+    /// 3's text whole, a rectangle that isn't a number, and no links.
     struct Mangles;
 
     impl Session for Mangles {
@@ -1139,14 +1417,17 @@ mod tests {
                 (TEXT, _) => (TEXT_READ, b"After".to_vec()),
                 (RECTS, Some(0)) => (PLACED, vec![0; 17]),
                 (RECTS, _) => (PLACED, [1.0, 2.0, f32::NAN, 4.0].iter().flat_map(|side: &f32| side.to_le_bytes()).collect()),
+                (LINKS, Some(0)) => (LINKED, vec![1, 0, 0, 0, 0, 0, 0]),
+                (LINKS, _) => (LINKED, vec![0; 8]),
                 _ => (OPENED, opened_answer(3)),
             }
         }
     }
 
     /// What the worker answers of a slide's text is checked: text that isn't UTF-8, rectangles cut
-    /// short or that aren't numbers, each fail that request. A worker that dies on a slide's text
-    /// costs that slide's, and the next slide's is read by the next worker.
+    /// short or that aren't numbers, links cut short, each fail that request. A worker that dies on
+    /// a slide's text costs that slide's, and the next slide's is read by the next worker. A
+    /// presentation names no place but its slides, so a `#name` is in none.
     #[test]
     fn what_the_worker_answers_of_a_slides_text_is_checked_and_a_slide_it_dies_on_costs_that_slide() {
         static MANGLES: Fake = Fake(|| Box::new(Mangles));
@@ -1159,6 +1440,20 @@ mod tests {
         assert_eq!(deck.rects(0, 0, 1), Err(failed(1)));
         assert_eq!(deck.rects(2, 0, 1), Err(failed(3)));
         assert_eq!(deck.text(3), Err("the presentation has no such slide".to_string()));
+        assert_eq!(deck.links(0), Err("deckcraft failed on slide 1's links".to_string()));
+        let links = SlidesLinks::new(Arc::new(deck));
+        links.set_queue(vec![Ask::Name("x".into()), Ask::Page(2)]);
+        let (mut name, mut page) = (None, None);
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while (name.is_none() || page.is_none()) && Instant::now() < deadline {
+            match links.try_recv() {
+                Some(Told::Name { at, .. }) => name = Some(at),
+                Some(Told::Page { links, more, .. }) => page = Some((links.map(|links| links.len()), more)),
+                None => std::thread::sleep(Duration::from_millis(5)),
+            }
+        }
+        assert_eq!((name, page), (Some(Ok(None)), Some((Ok(0), 0))));
+        drop(links);
         SERVICE.end();
     }
 
@@ -1380,6 +1675,164 @@ mod tests {
         assert_eq!(held.answer(TEXT, 1u32.to_le_bytes().to_vec()).0, REFUSED);
         assert_eq!(held.answer(RECTS, vec![0; 8]), (FAILED, vec![MALFORMED]));
         assert_eq!(Held::default().answer(TEXT, vec![0; 4]).0, NOT_HELD);
+    }
+
+    /// A link that does `action`.
+    fn hyperlink(action: Action) -> Hyperlink {
+        Hyperlink { action, tooltip: String::new(), highlight_click: false, sound: None, stop_sound: false, zoom_return: None }
+    }
+
+    /// Three slides of 960 × 540 points, the first with `shapes`, built by `shapes` from the
+    /// presentation as it is made.
+    fn with_shapes(shapes: impl FnOnce(&mut Presentation) -> Vec<deckcraft_model::Shape>) -> Presentation {
+        let mut p = deckcraft_model::defaults::new_presentation(None);
+        p.slide_size = deckcraft_model::Size { width: 960.0, height: 540.0 };
+        p.slides.clear();
+        let blank = deckcraft_model::defaults::layout_of_kind(&p, deckcraft_model::LayoutType::Blank).unwrap();
+        for _ in 0..3 {
+            let slide = deckcraft_model::defaults::new_slide(&mut p, blank).unwrap();
+            p.slides.push(Arc::new(slide));
+        }
+        let shapes = shapes(&mut p);
+        Arc::make_mut(&mut p.slides[0]).shapes = shapes;
+        p
+    }
+
+    /// A text box at `xfrm` reading `words`, all a link that does `action`, in type `size` points.
+    fn linked_text(p: &mut Presentation, xfrm: deckcraft_model::Xfrm, words: &str, size: f64, action: Action) -> deckcraft_model::Shape {
+        use deckcraft_model::text::{Paragraph, Run, RunProps, TextBody};
+        let run = Run::with(words, RunProps { link: Some(hyperlink(action)), size: Some(size), ..Default::default() });
+        let body = TextBody { paragraphs: vec![Paragraph { runs: vec![run], ..Default::default() }], ..Default::default() };
+        deckcraft_model::Shape { id: ShapeId(p.alloc_id().unwrap()), xfrm: Some(xfrm), text: Some(body), text_box: true, ..Default::default() }
+    }
+
+    /// The links the worker answers for slide 0 of `presentation`, read back as the viewer reads them.
+    fn links_answered(presentation: Presentation) -> (Vec<super::super::Link>, usize) {
+        let mut held = Held { presentation: Some((presentation, None)), placed: None };
+        let (kind, answer) = held.answer(LINKS, 0u32.to_le_bytes().to_vec());
+        assert_eq!(kind, LINKED, "{}", String::from_utf8_lossy(&answer));
+        Cursor::whole(&answer, |at| {
+            let count = at.u32()? as usize;
+            let more = at.u32()? as usize;
+            Some(((0..count).map(|_| at.link(0)).collect::<Option<Vec<_>>>()?, more))
+        })
+        .unwrap()
+    }
+
+    /// A hyperlink on text that wraps is one link, a rectangle a line, one under another; a shape's
+    /// action is one, its box; one off the slide is none, and one partly off it is cut to it.
+    #[test]
+    fn a_slides_links_are_its_text_links_joined_and_its_shapes_actions() {
+        use deckcraft_model::{Shape, Xfrm};
+        let at = |x, y, w, h| Xfrm { x, y, w, h, ..Default::default() };
+        let p = with_shapes(|p| {
+            let wraps = linked_text(p, at(36.0, 36.0, 150.0, 100.0), "A link that wraps round", 18.0, Action::LastSlide);
+            let mut shape =
+                |xfrm, action| Shape { id: ShapeId(p.alloc_id().unwrap()), xfrm: Some(xfrm), click: Some(hyperlink(action)), ..Default::default() };
+            vec![
+                wraps,
+                shape(at(400.0, 100.0, 100.0, 50.0), Action::NextSlide),
+                shape(at(2000.0, 0.0, 10.0, 10.0), Action::FirstSlide),
+                shape(at(900.0, 500.0, 100.0, 100.0), Action::FirstSlide),
+            ]
+        });
+        let (links, more) = links_answered(p);
+        assert_eq!((links.len(), more), (3, 0), "{links:?}");
+        let wraps = &links[0];
+        assert!(wraps.rects.len() >= 2 && wraps.rects.windows(2).all(|two| two[0][3] <= two[1][1] + 0.5), "{wraps:?}");
+        assert_eq!(wraps.target, Target::Place { page: 2, y: 0.0 });
+        assert_eq!((links[1].rects.clone(), &links[1].target), (vec![[400.0, 100.0, 500.0, 150.0]], &Target::Place { page: 1, y: 0.0 }));
+        assert_eq!(links[2].rects, [[900.0, 500.0, 960.0, 540.0]]);
+    }
+
+    /// A slide's links are at most [`MAX_LINKS`], the rest counted, and a link's rectangles at most
+    /// [`MAX_LINK_RECTS`].
+    #[test]
+    fn a_slides_links_and_a_links_rectangles_are_held_to_the_contracts_limits() {
+        use deckcraft_model::{Shape, Xfrm};
+        let p = with_shapes(|p| {
+            let tall =
+                linked_text(p, Xfrm { x: 0.0, y: 0.0, w: 30.0, h: 540.0, ..Default::default() }, &"word ".repeat(100), 4.0, Action::FirstSlide);
+            let mut shapes = vec![tall];
+            for n in 0..MAX_LINKS + 6 {
+                let xfrm = Xfrm { x: 100.0 + (n % 80) as f64 * 10.0, y: (n / 80) as f64 * 10.0, w: 5.0, h: 5.0, ..Default::default() };
+                shapes.push(Shape {
+                    id: ShapeId(p.alloc_id().unwrap()),
+                    xfrm: Some(xfrm),
+                    click: Some(hyperlink(Action::LastSlide)),
+                    ..Default::default()
+                });
+            }
+            shapes
+        });
+        let (links, more) = links_answered(p);
+        assert_eq!((links.len(), more, links[0].rects.len()), (MAX_LINKS, 7, MAX_LINK_RECTS));
+    }
+
+    /// Where each action leads: a slide to its page, a hidden one too, and the next, the previous,
+    /// the first and the last; one past the ends said. A URI to a web address, whatever its scheme,
+    /// a path to a file, percent-decoded, with the place after its `#`; past the contract's limits,
+    /// said. The show's own actions, a program and media, said; a custom show's name cut.
+    #[test]
+    fn each_action_leads_where_it_says_and_the_shows_own_are_said() {
+        let mut p = with_shapes(|_| Vec::new());
+        Arc::make_mut(&mut p.slides[1]).hidden = true;
+        let second = p.slides[1].id;
+        let to = |index: usize, action: Action| leads(&p, index, &hyperlink(action));
+        let place = |page| (None, Target::Place { page, y: 0.0 });
+        let said = |words: &str| (None, Target::Other(words.into()));
+        assert_eq!(to(0, Action::Slide { slide: second }), place(1));
+        assert_eq!(to(0, Action::Slide { slide: deckcraft_model::SlideId(u32::MAX) }), said("a link to a slide this presentation doesn't have"));
+        assert_eq!((to(0, Action::NextSlide), to(2, Action::NextSlide)), (place(1), said("no slide after the last")));
+        assert_eq!((to(1, Action::PreviousSlide), to(0, Action::PreviousSlide)), (place(0), said("no slide before the first")));
+        assert_eq!((to(1, Action::FirstSlide), to(0, Action::LastSlide)), (place(0), place(2)));
+        let web = "mailto:someone@example.com";
+        assert_eq!(to(0, Action::Url { url: web.into() }), (Some(web.into()), Target::Web(web.into())));
+        let file = |path: &str, fragment: Option<&str>| Target::File { path: path.into(), fragment: fragment.map(String::from), page: None };
+        let written = "../a%20talk.pptx#Slide%203";
+        assert_eq!(to(0, Action::Url { url: written.into() }), (Some(written.into()), file("../a talk.pptx", Some("Slide 3"))));
+        assert_eq!(to(0, Action::Url { url: "x%FF.pptx#".into() }).1, file("x%FF.pptx", None));
+        assert_eq!(to(0, Action::Url { url: "a".repeat(MAX_ADDRESS + 1) }), said("a link whose address is too long to follow"));
+        assert_eq!(
+            to(0, Action::Url { url: format!("a.pptx#{}", "n".repeat(MAX_NAME + 1)) }),
+            said("a link to a place whose name is too long to follow")
+        );
+        assert_eq!(to(0, Action::EndShow), said("a link that ends the slide show, which clv doesn't play"));
+        assert_eq!(to(0, Action::LastViewed), said("a link to the last slide seen in the slide show, which clv doesn't play"));
+        assert_eq!(to(0, Action::Program { path: "rm".into() }), said("a link that starts a program, which clv doesn't"));
+        assert_eq!(to(0, Action::PlayMedia), said("a link that plays a sound or a video, which clv doesn't"));
+        let (_, Target::Other(custom)) = to(0, Action::CustomShow { name: "é".repeat(MAX_SHOW_NAME), returns: true }) else { panic!("not said") };
+        assert_eq!(custom, format!("a link to the custom show {}, which clv doesn't play", "é".repeat(MAX_SHOW_NAME / 2)));
+    }
+
+    /// Links written as [`LINKED`] gives them read back the same, and an answer cut anywhere, or
+    /// with a rectangle that isn't a number, is refused.
+    #[test]
+    fn links_written_read_back_and_an_answer_cut_anywhere_is_refused() {
+        let link =
+            |rects: Vec<[f32; 4]>, address: Option<&str>, target| super::super::Link { page: 4, rects, address: address.map(String::from), target };
+        let links = vec![
+            link(vec![[1.0, 2.0, 3.0, 4.0], [1.0, 5.0, 3.0, 6.0]], None, Target::Place { page: 2, y: 0.0 }),
+            link(vec![[0.0; 4]], Some("https://example.com/"), Target::Web("https://example.com/".into())),
+            link(vec![[0.0; 4]], Some("b.pptx#x"), Target::File { path: "b.pptx".into(), fragment: Some("x".into()), page: None }),
+            link(vec![[0.0; 4]], None, Target::Other("said".into())),
+        ];
+        let mut out = Vec::new();
+        put_links(&mut out, &links, 9);
+        let read = |bytes: &[u8]| {
+            Cursor::whole(bytes, |at| {
+                let count = at.u32()? as usize;
+                let more = at.u32()? as usize;
+                Some(((0..count).map(|_| at.link(4)).collect::<Option<Vec<_>>>()?, more))
+            })
+        };
+        assert_eq!(read(&out), Some((links.clone(), 9)));
+        for end in 0..out.len() {
+            assert_eq!(read(&out[..end]), None, "cut at {end}");
+        }
+        let mut out = Vec::new();
+        put_links(&mut out, &[link(vec![[f32::NAN, 0.0, 1.0, 1.0]], None, Target::Other("said".into()))], 0);
+        assert_eq!(read(&out), None);
     }
 
     /// A render that panicked is the white image deckcraft gives then, with its count of panics

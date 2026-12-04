@@ -183,3 +183,50 @@ Each test, with what was reverted and how it failed:
 | same | the `PlacedText`'s transform | `tinted where no Zebra is` |
 | `a_slide_past_the_workers_caps_costs_the_search_that_slide` | the CPU cap of `TEXT`, to 60 s | the slide read whole: `/after 1/1`, no page unread |
 
+
+## Task 5: Follow a presentation's links
+
+- The worker answers a new request, `LINKS` (7), with a new answer, `LINKED` (7). The kinds before
+  them keep their numbers. It places the slide through `Held::placed`, so a search and the links
+  share one placement of the slide.
+- `place_slide_with` gives a `PlacedLink` for each line of a linked run (`text: true`), and one for
+  each shape that a click acts on (`text: false`). clv joins the boxes that follow each other with
+  the same shape and an equal `Hyperlink`, which deckcraft derives `PartialEq` for. A shape's
+  action stays one link, its box.
+- Where a link leads is decided in the worker, since only it holds the slides' ids. Each kind of
+  `Action` at the pin:
+  - `Slide`: the page of the slide whose `id` it names, or said, if the presentation has none.
+  - `NextSlide`, `PreviousSlide`, `FirstSlide`, `LastSlide`: that page; past the ends, said.
+  - `Url`: a `Web` where it starts with a scheme, whatever the scheme, as the Word backend does. The
+    viewer opens only `http`, `https` and `mailto`. Else a `File`, its path and its name
+    percent-decoded where that gives UTF-8.
+  - `EndShow`, `LastViewed`, `CustomShow` (its name cut to 64 bytes), `Program`, `PlayMedia`: an
+    `Other`, said. The spec names the first four; `PlayMedia` is said the same way.
+- deckcraft's reader drops a macro and an action it doesn't know. A link's sound is never played:
+  clv reads no sound field of a `Hyperlink`.
+- `Ask::Name` is answered with no place (`Ok(None)`): a presentation has no named places within
+  it. Another presentation's link with a `#name` opens that file at its first page, and the viewer
+  says that the name isn't there.
+- The percent-decoder is a private `decoded` in `deckcraft.rs`. The Word and epub backends each
+  have their own, and a backend never uses another's code.
+- `rects_of` (a search's matches) and the links share `on_slide`, the cut of a rectangle to the
+  slide.
+- A 97-2003 presentation gives no links, since deckcraft's reader of them reads none. The worker
+  answers an empty list for its slides.
+- Files not in the task's list: `src/source.rs` (`Told`'s and `Target`'s `cfg` take the `slides`
+  feature), `docs/architecture.md`, `CONTRIBUTING.md`, `CHANGELOG.md`.
+
+Each test, with what was reverted and how it failed:
+
+| Test | Reverted | How it failed |
+|---|---|---|
+| `a_slides_links_are_its_text_links_joined_and_its_shapes_actions` | the boxes of one hyperlink joined | 4 links, not 3: the hyperlink that wraps as two |
+| same | the cut at the slide's edge | 4 links, not 3: the shape off the slide kept |
+| `a_slides_links_and_a_links_rectangles_are_held_to_the_contracts_limits` | the cap of `MAX_LINKS` | 1,031 links, none counted as more |
+| same | the cap of `MAX_LINK_RECTS` | the answer refused by the reader: a link of more than 64 rectangles |
+| `each_action_leads_where_it_says_and_the_shows_own_are_said` | the check that a page is a slide | the next slide after the last went to page 4 of 3 |
+| same | the path percent-decoded | `../a%20talk.pptx`, not `../a talk.pptx` |
+| same | the cut of a custom show's name | the name whole, 128 bytes |
+| `links_written_read_back_and_an_answer_cut_anywhere_is_refused` | the check that a rectangle's sides are numbers | a `NaN` rectangle read |
+| `f_follows_a_slides_links_to_slides_and_files_and_says_the_shows_own` | `Slides::links` | no labels |
+| same | the boxes of one hyperlink joined | never 7 labels: the hyperlink that wraps is two links |

@@ -2228,6 +2228,23 @@ A spreadsheet's `Noted` hands `links` on to the PDF it prints to, as it does `te
 document's places are resolved before the documents' backend sees its HTML ([How each opens](#how-each-opens-and-what-it-keeps)):
 its `Shown` only makes a link marked as not followed say what it is.
 
+### A presentation's links (`deckcraft.rs`)
+
+`Slides::links` gives a `SlidesLinks`, a queue whose thread asks the presentations' `Service` for a
+slide's links (`Deck::links`), as a search asks for a slide's text. The worker answers a `LINKS`
+from the slide placed last, or placed now (`Held::placed`), so a search and the links share one
+placement. `place_slide_with` gives a box for each line of a linked run, and a box for each shape
+that a click acts on, in the slide's points. `links_of` joins the boxes that follow each other
+with the same shape and the same `Hyperlink` into one `Link`, a rectangle a line. It cuts each
+rectangle to the slide (`on_slide`), drops one off it, and keeps the contract's limits. Where a
+link leads is decided in the worker (`leads`), since only it holds the slides' ids: a slide, or
+the next, the previous, the first and the last, to a `Place` at its top. A URL is a `Web` where it
+starts with a scheme, and else a `File`, its path and its name percent-decoded (`addressed`). The
+show's own actions, a program and media are an `Other`, in the words the reader sees. The answer
+(`LINKED`, `put_links`) is read back by `Cursor::link`, which refuses a link with no rectangle, a
+rectangle that isn't a number, or a string past the contract's limits. `Ask::Name` is answered
+with no place, since deckcraft names no place within a slide.
+
 ## The terminal's state
 
 The pager runs on the alternate screen, in raw mode, with the cursor hidden and line wrap off.
