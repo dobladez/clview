@@ -598,6 +598,10 @@ struct Nav {
     /// A list's tiles' names, by tile, as a filter matches them ([`fold`]); none for a file's
     /// pages.
     names: Vec<String>,
+    /// The pages' names, by page, as the status line says them after the page ([`Source::label`]):
+    /// made printable and cut to [`MAX_LABEL`] characters; empty for a page without one, and none at
+    /// all for a source that names no page, or a list.
+    labels: Vec<String>,
     /// A list's filter by name (`/`), while it has one: `pages` are then the tiles that match.
     filter: Option<Filter>,
     /// Whether `pages` were picked by `--pages`: then no relayout, which would lay out other pages.
@@ -1069,6 +1073,7 @@ impl Nav {
             has: Vec::new(),
             bounds: Vec::new(),
             names: Vec::new(),
+            labels: Vec::new(),
             filter: None,
             picked: false,
             laid: None,
@@ -2197,11 +2202,17 @@ impl Nav {
             let on_screen: Vec<usize> = self.on_screen().into_iter().flatten().collect();
             let place = match on_screen.as_slice() {
                 [a, .., b] => format!("pages {}–{}/{count}", a.saturating_add(1), b.saturating_add(1)),
-                [a] => format!("page {}/{count}", a.saturating_add(1)),
+                [a] => match self.labels.get(*a).filter(|label| !label.is_empty()) {
+                    Some(label) => format!("page {}/{count} · {label}", a.saturating_add(1)),
+                    None => format!("page {}/{count}", a.saturating_add(1)),
+                },
                 [] => "no page".into(),
             };
-            // `pages a–b/count`, both numbers as long as the count.
-            (place, digits(count).saturating_mul(3).saturating_add(8), self.first())
+            // `pages a–b/count`, both numbers as long as the count; or `page a/count · ` and the
+            // longest label, so the right side stays put from page to page.
+            let labelled = self.labels.iter().map(|label| chars(label)).max().filter(|most| *most > 0);
+            let labelled = labelled.map_or(0, |most| digits(count).saturating_mul(2).saturating_add(9).saturating_add(most));
+            (place, digits(count).saturating_mul(3).saturating_add(8).max(labelled), self.first())
         };
         let given = self.pages.len();
         if given != count || self.filter.is_some() {
@@ -2215,6 +2226,22 @@ impl Nav {
         }
         (place, widest)
     }
+}
+
+/// The most characters a page's name takes on the status line ([`Source::label`]).
+const MAX_LABEL: usize = 40;
+
+/// The names `source` gives its pages ([`Source::label`]), by page, each made printable and cut to
+/// [`MAX_LABEL`] characters, empty for a page without one: none at all when it names no page.
+fn labels_of(source: &dyn Source) -> Vec<String> {
+    let mut labels = Vec::new();
+    for page in 0..source.pages() {
+        if let Some(label) = source.label(page) {
+            labels.resize(page, String::new());
+            labels.push(cut(&printable(&label), MAX_LABEL));
+        }
+    }
+    labels
 }
 
 /// The alternate screen, raw mode, no cursor and no line wrap, all undone when this drops (on
@@ -2350,7 +2377,9 @@ impl Level {
         let has = source.settings();
         // A place it can't be asked by, as a name is asked, is none.
         let contents = source.contents().filter(|place| !list && !place.name.is_empty() && place.name.len() <= MAX_NAME);
-        let mut nav = Nav { list, nested, hint: !(list && nested), names, settings, has, picked, contents, ..Nav::new(pages, source.pages(), zoom) };
+        let labels = if list { Vec::new() } else { labels_of(&*source) };
+        let mut nav =
+            Nav { list, nested, hint: !(list && nested), names, labels, settings, has, picked, contents, ..Nav::new(pages, source.pages(), zoom) };
         nav.notice = nav.offer();
         if nav.reflows() && nav.zoom == Zoom::Width {
             nav.zoom_to(Some(Zoom::PerRow(1)), "");
@@ -5688,6 +5717,72 @@ mod tests {
         fn try_recv(&self) -> Option<Frame> {
             None
         }
+    }
+
+    /// A source that names some of its pages ([`Source::label`]): `None` where `names` has none.
+    struct Labelled(Vec<Option<String>>);
+
+    impl Source for Labelled {
+        fn pages(&self) -> usize {
+            self.0.len()
+        }
+        fn size(&self, _page: usize) -> Option<(f32, f32)> {
+            Some((1.0, 1.0))
+        }
+        fn natural(&self, _page: usize) -> bool {
+            false
+        }
+        fn renderer(&self) -> Result<Box<dyn crate::source::Render + '_>, String> {
+            Err("none".into())
+        }
+        fn pool(&self, _threads: usize) -> Box<dyn Pool> {
+            Box::new(Idle)
+        }
+        fn label(&self, page: usize) -> Option<String> {
+            self.0.get(page).cloned().flatten()
+        }
+    }
+
+    /// The status line says a page's name after its number, made printable and cut to 40 characters;
+    /// none with two pages on screen; and the place is as wide on every page as on the page with the
+    /// longest name, so the right side stays put.
+    #[test]
+    fn the_status_line_says_the_label_of_the_page_on_screen() {
+        let long = format!("slide 7, \x1b[31m{}", "x".repeat(60));
+        let named = Labelled(vec![Some("slide 1".into()), None, Some(long), Some("slide 3, step 2 of 3".into())]);
+        let mut nav = Nav { labels: labels_of(&named), hint: false, ..reader(0, 4, 40, 40) };
+        assert_eq!(nav.place().0, "page 1/4 · slide 1");
+        let widest = nav.place().1;
+        assert_eq!(widest, chars("page 4/4 · ") + MAX_LABEL, "the longest label, cut, counted on every page");
+        nav.go(1);
+        assert_eq!(nav.place(), ("page 2/4".into(), widest), "no label, the same width");
+        nav.go(2);
+        let (place, _) = nav.place();
+        let label = place.strip_prefix("page 3/4 · ").unwrap();
+        assert_eq!(chars(label), MAX_LABEL, "{label:?}");
+        assert!(!label.contains('\x1b') && label.contains('…'), "printable, cut: {label:?}");
+        nav.go(3);
+        let line = nav.status("deck.pptx", 100, false);
+        assert!(line.contains("page 4/4 · slide 3, step 2 of 3"), "{line:?}");
+        assert_eq!(
+            column(&line, "?"),
+            column(
+                &{
+                    nav.go(1);
+                    nav.status("deck.pptx", 100, false)
+                },
+                "?"
+            ),
+            "the right side stays put"
+        );
+        // Two pages on screen: no label.
+        nav.go(0);
+        nav.grid(2, 1, 8);
+        assert_eq!(nav.place().0, "pages 1–2/4");
+        // A source that names no page has no labels, and a place as wide as before.
+        let unnamed = Labelled(vec![None; 4]);
+        assert!(labels_of(&unnamed).is_empty());
+        assert_eq!(Nav { labels: labels_of(&unnamed), ..reader(0, 4, 40, 40) }.place(), ("page 1/4".into(), 11));
     }
 
     /// The status line says what the document is laid out at, when that isn't the default, before the

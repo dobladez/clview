@@ -362,6 +362,13 @@ and otherwise a `Texts`, which keeps the pool's contract for another kind of wor
 reader to follow: `Source::links`, `None` by default, otherwise a `Links`, under the same contract
 ([Following a file's links](#following-a-files-links-hintsrs-linkrs-pagerrs)).
 
+A source may name its pages too: `Source::label`, `None` by default, which a presentation's steps
+give (`slide 7, step 2 of 3`). The pager asks it of each page once, when it makes a level
+(`labels_of`). It keeps each label made printable and cut to 40 characters (`MAX_LABEL`) in
+`Nav::labels`, and keeps none when no page has one. `Nav::place` writes the label after the page,
+`page 12/40 · slide 7, step 2 of 3`, but not with more than one page on screen. The place is as wide
+on every page as on the page with the longest label, so the right side of the status line stays put.
+
 ## Backends
 
 A `Backend` opens sources. `source::BACKENDS` lists this build's, and a file goes to the one that

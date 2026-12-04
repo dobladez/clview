@@ -283,7 +283,7 @@ read on 2026-12-04, after Spec-0019. Nothing here was run.
 
 One checkbox each: a session's work, and a commit that builds and passes on its own.
 
-- [ ] **`Source::label` and the status line** — the method, `None` by default, written after the
+- [x] **`Source::label` and the status line** — the method, `None` by default, written after the
   page, through `printable`, cut to 40 characters, none with more than one page on screen. No
   backend gives one yet. *Files:* `src/source.rs`, `src/view/pager.rs`. *Verify:* `cargo test -j 2
   --bin clv label`: unit tests of `Nav::place` with a fake source's labels (a label, a long one, two

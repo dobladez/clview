@@ -1073,6 +1073,12 @@ pub(crate) trait Source {
     fn find(&self, _anchor: &Anchor) -> Option<(usize, f32)> {
         None
     }
+    /// The name of page `page`, for the status line to say after the page's number (`slide 7, step 2
+    /// of 3`): asked once for each page when the source is shown. `None` for a page that has no name
+    /// beside its number, the default.
+    fn label(&self, _page: usize) -> Option<String> {
+        None
+    }
     /// Its text, for the reader to search (`/`): read on threads or in a process of the source's
     /// own from here on, so asked for only when a search starts, and let go of when it ends.
     /// `None` for a source with no text to search (a picture, a drawing), the default.
