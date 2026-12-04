@@ -380,15 +380,15 @@ One checkbox each: a session's work, and a commit that builds and passes on its 
 
 ## Done
 
-- [ ] The quality gates in [`CONTRIBUTING.md`](../../CONTRIBUTING.md#quality-gates) pass.
-- [ ] Tests added, each seen failing without the change: the `next_file_…`, `file_place_…` and
+- [x] The quality gates in [`CONTRIBUTING.md`](../../CONTRIBUTING.md#quality-gates) pass.
+- [x] Tests added, each seen failing without the change: the `next_file_…`, `file_place_…` and
   `at_file_end_…` tests in `tests/it/view_pager.rs` and in `src/view/pager.rs`, and the test of
   `?` at 80 columns in a file from a list.
 - [ ] Manual: each task's check in kitty. Task 1's check again in a pane of a private tmux server
   (`tmux -L`), and in kitty with `--protocol ascii`, in text cells. Task 4's check on pictures,
   on PDFs, on Markdown files and on a mix.
-- [ ] The ADR for the stop, the pause and the default, with what was tried.
-- [ ] The docs say what shipped ([When a spec is Done](README.md#when-a-spec-is-done)).
+- [x] The ADR for the stop, the pause and the default, with what was tried.
+- [x] The docs say what shipped ([When a spec is Done](README.md#when-a-spec-is-done)).
 
 ## Changelog
 

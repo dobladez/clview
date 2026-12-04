@@ -159,3 +159,18 @@ first repeat delay, when that delay is longer than `PAUSE`. On this Mac the dela
 
 **Gates:** pass. **Manual checks left for the owner** (Task 4's *Verify*, in kitty, with a held
 key, and inside tmux).
+
+## The Done checklist
+
+Ticked: the gates (`cargo fmt --check`, `cargo clippy --all-targets -j 2 -- -D warnings`,
+`cargo test -j 2`, all passing at `eb79162`), the tests seen failing (each task above), ADR-0048,
+and the docs. README's Plans had no bullet for this spec. The backlog's two ideas that follow from
+it (the files beside a file given alone, a key pressed told from a key held) stay there.
+
+**Left open: the manual checks.** This session had no visible kitty, so none was run. Each task's
+box is ticked for its tests and gates; its *Verify:*'s manual check waits for the owner, under the
+Done checklist's Manual item. The spec stays `Implementing` until the owner runs them.
+
+**For the owner to decide:** Task 3 changes more than `L` and `H`. A relayout, `r` and Esc keep the
+old pages on screen until the new ones are placed, where they blanked before. The changelog says
+nothing of it, as it is not yet seen in kitty. Once seen, it may want a line under `### Fixed`.
