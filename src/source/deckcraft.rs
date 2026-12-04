@@ -13,19 +13,22 @@
 
 use std::hash::{DefaultHasher, Hasher};
 use std::io::Read as _;
+use std::ops::Range;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
 use deckcraft_model::Presentation;
-use deckcraft_render::RenderOpts;
+use deckcraft_render::{Placed, RenderOpts};
+use deckcraft_text::Pos;
 use deckcraft_text::datetime::DateTime;
 
 use super::head::{COMPOUND, Names, ZIP};
+use super::texts::{Answer, Queue};
 use super::threads::Threads;
 use super::worker::{self, Died, FAILED, Link, Session, WALL, Worker};
-use super::{Again, Backend, Bounded, Deferred, Format, Frame, Input, Opened, Pixels, Pool, Render, Request, Source, guarded};
+use super::{Again, Backend, Bounded, Deferred, Format, Frame, Got, Input, Opened, Pixels, Pool, Render, Request, Source, Texts, Want, guarded};
 use crate::args::{OptionSpec, Parsed};
 
 /// A presentation of PowerPoint 2007 on, by what it is named where its first bytes can't tell: a
@@ -70,6 +73,13 @@ const MAX_WHY: usize = 512;
 /// The longest answer to a read: the slides, their size, and the warnings, each with its length.
 const MAX_OPENED: usize = 4 + 8 + 8 + 4 + MAX_WARNINGS * (4 + MAX_WHY);
 
+/// The most bytes of a slide's text that a search reads, as of a PDF's page: the search keeps no
+/// more of one.
+const MAX_SLIDE_TEXT: usize = 1 << 20;
+
+/// The most rectangles a match is given: one a line of each paragraph it runs over.
+const MAX_RECTS: usize = 64;
+
 // The requests, each its kind's number: a later kind takes a number of its own, and these keep
 // theirs.
 
@@ -82,6 +92,11 @@ const OPEN_BINARY: u8 = 2;
 const OPEN_WRAPPED: u8 = 3;
 /// A slide of the presentation held, to draw: its index, then the scale, in pixels a point.
 const DRAW: u8 = 4;
+/// A slide's text, for a search: its index.
+const TEXT: u8 = 5;
+/// Where characters of a slide's text are on the slide: its index, then the first character and
+/// the one past the last.
+const RECTS: u8 = 6;
 
 // The answers.
 
@@ -95,6 +110,12 @@ const DRAWN: u8 = 2;
 const REFUSED: u8 = 3;
 /// No presentation is held: give the worker its bytes again.
 const NOT_HELD: u8 = 4;
+/// A slide's text, in UTF-8: the paragraphs that deckcraft places on it, in the order it places
+/// them, a line each.
+const TEXT_READ: u8 = 5;
+/// Where the characters asked for are: a rectangle for each line they run over, at most
+/// [`MAX_RECTS`], each its left, top, right and bottom in points from the slide's top left.
+const PLACED: u8 = 6;
 
 /// Why a worker answered [`FAILED`]: what it was asked isn't a request.
 const MALFORMED: u8 = 1;
@@ -216,6 +237,8 @@ impl Worker for Presentations {
         match kind {
             OPEN_PACKAGE | OPEN_BINARY | OPEN_WRAPPED => Some((CPU, MAX_FILE)),
             DRAW => Some((CPU, 8)),
+            TEXT => Some((CPU, 4)),
+            RECTS => Some((CPU, 12)),
             _ => None,
         }
     }
@@ -225,39 +248,154 @@ impl Worker for Presentations {
     }
 
     fn session(&self) -> Box<dyn Session> {
-        Box::new(Held(None))
+        Box::new(Held::default())
     }
 }
 
-/// What the worker keeps between requests: the presentation it read last, and the date and time
-/// it was read at, which its date fields show.
-struct Held(Option<(Presentation, Option<DateTime>)>);
+/// What the worker keeps between requests.
+#[derive(Default)]
+struct Held {
+    /// The presentation it read last, and the date and time it was read at, which its date fields
+    /// show.
+    presentation: Option<(Presentation, Option<DateTime>)>,
+    /// The slide it placed last, with where each paragraph is in its text: a search asks for a
+    /// slide's text, then where its matches are.
+    placed: Option<(usize, Placed, Vec<Line>)>,
+}
 
 impl Session for Held {
     fn answer(&mut self, kind: u8, payload: Vec<u8>) -> (u8, Vec<u8>) {
-        // deckcraft's panics cost the request, and the worker goes on: what it holds is read only.
+        // deckcraft's panics cost the request, and the worker goes on: what it holds is read only,
+        // and a placement is kept only once whole.
         let answered = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| match kind {
             OPEN_PACKAGE | OPEN_BINARY | OPEN_WRAPPED => {
                 // What it held, let go of first: the new one may need the room.
-                self.0 = None;
+                (self.presentation, self.placed) = (None, None);
                 match read(kind, payload) {
                     Ok((presentation, warnings)) => {
                         let opened = opened(&presentation, &warnings);
-                        self.0 = Some((presentation, DateTime::now_local()));
+                        self.presentation = Some((presentation, DateTime::now_local()));
                         opened
                     }
                     Err(why) => refused(&why),
                 }
             }
-            DRAW => match (&self.0, Asked::of(&payload)) {
+            DRAW => match (&self.presentation, Asked::of(&payload)) {
                 (None, _) => (NOT_HELD, Vec::new()),
                 (Some((presentation, now)), Some(asked)) => drawn(presentation, now, asked),
                 (Some(_), None) => (FAILED, vec![MALFORMED]),
+            },
+            TEXT | RECTS if self.presentation.is_none() => (NOT_HELD, Vec::new()),
+            TEXT => match Cursor::whole(&payload, |at| at.u32()) {
+                Some(slide) => self.text(slide),
+                None => (FAILED, vec![MALFORMED]),
+            },
+            RECTS => match Cursor::whole(&payload, |at| Some((at.u32()?, at.u32()?, at.u32()?))) {
+                Some((slide, from, to)) => self.rects(slide, from, to),
+                None => (FAILED, vec![MALFORMED]),
             },
             _ => (FAILED, vec![MALFORMED]),
         }));
         answered.unwrap_or_else(|_| refused("deckcraft failed on it"))
     }
+}
+
+/// A paragraph's place in a slide's text: which of the slide's placed texts it is in, which of that
+/// text's paragraphs it is, and its first character and length in the slide's text.
+struct Line {
+    text: usize,
+    para: usize,
+    start: usize,
+    len: usize,
+}
+
+impl Held {
+    /// Slide `slide` placed, with where each paragraph is in its text, and that text: the one placed
+    /// last, or placed now, with the date its pages are drawn with. `None` for a slide it hasn't.
+    fn placed(&mut self, slide: u32) -> Option<(&Placed, &[Line], Option<String>)> {
+        let (presentation, now) = self.presentation.as_ref()?;
+        let index = usize::try_from(slide).ok().filter(|i| *i < presentation.slides.len())?;
+        let mut text = None;
+        if self.placed.as_ref().is_none_or(|(placed, ..)| *placed != index) {
+            // What it placed before, let go of first.
+            self.placed = None;
+            let opts = RenderOpts { now: *now, ..RenderOpts::default() };
+            let placed = deckcraft_render::place_slide_with(presentation, index, &opts);
+            let (read, lines) = text_of(&placed);
+            text = Some(read);
+            self.placed = Some((index, placed, lines));
+        }
+        let (_, placed, lines) = self.placed.as_ref()?;
+        Some((placed, lines, text))
+    }
+
+    /// The answer to slide `slide`'s text: [`TEXT_READ`], or why not.
+    fn text(&mut self, slide: u32) -> (u8, Vec<u8>) {
+        let Some((placed, _, read)) = self.placed(slide) else { return refused("the presentation has no such slide") };
+        let text = read.unwrap_or_else(|| text_of(placed).0);
+        if text.len() > MAX_SLIDE_TEXT {
+            return refused(&format!("slide {} has more text than a search keeps of one slide", u64::from(slide).saturating_add(1)));
+        }
+        (TEXT_READ, text.into_bytes())
+    }
+
+    /// The answer to where characters `from..to` of slide `slide`'s text are: [`PLACED`], or why
+    /// not.
+    fn rects(&mut self, slide: u32, from: u32, to: u32) -> (u8, Vec<u8>) {
+        let Some(size) = self.presentation.as_ref().map(|(p, _)| (p.slide_size.width, p.slide_size.height)) else {
+            return (NOT_HELD, Vec::new());
+        };
+        let Some((placed, lines, _)) = self.placed(slide) else { return refused("the presentation has no such slide") };
+        let at = |n: u32| usize::try_from(n).unwrap_or(usize::MAX);
+        let rects = rects_of(placed, lines, (at(from), at(to)), size);
+        (PLACED, rects.iter().flat_map(|rect| rect.iter().flat_map(|side| side.to_le_bytes())).collect())
+    }
+}
+
+/// The text of a slide `placed`, as a search reads it: the paragraphs of each of its texts in the
+/// order they were placed, a line each. With it, where each paragraph is in it.
+fn text_of(placed: &Placed) -> (String, Vec<Line>) {
+    let (mut text, mut lines, mut at) = (String::new(), Vec::new(), 0usize);
+    for (index, placed) in placed.texts.iter().enumerate() {
+        for (para, paragraph) in placed.body.paragraphs.iter().enumerate() {
+            if !lines.is_empty() {
+                text.push('\n');
+                at = at.saturating_add(1);
+            }
+            // As deckcraft counts the characters of a paragraph: a line break within it is one.
+            let content = paragraph.text();
+            let len = content.chars().count();
+            lines.push(Line { text: index, para, start: at, len });
+            text.push_str(&content);
+            at = at.saturating_add(len);
+        }
+    }
+    (text, lines)
+}
+
+/// Where characters `from..to` of the text of a slide `placed` are, `lines` saying where each
+/// paragraph is in it: for each line they run over, its bounds on a slide `size` points, square to
+/// it, and cut to it. At most [`MAX_RECTS`]; none for what isn't on the slide.
+fn rects_of(placed: &Placed, lines: &[Line], (from, to): (usize, usize), (width, height): (f64, f64)) -> Vec<[f32; 4]> {
+    let mut out = Vec::new();
+    // Each paragraph's own: across its end, deckcraft would add a box for the line's break.
+    for line in lines.iter().take_while(|line| line.start < to) {
+        let end = line.start.saturating_add(line.len);
+        let Some(text) = placed.texts.get(line.text).filter(|_| from < end) else { continue };
+        let (first, last) = (from.max(line.start).saturating_sub(line.start), to.min(end).saturating_sub(line.start));
+        let selected = text.layout.selection_rects(Pos { para: line.para, ch: first }, Pos { para: line.para, ch: last });
+        for rect in selected {
+            let rect = text.transform.transform_rect_bbox(rect);
+            let (left, top, right, bottom) = (rect.x0.max(0.0), rect.y0.max(0.0), rect.x1.min(width), rect.y1.min(height));
+            if [left, top, right, bottom].iter().all(|side| side.is_finite()) && left < right && top < bottom {
+                out.push([left as f32, top as f32, right as f32, bottom as f32]);
+            }
+            if out.len() >= MAX_RECTS {
+                return out;
+            }
+        }
+    }
+    out
 }
 
 /// The presentation in `bytes`, read by the reader that `kind` asks for, and deckcraft's warnings
@@ -425,6 +563,13 @@ fn cut(text: &str, most: usize) -> &str {
 struct Cursor<'a>(&'a [u8]);
 
 impl<'a> Cursor<'a> {
+    /// What `read` takes of `bytes`, if it takes them all.
+    fn whole<T>(bytes: &'a [u8], read: impl FnOnce(&mut Self) -> Option<T>) -> Option<T> {
+        let mut at = Cursor(bytes);
+        let value = read(&mut at)?;
+        at.0.is_empty().then_some(value)
+    }
+
     fn take(&mut self, n: usize) -> Option<&'a [u8]> {
         let (taken, rest) = self.0.split_at_checked(n)?;
         self.0 = rest;
@@ -528,9 +673,9 @@ impl Deck {
         let answer = service.open(key, kind, bytes)?;
         let mut at = Cursor(&answer);
         let (slides, width, height, warnings) =
-            (|| Some((at.u32()?, at.f64()?, at.f64()?, at.strings()?)))().ok_or_else(|| said(&Died::Malformed, "presentation"))?;
+            (|| Some((at.u32()?, at.f64()?, at.f64()?, at.strings()?)))().ok_or_else(|| said(&Died::Malformed, For::Presentation))?;
         if !at.0.is_empty() || slides > MAX_SLIDES {
-            return Err(said(&Died::Malformed, "presentation"));
+            return Err(said(&Died::Malformed, For::Presentation));
         }
         if slides == 0 {
             return Err("the presentation has no slides".into());
@@ -574,21 +719,99 @@ impl Deck {
         };
         let pixels = usize::try_from(u64::from(w).saturating_mul(u64::from(h)).saturating_mul(4)).unwrap_or(usize::MAX);
         let longest = pixels.saturating_add(MAX_OPENED);
-        let answer = match self.service.ask(self, DRAW, Asked { slide, scale: request.scale }.to_bytes(), DRAWN, longest) {
+        let answer = match self.service.ask(self, (DRAW, Asked { slide, scale: request.scale }.to_bytes()), DRAWN, longest, For::Slide) {
             Ok(answer) => answer,
             Err(why) => return Frame::failed(request, why),
         };
         let mut at = Cursor(&answer);
         let Some((width, height, warnings)) = (|| Some((at.u32()?, at.u32()?, at.strings()?)))() else {
-            return Frame::failed(request, said(&Died::Malformed, "slide"));
+            return Frame::failed(request, said(&Died::Malformed, For::Slide));
         };
         if (width, height) != (w, h) || at.0.len() != pixels {
-            return Frame::failed(request, said(&Died::Malformed, "slide"));
+            return Frame::failed(request, said(&Died::Malformed, For::Slide));
         }
         let start = answer.len().saturating_sub(pixels);
         let mut frame = Frame::failed(request, String::new());
         (frame.width, frame.height, frame.rgba, frame.error, frame.warnings) = (width, height, Pixels::new(Tail(answer, start)), None, warnings);
         frame
+    }
+}
+
+impl Deck {
+    /// Slide `slide`'s text, for a search ([`TEXT_READ`]), or why not, for the reader.
+    fn text(&self, slide: usize) -> Result<String, String> {
+        let asked = For::Read(slide.saturating_add(1), "text");
+        let Some(at) = u32::try_from(slide).ok().filter(|_| slide < self.slides) else { return Err("the presentation has no such slide".into()) };
+        let text = self.service.ask(self, (TEXT, at.to_le_bytes().to_vec()), TEXT_READ, MAX_SLIDE_TEXT, asked)?;
+        String::from_utf8(text).map_err(|_| said(&Died::Malformed, asked))
+    }
+
+    /// Where characters `from..to` of slide `slide`'s text are on it ([`PLACED`]), or why not, for
+    /// the reader.
+    fn rects(&self, slide: usize, from: usize, to: usize) -> Result<Vec<(usize, [f32; 4])>, String> {
+        let asked = For::Read(slide.saturating_add(1), "text");
+        let (Some(at), Ok(from), Ok(to)) = (u32::try_from(slide).ok().filter(|_| slide < self.slides), u32::try_from(from), u32::try_from(to)) else {
+            return Err("the presentation has no such slide".into());
+        };
+        let payload = [at, from, to].iter().flat_map(|n| n.to_le_bytes()).collect();
+        let answer = self.service.ask(self, (RECTS, payload), PLACED, MAX_RECTS.saturating_mul(16), asked)?;
+        let (rects, rest) = answer.as_chunks::<16>();
+        let rect = |rect: &[u8; 16]| {
+            let (sides, _) = rect.as_chunks::<4>();
+            let mut out = [f32::NAN; 4];
+            out.iter_mut().zip(sides).for_each(|(out, side)| *out = f32::from_le_bytes(*side));
+            out.iter().all(|side| side.is_finite()).then_some((slide, out))
+        };
+        let rects: Option<Vec<_>> = rects.iter().map(rect).collect();
+        rects.filter(|_| rest.is_empty()).ok_or_else(|| said(&Died::Malformed, asked))
+    }
+}
+
+/// A presentation's text for a search ([`Texts`]): a chunk a slide, read on the queue's thread
+/// ([`Queue`]), which asks the service for what is wanted, a slide's text or a range's rectangles
+/// at a time. A slide that costs a worker costs the search that slide alone.
+struct SlidesText {
+    queue: Queue,
+    slides: usize,
+}
+
+impl SlidesText {
+    fn new(deck: Arc<Deck>) -> Self {
+        let queue: Queue = Queue::new();
+        let slides = deck.slides;
+        queue.start("slides text", Reader(deck));
+        Self { queue, slides }
+    }
+}
+
+impl Texts for SlidesText {
+    fn chunks(&self) -> usize {
+        self.slides
+    }
+
+    fn chunks_on(&self, page: usize) -> Range<usize> {
+        page..page.saturating_add(1)
+    }
+
+    fn set_queue(&self, wanted: Vec<Want>) {
+        self.queue.set_queue(wanted);
+    }
+
+    fn try_recv(&self) -> Option<Got> {
+        self.queue.try_recv()
+    }
+}
+
+/// The queue's side of a [`SlidesText`].
+struct Reader(Arc<Deck>);
+
+impl Answer for Reader {
+    fn text(&mut self, slide: usize) -> Result<String, String> {
+        self.0.text(slide)
+    }
+
+    fn rects(&mut self, slide: usize, from: usize, to: usize) -> Result<Vec<(usize, [f32; 4])>, String> {
+        self.0.rects(slide, from, to)
     }
 }
 
@@ -637,10 +860,11 @@ impl Service {
         self.state.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// The worker, in `state`, the turn held: one started first if there is none.
-    fn link<'a>(&'static self, state: &'a mut State) -> Result<&'a mut Link, String> {
+    /// The worker, in `state`, the turn held: one started first if there is none, for what
+    /// `asked` is for.
+    fn link<'a>(&'static self, state: &'a mut State, asked: For) -> Result<&'a mut Link, String> {
         if state.link.is_none() {
-            let link = (self.spawn)().map_err(|died| said(&died, "presentation"))?;
+            let link = (self.spawn)().map_err(|died| said(&died, asked))?;
             state.held = None;
             state.started = state.started.wrapping_add(1);
             state.last = Some(Instant::now());
@@ -649,7 +873,7 @@ impl Service {
             state.timed = std::thread::Builder::new().name("slides idle".into()).spawn(move || service.idle(started)).is_ok();
             state.link = Some(link);
         }
-        state.link.as_mut().ok_or_else(|| said(&Died::Unstarted("none started".into()), "presentation"))
+        state.link.as_mut().ok_or_else(|| said(&Died::Unstarted("none started".into()), asked))
     }
 
     /// The presentation of `kind` in `bytes` read by the worker, which holds it under `key`: the
@@ -662,7 +886,7 @@ impl Service {
     /// [`Service::open`], in `state`, the turn held.
     fn read(&'static self, state: &mut State, key: u64, kind: Kind, bytes: Arc<Vec<u8>>) -> Result<Vec<u8>, String> {
         state.held = None;
-        let link = self.link(state)?;
+        let link = self.link(state, For::Presentation)?;
         let asked = link.request_shared(kind.request(), bytes, wall(), MAX_OPENED);
         match answered(link, asked, OPENED) {
             Ok(Ok(answer)) => {
@@ -676,16 +900,16 @@ impl Service {
             }
             Err(died) => {
                 state.link = None;
-                Err(said(&died, "presentation"))
+                Err(said(&died, For::Presentation))
             }
         }
     }
 
-    /// The worker's answer of kind `expected` to a request of `kind`, given `payload`, about `deck`,
-    /// at most `longest` bytes; or why not. The presentation is given to the worker first if it
-    /// doesn't hold it. A worker killed on it is counted against `deck`, and after [`MAX_KILLS`] in
-    /// a row, it is asked nothing more.
-    fn ask(&'static self, deck: &Deck, kind: u8, payload: Vec<u8>, expected: u8, longest: usize) -> Result<Vec<u8>, String> {
+    /// The worker's answer of kind `expected` to a request of `kind` for what `asked` is for, given
+    /// `payload`, about `deck`, at most `longest` bytes; or why not. The presentation is given to
+    /// the worker first if it doesn't hold it. A worker killed on it is counted against `deck`, and
+    /// after [`MAX_KILLS`] in a row, it is asked nothing more.
+    fn ask(&'static self, deck: &Deck, (kind, payload): (u8, Vec<u8>), expected: u8, longest: usize, asked: For) -> Result<Vec<u8>, String> {
         let mut state = self.turn();
         if deck.kills.load(Ordering::Relaxed) >= MAX_KILLS {
             return Err(format!("deckcraft was stopped {MAX_KILLS} times in a row on this presentation: it is asked nothing more"));
@@ -701,13 +925,13 @@ impl Service {
                     return Err(why);
                 }
             }
-            let link = self.link(&mut state)?;
-            let asked = link.request(kind, payload.clone(), wall(), longest);
-            if matches!(asked, Ok((NOT_HELD, _))) {
+            let link = self.link(&mut state, asked)?;
+            let answer = link.request(kind, payload.clone(), wall(), longest);
+            if matches!(answer, Ok((NOT_HELD, _))) {
                 state.held = None;
                 continue;
             }
-            match answered(link, asked, expected) {
+            match answered(link, answer, expected) {
                 Ok(answer) => {
                     deck.kills.store(0, Ordering::Relaxed);
                     self.answered(&mut state);
@@ -717,11 +941,11 @@ impl Service {
                     state.link = None;
                     state.held = None;
                     deck.kills.fetch_add(1, Ordering::Relaxed);
-                    return Err(said(&died, "slide"));
+                    return Err(said(&died, asked));
                 }
             }
         }
-        Err(said(&Died::Malformed, "slide"))
+        Err(said(&Died::Malformed, asked))
     }
 
     /// The worker, as it answered: idle from now, or let go of without a timer.
@@ -776,9 +1000,35 @@ fn answered(link: &mut Link, asked: Result<(u8, Vec<u8>), Died>, expected: u8) -
     }
 }
 
-/// Why a presentation, or one of its slides (`what`), wasn't read or drawn, in the reader's words,
-/// as the worker went: `died`.
-fn said(died: &Died, what: &str) -> String {
+/// What a request to the worker is for, as the reader is told of it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum For {
+    /// The presentation, read.
+    Presentation,
+    /// A slide, drawn.
+    Slide,
+    /// A part of slide number `.0` (from 1), read: its `"text"`.
+    Read(usize, &'static str),
+}
+
+/// Why what a request was for (`asked`) isn't read or drawn, in the reader's words, as the worker
+/// went: `died`.
+fn said(died: &Died, asked: For) -> String {
+    let what = match asked {
+        For::Presentation => "presentation",
+        For::Slide => "slide",
+        For::Read(number, part) => {
+            let what = format!("slide {number}'s {part}");
+            return match died {
+                Died::TooMany => format!("too many of {}'s worker processes at once: {what} isn't read", crate::NAME),
+                Died::Unstarted(why) => format!("no process to read {what} in ({why})"),
+                Died::TimedOut | Died::Cpu => format!("{what} took too long to read"),
+                Died::Memory => format!("{what} took too much memory to read"),
+                Died::Version => format!("{} was replaced while it ran: open the presentation again", crate::NAME),
+                Died::Ended(_) | Died::Malformed => format!("deckcraft failed on {what}"),
+            };
+        }
+    };
     match died {
         Died::TooMany => format!("too many of {}'s worker processes at once: the {what} isn't drawn", crate::NAME),
         Died::Unstarted(why) => format!("no process to draw the {what} in ({why})"),
@@ -813,6 +1063,10 @@ impl Source for Slides {
     fn pool(&self, _threads: usize) -> Box<dyn Pool> {
         let deck = self.0.clone();
         Box::new(Threads::new(1, Arc::new(move |request| guarded(request, || deck.drawn(request)))))
+    }
+
+    fn texts(&self) -> Option<Box<dyn Texts>> {
+        Some(Box::new(SlidesText::new(self.0.clone())))
     }
 }
 
@@ -870,6 +1124,42 @@ mod tests {
                 _ => (OPENED, opened_answer(2)),
             }
         }
+    }
+
+    /// A session that reads any presentation as three slides, gives slide 1's text as bytes that
+    /// aren't UTF-8 and its rectangles cut short, dies on slide 2's text, and gives slide 3's text
+    /// whole and a rectangle that isn't a number.
+    struct Mangles;
+
+    impl Session for Mangles {
+        fn answer(&mut self, kind: u8, payload: Vec<u8>) -> (u8, Vec<u8>) {
+            match (kind, payload.first()) {
+                (TEXT, Some(0)) => (TEXT_READ, vec![0xff, 0xfe]),
+                (TEXT, Some(1)) => std::panic::resume_unwind(Box::new("dies")),
+                (TEXT, _) => (TEXT_READ, b"After".to_vec()),
+                (RECTS, Some(0)) => (PLACED, vec![0; 17]),
+                (RECTS, _) => (PLACED, [1.0, 2.0, f32::NAN, 4.0].iter().flat_map(|side: &f32| side.to_le_bytes()).collect()),
+                _ => (OPENED, opened_answer(3)),
+            }
+        }
+    }
+
+    /// What the worker answers of a slide's text is checked: text that isn't UTF-8, rectangles cut
+    /// short or that aren't numbers, each fail that request. A worker that dies on a slide's text
+    /// costs that slide's, and the next slide's is read by the next worker.
+    #[test]
+    fn what_the_worker_answers_of_a_slides_text_is_checked_and_a_slide_it_dies_on_costs_that_slide() {
+        static MANGLES: Fake = Fake(|| Box::new(Mangles));
+        static SERVICE: Service = Service::new(|| worker::spawn(&MANGLES));
+        let deck = Deck::read(Kind::Package, Kept::Memory(some_bytes()), some_bytes(), &SERVICE).unwrap();
+        let failed = |slide: usize| format!("deckcraft failed on slide {slide}'s text");
+        assert_eq!(deck.text(0), Err(failed(1)));
+        assert_eq!(deck.text(1), Err(failed(2)));
+        assert_eq!(deck.text(2), Ok("After".to_string()));
+        assert_eq!(deck.rects(0, 0, 1), Err(failed(1)));
+        assert_eq!(deck.rects(2, 0, 1), Err(failed(3)));
+        assert_eq!(deck.text(3), Err("the presentation has no such slide".to_string()));
+        SERVICE.end();
     }
 
     /// The bytes any fake is given: what it is given doesn't matter to it.
@@ -989,6 +1279,107 @@ mod tests {
         let refused = Deck::read(Kind::Wrapped, Kept::Memory(compound.clone()), compound, &SERVICE).err();
         assert_eq!(refused.as_deref(), Some("not a presentation: a compound file, named as a package"));
         SERVICE.end();
+    }
+
+    /// A slide of 960 × 540 points that holds text every way a slide holds it: two paragraphs in a
+    /// box, the second wrapping; a box turned a quarter; a box in a group; a table's cells; and a box
+    /// that runs off the slide's right edge.
+    fn every_text() -> Presentation {
+        use deckcraft_model::table::{Cell, Table};
+        use deckcraft_model::text::TextBody;
+        use deckcraft_model::{Shape, ShapeId, ShapeKind, Size, Xfrm};
+        let mut p = deckcraft_model::defaults::new_presentation(None);
+        p.slide_size = Size { width: 960.0, height: 540.0 };
+        p.slides.clear();
+        let blank = deckcraft_model::defaults::layout_of_kind(&p, deckcraft_model::LayoutType::Blank).unwrap();
+        let mut slide = deckcraft_model::defaults::new_slide(&mut p, blank).unwrap();
+        let at = |x, y, w, h| Some(Xfrm { x, y, w, h, ..Default::default() });
+        let text = |p: &mut Presentation, xfrm, text: &str| Shape {
+            id: ShapeId(p.alloc_id().unwrap()),
+            xfrm,
+            text: Some(TextBody::from_text(text)),
+            text_box: true,
+            ..Default::default()
+        };
+        let boxed = text(&mut p, at(36.0, 36.0, 200.0, 200.0), "Alpha beta\nWrapping words wrap round here");
+        let turned = text(&mut p, Some(Xfrm { rot: 90.0, ..at(600.0, 300.0, 200.0, 50.0).unwrap() }), "Turned");
+        let inner = text(&mut p, at(0.0, 0.0, 200.0, 50.0), "Grouped");
+        let group = Shape {
+            id: ShapeId(p.alloc_id().unwrap()),
+            xfrm: at(100.0, 400.0, 200.0, 50.0),
+            kind: ShapeKind::Group { children: vec![inner], child: at(0.0, 0.0, 200.0, 50.0).unwrap() },
+            ..Default::default()
+        };
+        let mut table = Table::new(1, 2, 300.0, 40.0);
+        table.rows[0].cells = vec![Cell::new("North"), Cell::new("South")];
+        let table =
+            Shape { id: ShapeId(p.alloc_id().unwrap()), xfrm: at(400.0, 40.0, 300.0, 40.0), kind: ShapeKind::Table(table), ..Default::default() };
+        let edge = text(&mut p, at(880.0, 200.0, 300.0, 50.0), "Edge of the slide and past it");
+        slide.shapes = vec![boxed, turned, group, table, edge];
+        p.slides.push(Arc::new(slide));
+        p
+    }
+
+    /// Where `word` is in `text`, in characters, as a search asks for it: its first and one past its
+    /// last.
+    fn chars_of(text: &str, word: &str) -> (u32, u32) {
+        let at = text[..text.find(word).unwrap()].chars().count() as u32;
+        (at, at + word.chars().count() as u32)
+    }
+
+    /// The rectangles the worker `held` answers for characters `from..to` of slide 0's text.
+    fn rects_for(held: &mut Held, (from, to): (u32, u32)) -> Vec<[f32; 4]> {
+        let (kind, answer) = held.answer(RECTS, [0, from, to].iter().flat_map(|n: &u32| n.to_le_bytes()).collect());
+        assert_eq!(kind, PLACED, "{}", String::from_utf8_lossy(&answer));
+        let (rects, rest) = answer.as_chunks::<16>();
+        assert!(rest.is_empty());
+        rects.iter().map(|rect| std::array::from_fn(|i| f32::from_le_bytes(rect[i * 4..i * 4 + 4].try_into().unwrap()))).collect()
+    }
+
+    /// Whether `rect` is within left, top, right and bottom `within`.
+    fn inside(rect: [f32; 4], within: [f32; 4]) -> bool {
+        rect[0] >= within[0] && rect[1] >= within[1] && rect[2] <= within[2] && rect[3] <= within[3] && rect[0] < rect[2] && rect[1] < rect[3]
+    }
+
+    /// A slide's text is its paragraphs as deckcraft places them, a line each: a box's, a turned
+    /// box's, a group's and a table's cells. A match's rectangles are on the slide where the match is:
+    /// one a line where the text wraps, one a paragraph across two, none for the break between them;
+    /// the bounds of turned text, square to the slide; and cut to the slide's edge.
+    #[test]
+    fn the_worker_reads_a_slides_text_and_places_its_matches() {
+        let mut held = Held { presentation: Some((every_text(), None)), placed: None };
+        let (kind, text) = held.answer(TEXT, 0u32.to_le_bytes().to_vec());
+        let text = String::from_utf8(text).unwrap();
+        assert_eq!(
+            (kind, text.as_str()),
+            (TEXT_READ, "Alpha beta\nWrapping words wrap round here\nTurned\nGrouped\nNorth\nSouth\nEdge of the slide and past it")
+        );
+        // The paragraph that wraps in a box 200 points wide: a rectangle a line, one under another.
+        let wrapped = rects_for(&mut held, chars_of(&text, "Wrapping words wrap round here"));
+        assert!(wrapped.len() >= 2 && wrapped.windows(2).all(|two| two[0][3] <= two[1][1] + 0.5), "{wrapped:?}");
+        assert!(wrapped.iter().all(|rect| inside(*rect, [36.0, 36.0, 236.0, 236.0])), "{wrapped:?}");
+        // Across two paragraphs: a rectangle each, the first no wider than its own words.
+        let (from, _) = chars_of(&text, "beta");
+        let (_, to) = chars_of(&text, "Wrapping");
+        let across = rects_for(&mut held, (from, to));
+        let beta = rects_for(&mut held, chars_of(&text, "beta"));
+        assert!(across.len() == 2 && across[0] == beta[0], "{across:?} and {beta:?}");
+        // Turned a quarter about its centre (700, 325): upright, within the box turned.
+        let turned = rects_for(&mut held, chars_of(&text, "Turned"));
+        assert!(turned.len() == 1 && turned[0][3] - turned[0][1] > turned[0][2] - turned[0][0], "{turned:?}");
+        assert!(inside(turned[0], [675.0, 225.0, 725.0, 425.0]), "{turned:?}");
+        let grouped = rects_for(&mut held, chars_of(&text, "Grouped"));
+        assert!(grouped.len() == 1 && inside(grouped[0], [100.0, 400.0, 300.0, 450.0]), "{grouped:?}");
+        let south = rects_for(&mut held, chars_of(&text, "South"));
+        assert!(south.len() == 1 && inside(south[0], [550.0, 40.0, 700.0, 80.0]), "{south:?}");
+        // Off the slide's right edge, at 960.
+        let edge = rects_for(&mut held, chars_of(&text, "Edge of the slide and past it"));
+        assert!(edge.len() == 1 && edge[0][2] == 960.0 && edge[0][0] >= 880.0, "{edge:?}");
+        // Past the text, nothing; a slide the presentation hasn't, and a request cut short, refused.
+        assert!(rects_for(&mut held, (900, 910)).is_empty());
+        assert_eq!(held.answer(TEXT, 1u32.to_le_bytes().to_vec()).0, REFUSED);
+        assert_eq!(held.answer(RECTS, vec![0; 8]), (FAILED, vec![MALFORMED]));
+        assert_eq!(Held::default().answer(TEXT, vec![0; 4]).0, NOT_HELD);
     }
 
     /// A render that panicked is the white image deckcraft gives then, with its count of panics

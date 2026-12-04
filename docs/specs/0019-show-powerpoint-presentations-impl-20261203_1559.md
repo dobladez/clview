@@ -130,3 +130,56 @@ Each test, with what was reverted and how it failed:
 | `what_deckcraft_says_on_reading_comes_with_the_first_page` | the read's warnings put on page 0 | no warning |
 | `a_render_that_panicked_is_told_from_a_white_slide` | the count's rise, as `>=` | a white slide without a panic read as one |
 
+## Task 4: Search a presentation's text
+
+- The worker takes two new requests, `TEXT` (5) and `RECTS` (6), answered `TEXT_READ` (5) and
+  `PLACED` (6). The numbers of the earlier kinds stay. Each request has the same 5 s CPU cap as a
+  draw.
+- The worker keeps the slide that it placed last (`Held::placed`), with where each paragraph
+  starts in the slide's text. A search asks for a slide's text and then for its matches, so the
+  matches of one slide cost one placement. The placement is dropped when another presentation is
+  read.
+- `selection_rects` is asked for each paragraph alone. Across a paragraph's end, deckcraft adds a
+  box 6 points wide for the break, which no text shows.
+- The reader's words for a slide's text follow the PDF's: `slide 2's text took too long to read`,
+  `… took too much memory to read`, `deckcraft failed on slide 2's text`. `said` now takes what a
+  request is for (`For`), so a worker that can't start for a search says `read`, not `draw`.
+- The hostile slide for the test: the 3 MiB slide of words of the draw test is placed in 5.8 s, at
+  the cap, and its text is past 1 MiB anyway. The search said `slide 2 has more text than a search
+  keeps of one slide`. Measured in the unit test build on this Mac, each placement alone:
+
+  | Slide | Read | Placed | Text |
+  |---|---|---|---|
+  | 3 MiB of words | | 5.8 s | 3.1 MB |
+  | 900 KiB of words, with and without shrink on overflow | | 0.6 to 0.9 s | 0.9 MB |
+  | 90,000 paragraphs | | 1.6 s | 0.9 MB |
+  | a table of 300 × 300 cells | | 2.3 s | 0.18 MB |
+  | four tables of 300 × 300 cells | 5.0 s | 11.0 s | 0.72 MB |
+  | 50,000 runs, each its own size or font | 66 to 71 ms | 0.2 to 0.6 s | 0.06 MB |
+  | mixed scripts (Latin, Hebrew, Arabic, CJK, Devanagari, emoji) | 2.5 ms | 11.2 s | 0.81 MB |
+  | CJK alone | 2.5 ms | 0.7 s | 0.96 MB |
+
+  A table's cells are capped at 100,000 by craft-libs, and four tables read at the open's own cap.
+  Mixed scripts are read in 2.5 ms and placed in 11.2 s, so the test uses them, 19,000 times over,
+  some 1 MB.
+- Not done: a total time for a presentation's search, as a PDF has (120 s). The spec doesn't ask
+  for it, and `Esc` ends the search. A search over a presentation whose every slide takes 4.9 s
+  would read on for that long, taking turns with the renders for the worker.
+- `Texts::fingerprint` stays `None`: nothing lays a presentation out again yet (Spec-0020).
+- Files not in the task's list: `src/source.rs` (`mod texts` and `Got`'s `cfg` take the `slides`
+  feature), `docs/architecture.md`, `CONTRIBUTING.md`, `CHANGELOG.md`.
+
+Each test, with what was reverted and how it failed:
+
+| Test | Reverted | How it failed |
+|---|---|---|
+| `the_worker_reads_a_slides_text_and_places_its_matches` | the `PlacedText`'s transform | the rectangles in the text's own space, at the slide's top left |
+| same | the cut at the slide's edge | the rectangle to 1112 points on a slide 960 wide |
+| same | the line break between paragraphs counted | the rectangles one character off, and on the next paragraph |
+| `what_the_worker_answers_of_a_slides_text_is_checked_and_a_slide_it_dies_on_costs_that_slide` | the check that the text is UTF-8 | `Ok("��")` |
+| same | the check that a rectangle's sides are numbers | `Ok([(2, [1.0, 2.0, NaN, 4.0])])` |
+| same | the check that the rectangles aren't cut short | `Ok([(0, [0.0, 0.0, 0.0, 0.0])])` |
+| `slash_searches_a_presentations_text_and_tints_each_match_where_it_is` | `Slides::texts` | no search: the matches never counted |
+| same | the `PlacedText`'s transform | `tinted where no Zebra is` |
+| `a_slide_past_the_workers_caps_costs_the_search_that_slide` | the CPU cap of `TEXT`, to 60 s | the slide read whole: `/after 1/1`, no page unread |
+

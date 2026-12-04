@@ -766,9 +766,10 @@ file's pages, `/` [searches its text](#searching-a-documents-text) instead.
 ## Searching a document's text
 
 In a file's pages, `/` opens a prompt in the status line, as a list's filter does, and searches
-the file's text: a PDF's, a spreadsheet's, which is shown as the PDF it prints to, and a
+the file's text: a PDF's, a spreadsheet's, which is shown as the PDF it prints to, a
 [document's](#documents): a Word document's, an OpenDocument text's, an RTF's, Markdown's and
-HTML's, a [book's](#books) and an [Org document's](#org-documents), as it is shown. Type what
+HTML's, a [book's](#books) and an [Org document's](#org-documents), as it is shown, and a
+[presentation's](#presentations). Type what
 to find, at most 256 characters; `backspace` takes one back, and every key that types a character
 is part of it, `q` and `n` too (`ctrl-c` still quits; the arrows and the other keys do nothing
 meanwhile). A number typed before `/` is dropped. A picture or a drawing has no text to search,
@@ -830,6 +831,15 @@ A document's text is read from the layout its pages are drawn from, a paragraph 
 thread of its own: what a document costs to lay out is bounded when it opens, and its text costs
 little beside that ([ADR-0030](adr/0030-a-documents-text-read-from-the-pools-layout-on-a-thread.md)). A paragraph of more than 1 MiB of text is left unread, and with it every page
 it is on, the status line saying so (`· read 120 of 500 pages`) and why.
+
+A presentation's text is read a slide at a time, by the process that draws its slides
+([Presentations](#presentations)). A slide's text is each paragraph that it shows, a line each:
+the text of its shapes, of a table's cells and of groups, and the text that its layout and
+master put on it (a footer, a slide number). A hidden slide's text is searched too, and a
+chart's isn't. A match can run from one paragraph into the next, as on a PDF's page. A slide with
+more than 1 MiB of text, or whose text takes that process past its time or its memory, is left
+unread. The status line says which slide and why (`/word 3/17 · page 4 unread`), and the other
+slides are searched as before.
 
 What is searched in a document is its body, each paragraph's own text: a table's cells too, a
 field as it shows (an author's name, a drop-down's choice), not its headers, footers, notes, text
@@ -1574,6 +1584,8 @@ A page says what the reader should know of its slide, as a warning:
   step that starts by itself isn't a click, nor is an animation that a click on a shape starts.
   A presentation set to show without animation has none.
 
+`/` searches the text of the slides ([Searching a document's text](#searching-a-documents-text)).
+
 What deckcraft says on reading the presentation comes with the first page: a slide that it
 couldn't read, and left out, and what it cut at its limits. A slide that deckcraft can't draw is
 a failed page that says so: `deckcraft could not draw this slide`.
@@ -1785,8 +1797,9 @@ limit, it does as the last column says. How large a page is drawn is under
 | A workbook's pages, as gridcraft prints them | 2,000, down a sheet's rows before across its columns | a very wide sheet loses its right-hand pages |
 | A [presentation](#presentations)'s file | 512 MiB | refused |
 | A presentation, as deckcraft reads it | 10,000 slides; 20,000 shapes on a slide; a part of 512 MiB unpacked, or of 96 MiB of XML; 2 GiB unpacked in all | past 10,000 slides, refused. Past the others, deckcraft leaves out a slide's shapes after the 20,000th, and a part past its cap. A slide whose part it leaves out is left out, and the first page says so |
-| The process that reads presentations and draws their slides: its CPU time on each thing asked, and its memory | 5 s, or three times that on the clock; 2 GiB, the file included | the process is killed. Reading a presentation, it is refused: `deckcraft took too much memory on this presentation`. Drawing a slide, that page fails, saying why, and the next slide starts another |
-| The presentations' processes killed in a row on one presentation | 3 | the presentation's other pages fail at once, saying so |
+| The process that reads presentations and draws their slides: its CPU time on each thing asked, and its memory | 5 s, or three times that on the clock; 2 GiB, the file included | the process is killed. Reading a presentation, it is refused: `deckcraft took too much memory on this presentation`. Drawing a slide, that page fails, saying why, and the next slide starts another. Reading a slide's text for a search, that slide is left unread, the status line saying which and why |
+| The presentations' processes killed in a row on one presentation | 3 | the presentation's other pages fail at once, and the rest of its text is left unread, each saying so |
+| A presentation's text, for a search | 1 MiB a slide | that slide is left unread, and the status line says why |
 | A PDF whose text is [searched](#searching-a-documents-text) | 512 MiB | its text isn't read, and `/` says so |
 | The process that reads a PDF's text for a search: its CPU time on a page, and its memory | 5 s a page, or three times that on the clock; 768 MiB, the PDF included | the process is killed and that page left unread, the status line saying which and why; another reads the rest |
 | A PDF's text, for a search | 1 MiB a page; three processes killed; 120 s of reading in all | past 1 MiB, that page is left unread; at a fourth killed, or past the 120 s, the rest is, and the status line says how far the reading got |

@@ -13,8 +13,9 @@ use std::time::{Duration, Instant};
 
 use ::zip::write::SimpleFileOptions;
 use ::zip::{CompressionMethod, ZipArchive, ZipWriter};
+use deckcraft_model::table::{Cell, Table};
 use deckcraft_model::text::TextBody;
-use deckcraft_model::{AnimStart, Animation, LayoutType, Presentation, Shape, ShapeId, Size, Xfrm, defaults};
+use deckcraft_model::{AnimStart, Animation, LayoutType, Presentation, Shape, ShapeId, ShapeKind, Size, Xfrm, defaults};
 use serde_json::Value;
 
 use crate::view::{images, names, png_size, text, tmp, view};
@@ -506,6 +507,98 @@ fn a_lists_presentations_share_one_worker() {
     }
     assert_eq!(most, 1, "{most} workers at once");
     view.press("q");
+    assert!(view.finish().success());
+}
+
+/// Where a slide of 960 × 540 points holds `Zebra`, in points from its top left: in a paragraph
+/// that wraps in a box, in a box turned a quarter, in a group, and in a table's cell.
+const ZEBRAS: [[f32; 4]; 4] = [[36.0, 36.0, 236.0, 236.0], [675.0, 225.0, 725.0, 425.0], [100.0, 400.0, 300.0, 450.0], [400.0, 40.0, 700.0, 80.0]];
+
+/// Three slides of 960 × 540 points: `Opening`; [`ZEBRAS`]; and `Zebra crossing`.
+fn zebras() -> Vec<u8> {
+    let mut p = presentation(&["Opening".into(), String::new(), "Zebra crossing".into()], 960.0, 540.0);
+    let at = |x, y, w, h| Some(Xfrm { x, y, w, h, ..Default::default() });
+    let text = |p: &mut Presentation, xfrm, text: &str| Shape {
+        id: ShapeId(p.alloc_id().unwrap()),
+        xfrm,
+        text: Some(TextBody::from_text(text)),
+        text_box: true,
+        ..Default::default()
+    };
+    let wraps = text(&mut p, at(36.0, 36.0, 200.0, 200.0), "Words that wrap round onto a Zebra line");
+    let turned = text(&mut p, Some(Xfrm { rot: 90.0, ..at(600.0, 300.0, 200.0, 50.0).unwrap() }), "Zebra");
+    let inner = text(&mut p, at(0.0, 0.0, 200.0, 50.0), "Grouped Zebra");
+    let group = Shape {
+        id: ShapeId(p.alloc_id().unwrap()),
+        xfrm: at(100.0, 400.0, 200.0, 50.0),
+        kind: ShapeKind::Group { children: vec![inner], child: at(0.0, 0.0, 200.0, 50.0).unwrap() },
+        ..Default::default()
+    };
+    let mut table = Table::new(1, 2, 300.0, 40.0);
+    table.rows[0].cells = vec![Cell::new("North"), Cell::new("Zebra")];
+    let table = Shape { id: ShapeId(p.alloc_id().unwrap()), xfrm: at(400.0, 40.0, 300.0, 40.0), kind: ShapeKind::Table(table), ..Default::default() };
+    Arc::make_mut(&mut p.slides[1]).shapes = vec![wraps, turned, group, table];
+    deckcraft_pptx::export(&p).unwrap()
+}
+
+/// `/` on a presentation searches the text of its slides, a slide's text read by the worker: in a
+/// paragraph that wraps, turned, in a group and in a table, each match tinted into the slide where
+/// it is, and nowhere else; `n` goes on to the next slide's.
+#[test]
+fn slash_searches_a_presentations_text_and_tints_each_match_where_it_is() {
+    use crate::view_pager::{PLACED, Session, drawn, ids_after, last_bar, next_image, pngs, pty_works};
+    if !pty_works() {
+        return;
+    }
+    let path = write(tmp("slides-search", "zebras.pptx"), &zebras());
+    let mut view = Session::start(&path, &["--protocol", "kitty", "--per-row", "1"], 160, 60);
+    view.wait_until("the first slide", |t| drawn(t, "page 1/3"));
+    view.press("\x1b[C");
+    view.wait_until("the second slide", |t| drawn(t, "page 2/3"));
+    let plain_id = ids_after(&view.text(), PLACED).last().copied().unwrap();
+    let plain = pngs(&view.text()).into_iter().rfind(|(id, _)| *id == plain_id).unwrap().1;
+    view.press("/zebra\r");
+    view.wait_until("every match counted", |t| last_bar(t).contains(" /zebra 1/5 ") && last_bar(t).contains(" page 2/3 "));
+    let (_, tinted) = next_image(&view, "the slide tinted", plain_id);
+    assert_eq!(tinted.dimensions(), plain.dimensions());
+    let scale = plain.width() as f32 / 960.0;
+    let changed: Vec<(f32, f32)> = tinted
+        .enumerate_pixels()
+        .zip(plain.pixels())
+        .filter(|((_, _, is), was)| is != was)
+        .map(|((x, y, _), _)| (x as f32 / scale, y as f32 / scale))
+        .collect();
+    let within =
+        |(x, y): (f32, f32), [left, top, right, bottom]: [f32; 4]| (left - 1.0..right + 1.0).contains(&x) && (top - 1.0..bottom + 1.0).contains(&y);
+    assert!(changed.iter().all(|at| ZEBRAS.iter().any(|zebra| within(*at, *zebra))), "tinted where no Zebra is");
+    for zebra in ZEBRAS {
+        assert!(changed.iter().filter(|at| within(**at, zebra)).count() > 50, "no tint within {zebra:?}");
+    }
+    view.press("nnnn");
+    view.wait_until("the last slide's", |t| last_bar(t).contains(" /zebra 5/5 ") && last_bar(t).contains(" page 3/3 "));
+    view.press("\x7fq");
+    assert!(view.finish().success());
+}
+
+/// A slide whose text takes the worker past its CPU time costs the search that slide: the slides
+/// around it are searched, and the reader told why. Its text, in mixed scripts, is within what a
+/// search keeps of a slide, 1 MiB: deckcraft placed 810 KB of such text in 11 s, from a file it
+/// read in 3 ms (`docs/architecture.md`, "A presentation's text").
+#[test]
+fn a_slide_past_the_workers_caps_costs_the_search_that_slide() {
+    use crate::view_pager::{Session, drawn, last_bar, pty_works};
+    if !pty_works() {
+        return;
+    }
+    let scripts = "abc אבג عربي 中文字 हिन्दी 😀 ".repeat(19_000);
+    assert!(scripts.len() < 1 << 20);
+    let path = write(tmp("slides-search-slow", "slow.pptx"), &deck_of(&["Before".into(), scripts, "After".into()], 960.0, 540.0));
+    let mut view = Session::start(&path, &["--protocol", "kitty", "--per-row", "1"], 160, 60);
+    view.wait_until("the first slide", |t| drawn(t, "page 1/3"));
+    view.press("/after\r");
+    view.wait_until("the slides around it read", |t| last_bar(t).contains(" /after 1/1 · page 2 unread "));
+    assert!(view.text().contains("slide 2's text took too long to read"), "why, said: {}", last_bar(&view.text()));
+    view.press("\x7fq");
     assert!(view.finish().success());
 }
 

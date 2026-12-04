@@ -930,7 +930,8 @@ through its command) and that a key means one setting
   request (`CPU`), three times that on the clock. Its session catches deckcraft's panics, each its
   request's failure, and goes on. The kinds of request are numbered, and a later kind takes a
   number of its own. The pool is `threads.rs` with one thread, since the worker draws one slide
-  at a time.
+  at a time. A search asks the same worker for a slide's text and a match's rectangles
+  ([A presentation's text](#a-presentations-text-deckcraftrs)).
 - **An image** opens by its header alone and decodes on its renderer's or pool's first render (on a
   render thread, so the keys work while a large photo decodes), which keeps the pixels for its
   renders at other sizes and lets them go with it; a picture on disk is read again to decode, one
@@ -2016,6 +2017,25 @@ paragraph's `text` (`bytes_of`, the whole object for a character of its text), t
 rectangle a line, or a visual piece of a bidirectional one, on each page it runs over, the hyphen
 drawn at a line's end inside the first, at most 64 (`MAX_LINES`). Its `page_hint` matters only for
 headers, footers and notes: a body paragraph's pieces come from the layout's index of every page.
+
+### A presentation's text (`deckcraft.rs`)
+
+`Slides::texts` gives a `SlidesText`: a chunk a slide, on a `Queue` whose `Answer` (`Reader`) asks
+the presentations' `Service` for each thing, so the search takes turns with the slides' renders
+for the one worker ([ADR-0047](adr/0047-presentations-drawn-by-deckcraft-in-a-worker-process.md)).
+A slide's text is a `TEXT`: the worker places the slide (`deckcraft_render::place_slide_with`, with
+the date its pages are drawn with) and answers its paragraphs, each `PlacedText`'s in the order
+they were placed, a line each (`TEXT_READ`, `text_of`). A paragraph's characters are counted as
+deckcraft counts them, a line break within it one. The worker keeps the slide it placed last, with
+where each paragraph starts in its text (`Held::placed`, `Line`), since a search asks for a
+slide's text and then for its matches. A range's rectangles are a `RECTS`: for each paragraph it
+runs over, `TextLayout::selection_rects` within that paragraph alone, so the box deckcraft adds
+for a selection across a paragraph's end is left out. Each rectangle is moved onto the slide by the
+`PlacedText`'s transform, its bounds taken square to the slide and cut to it, at most 64
+(`MAX_RECTS`, `rects_of`). A slide's text past 1 MiB (`MAX_SLIDE_TEXT`) is refused. A worker
+killed on a slide's text costs that chunk, said in the words of `said`'s `For::Read`, and counts
+against the presentation as a render's does. The worker places 810 KB of text in mixed scripts in
+11 s, from a file of 26 KB that it reads in 3 ms, so the CPU cap is what bounds a slide's text.
 
 ## Following a file's links (`hints.rs`, `link.rs`, `pager.rs`)
 

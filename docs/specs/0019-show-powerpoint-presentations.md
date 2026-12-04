@@ -383,7 +383,7 @@ One checkbox each: a session's work, and a commit that builds and passes on its 
   warnings on reading the file with the first page's, and a failed page for a slide whose render
   panicked: the worker's answers to open and draw. *Files:* `src/source/deckcraft.rs`, `tests/it/deckcraft.rs`, `docs/usage.md`.
   *Verify:* `cargo test -j 2 --test it deckcraft::`, and `cargo test -j 2 --bin clv deckcraft`.
-- [ ] **Search a presentation's text** — `Texts` from `place_slide_with`, in the worker: a slide's
+- [x] **Search a presentation's text** — `Texts` from `place_slide_with`, in the worker: a slide's
   text a chunk, a match's rectangles from `selection_rects` moved onto the slide, the match tinted.
   Text that wraps, that turns, in a group and in a table. A slide past the worker's caps costs the
   search that slide. *Files:* `src/source/deckcraft.rs`,

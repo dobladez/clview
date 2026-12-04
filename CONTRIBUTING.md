@@ -419,12 +419,17 @@ CodeQL's default setup scans the Rust and the workflows.
   that has no slides, by itself and as a list's tile; a list of them; through a pipe, in a zip and
   a tar, as text cells; a file past 512 MiB; a hidden slide and the clicks of a slide's
   animations said on its page, none in a show without animation, and what deckcraft says on
-  reading said with the first page; a presentation past the worker's heap and a slide
+  reading said with the first page; `/` on a presentation, on a pseudo-terminal, its matches in
+  text that wraps, that turns, in a group and in a table each tinted where it is, and a slide whose
+  text takes the worker past its CPU time costing the search that slide; a presentation past the
+  worker's heap and a slide
   past its CPU time; on a pseudo-terminal, one worker for a presentation, gone once idle, and one
   for a list's (`ps`); the pin, and that nothing else names deckcraft. The worker's service (a
   worker that holds nothing, a file changed on disk, three killed in a row, with fake workers that
   die), the real worker's session on a thread, a slide's size in pixels, a render that panicked
-  told from a white slide, and answers cut anywhere are unit-tested in `src/source/deckcraft.rs`.
+  told from a white slide, a slide's text and a match's rectangles as the worker answers them,
+  what the viewer checks of them, and answers cut anywhere are unit-tested in
+  `src/source/deckcraft.rs`.
 
 - **`tests/docs.rs`**: that every relative link in the docs leads to a file, and its anchor to a
   heading, that the changelog has this version, and that the specs' Index says what their headers
