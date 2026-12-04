@@ -309,7 +309,8 @@ CodeQL's default setup scans the Rust and the workflows.
   (`at_file_end_…`): from a picture at once, from a PDF past the stop and a pause, a held key
   staying, `last file`, `b` into the previous file at its end, a Markdown document at the end of its
   layout for the window, `+` and Space in one write staying in the file, a file mended on disk
-  stopped for and gone into, and `--at-file-end stay`. Where a file's end is, the stop and the pause,
+  stopped for and gone into, a document on one screen not left while a resize waits for its
+  layout, and `--at-file-end stay`. Where a file's end is, the stop and the pause,
   with the time passed in, are unit-tested in `src/view/pager.rs`.
 - **`tests/it/view_tmux.rs`**: the pager in a private tmux server (`tmux -L`, killed at the end), its
   clients on script(1) pseudo-terminals. It covers flips, a hidden pane, a second client, a page

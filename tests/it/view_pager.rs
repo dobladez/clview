@@ -4386,6 +4386,54 @@ fn at_file_end_space_goes_on_into_the_next_file_past_a_stop() {
     std::fs::remove_dir_all(dir.parent().unwrap()).unwrap();
 }
 
+/// A document on one screen isn't left while a change of the window's size waits to be laid out
+/// for: its old layout, fitted to the new window, is no screen to leave from. Once laid out for the
+/// window, where it takes several pages, Space turns them.
+#[cfg(all(feature = "word", feature = "image"))]
+#[test]
+fn at_file_end_a_document_is_not_left_while_a_new_window_waits_for_its_layout() {
+    if !pty_works() {
+        return;
+    }
+    let dir = crate::view::tmp("at-file-end-resize", "list");
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let short: String = (1..=8).map(|n| format!("Paragraph {n}, with a few words in it.\n\n")).collect();
+    std::fs::write(dir.join("a.md"), format!("# Short\n\n{short}")).unwrap();
+    save(&dir.join("b.png"), 800, 600);
+    // The window made shorter from a subshell on the same terminal, once the fifo says so.
+    let fifo = crate::view::tmp("at-file-end-resize", "go");
+    let _ = std::fs::remove_file(&fifo);
+    assert!(Command::new("mkfifo").arg(&fifo).status().unwrap().success());
+    let resize = format!("{{ (cat '{}' > /dev/null; stty rows 12 cols 100 < /dev/tty) & }}", fifo.display());
+    let mut view = Session::start_command(KITTY, &format!("{resize}; exec '{BIN}' '{}' --protocol kitty", dir.display()), 100, 60);
+    view.wait_until("the list", |t| bar(t).contains(" a.md ") && drawn(t, "1/2"));
+    view.press("\r");
+    view.wait_until("a, on one screen", |t| {
+        let bar = last_bar(t);
+        bar.starts_with(" a.md ") && bar.contains(" page 1/1 · file 1/2 ") && !bar.contains('…')
+    });
+    std::thread::sleep(Duration::from_millis(300));
+    let before = view.text().len();
+    std::fs::write(&fifo, "go").unwrap();
+    // The first draw for the new window, its old page fitted to it, ready: the status line on row 12.
+    view.wait_until("drawn for the new window", |t| {
+        let after = &t[before..];
+        after
+            .rfind("\x1b[12;1H\x1b[2K\x1b[7m")
+            .is_some_and(|at| after[at..].contains(" page 1/1 ") && !after[at..].split("\x1b[0m").next().unwrap_or("").contains('…'))
+    });
+    view.press(" ");
+    view.wait_until("laid out for the new window", |t| {
+        last_bar(t).starts_with(" a.md ") && last_bar(t).contains(" page 1/") && !last_bar(t).contains(" page 1/1 ")
+    });
+    std::thread::sleep(Duration::from_millis(500));
+    assert!(last_bar(&view.text()).starts_with(" a.md "), "{:?}", last_bar(&view.text()));
+    view.press("q");
+    assert!(view.finish().success());
+    std::fs::remove_dir_all(dir.parent().unwrap()).unwrap();
+}
+
 /// A key that zooms and Space, in one write, leave nothing: Space comes before a draw of the zoomed
 /// picture, which no longer fits one screen, so it doesn't go on into the next file.
 #[cfg(feature = "image")]

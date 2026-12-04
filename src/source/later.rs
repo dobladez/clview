@@ -316,6 +316,12 @@ impl Later {
         }
         known
     }
+
+    /// What opening it came to, if it has, as [`Later::outcome`] says it, but asking for nothing:
+    /// a file not yet opened stays as it was, unopened or waiting its turn.
+    pub(crate) fn peek(&self) -> Option<Result<Rc<dyn Source>, String>> {
+        self.0.known().cloned()
+    }
 }
 
 impl Inner {
@@ -692,6 +698,25 @@ mod tests {
         let opened = BACKEND.opened.load(Ordering::Relaxed);
         assert!(opened <= THREADS, "{opened} opened: at most what the threads had begun");
         assert_eq!(made.iter().filter(|later| later.0.finished()).count(), opened);
+    }
+
+    /// A look at what a file opened to opens nothing: only a file wanted opens. Once it has, the
+    /// look says what it came to.
+    #[test]
+    fn a_peek_opens_nothing() {
+        static BACKEND: Test = Test { opened: AtomicUsize::new(0), millis: 0, size: (1.0, 1.0), broken: true };
+        let later = later(&BACKEND);
+        assert!(later.peek().is_none());
+        std::thread::sleep(Duration::from_millis(50));
+        assert!(later.peek().is_none());
+        assert_eq!(BACKEND.opened.load(Ordering::Relaxed), 0, "asked for nothing");
+        assert!(later.outcome().is_none());
+        let deadline = std::time::Instant::now() + Duration::from_secs(5);
+        while later.peek().is_none() && std::time::Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert_eq!(later.peek().map(|o| o.err()), Some(Some("broken".to_owned())));
+        assert_eq!(BACKEND.opened.load(Ordering::Relaxed), 1);
     }
 
     #[test]

@@ -308,7 +308,11 @@ pub(super) fn run(
             let now = Instant::now();
             for key in keys {
                 if let Key::Missing(id) = key {
-                    redraw |= pager.missing(id);
+                    // The screen is drawn again: not the one the last draw drew.
+                    if pager.missing(id) {
+                        redraw = true;
+                        pager.whole = None;
+                    }
                     continue;
                 }
                 if let Key::Clipboard(_) | Key::Copied(..) = key {
@@ -3530,7 +3534,9 @@ impl Pager<'_> {
                 Item::Container { .. } => false,
                 Item::File(_) => true,
                 Item::Later { .. } if Opener::changed(item) => true,
-                Item::Later { later, .. } => match later.outcome() {
+                // A file not yet opened may open: one to go to. Only a look, which starts nothing: the
+                // reader may never go on.
+                Item::Later { later, .. } => match later.peek() {
                     Some(Err(why)) => {
                         skipped.add(format!("{}{}", parent.name, item.name()), why);
                         false
@@ -3556,9 +3562,13 @@ impl Pager<'_> {
         }
         let (laid, laid_room) = self.level.source.laid_at();
         let tile = self.level.source.tile();
-        let wanted =
-            relayout::wanted(&self.settings.declared, &self.level.nav.has, self.settings.values.get(), laid, self.room_for(), laid_room, tile);
-        wanted.is_none_or(|wanted| self.relayout.refused(&wanted))
+        let values = self.settings.values.get();
+        let wanted = |room| relayout::wanted(&self.settings.declared, &self.level.nav.has, values, laid, room, laid_room, tile);
+        let unwanted = |wanted: Option<(Values, Room)>| wanted.is_none_or(|wanted| self.relayout.refused(&wanted));
+        // A window that changed and hasn't held yet ([`Pager::watch_room`]): the draw fits the old
+        // layout to it, but a document laid out for its room will be laid out again.
+        let pending = self.hold.pending().map(|room| Room { per_row: self.level.nav.columns_in(&room), ..room });
+        unwanted(wanted(self.room_for())) && pending.is_none_or(|room| unwanted(wanted(room)))
     }
 
     /// On from the tile at `from` among those the list shows, `forward` or back, past its folders and

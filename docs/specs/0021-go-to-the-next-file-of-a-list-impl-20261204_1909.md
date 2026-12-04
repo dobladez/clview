@@ -201,3 +201,25 @@ Four findings, fixed in one commit:
    still failed with the `from_end` arm of `Pager::replace_with` taken out.
 
 **Gates:** pass.
+
+## Codex review, round 2
+
+Three findings, fixed in one commit:
+
+1. **The stop's message started the next file opening.** `Later::peek` is `Later::outcome`
+   without the `want`: it opens nothing. `Pager::peek_file` uses it, and counts a file not yet
+   opened as one to go to. The move keeps `outcome`. The unit test `a_peek_opens_nothing`
+   (`src/source/later.rs`) failed with `peek` calling `outcome`. No pty test watches `ps` at the
+   stop: the next file's tile was on the list's screen, or in the screens rendered ahead, so in
+   practice it has opened already, and a worker would show nothing either way.
+2. **A resize's wait let a document go before its new layout.** `Pager::laid_for_window` asks
+   `relayout::wanted` for the room that waits to hold too (`Hold::pending`, new). For a picture,
+   which has nothing to lay out, it changes nothing.
+   `at_file_end_a_document_is_not_left_while_a_new_window_waits_for_its_layout` shrinks the window
+   under a Markdown document on one screen, and presses Space once the old page is drawn for the
+   new window. It failed twice with the pending room left out: Space went into `b.png`.
+3. **A missing image left `Pager::whole` as it was.** The run loop clears it when
+   `Pager::missing` asks for a draw. It is the one line beside the handling, with no test: a
+   terminal that drops an image in the same read as a page key can't be played reliably.
+
+**Gates:** pass.

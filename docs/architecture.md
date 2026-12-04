@@ -1103,9 +1103,11 @@ end is, and `Pager` decides whether to leave, since `Nav` has no clock:
 - `draw` notes the screen it placed with every page ready (`Pager::whole`): the level, `Nav::first`
   and `Nav::scroll`. `Pager::past` acts only where those are the level and the place now, and where
   `Pager::laid_for_window` says that no relayout is under way or wanted (`relayout::wanted`, unless
-  `Relayout::refused`). `Pager::ready` alone isn't enough: it is the last draw's, of any level.
+  `Relayout::refused`), neither for the window's room nor for a room that changed and waits to
+  hold (`Hold::pending`). `Pager::ready` alone isn't enough: it is the last draw's, of any level.
   The run loop clears `Pager::whole` after each key but one past the end: a key such as `+` changes
-  the screen before the next draw, and a key read with it must not leave from the old screen.
+  the screen before the next draw, and a key read with it must not leave from the old screen. So
+  does a page that the terminal says is missing (`Pager::missing`), which the next draw sends again.
 - `at_end` decides: at once from a file on one screen (`Nav::one_screen`), and otherwise a stop
   first (`Pager::stop`, said on the status line), then on from the stop only when the key is
   `paused`. That is `PAUSE`, 400 ms, since the last key (`Pager::last_key`). The run loop notes the
@@ -1113,7 +1115,9 @@ end is, and `Pager` decides whether to leave, since `Nav` has no clock:
   the stop.
 - `Pager::peek_file` names the file that the key leads to. It passes the same files as
   `Pager::go_to_file_from`: folders, and files known not to open, unless they changed on disk since
-  (`Opener::changed`, a `stat`, which `Opener::again` asks first). With none, it says `last file` or
+  (`Opener::changed`, a `stat`, which `Opener::again` asks first). It looks with `Later::peek`, which
+  opens nothing, where `Later::outcome` would start the file opening: a file not yet opened is one to
+  go to. With none, it says `last file` or
   `first file`, and the files passed over, and goes into nothing.
 - Back into the previous file, `Pager::go_into_file` puts it at its last screen, scrolled to the
   bottom, and sets `Nav::from_end`. `Pager::replace_with` keeps that through the first relayout,

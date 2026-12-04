@@ -95,6 +95,11 @@ impl Hold {
         }
     }
 
+    /// The window's room while it hasn't held long enough to be laid out for, if it changed.
+    pub(super) fn pending(&self) -> Option<Room> {
+        self.pending.map(|(room, _)| room)
+    }
+
     /// When the room pending, if one is, will have held long enough: for the pager to wake then.
     pub(super) fn due(&self) -> Option<Instant> {
         self.pending.map(|(_, since)| since + HOLD)
