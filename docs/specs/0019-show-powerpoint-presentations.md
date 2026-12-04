@@ -379,7 +379,7 @@ One checkbox each: a session's work, and a commit that builds and passes on its 
   `Cargo.toml`, `src/source/deckcraft.rs`, `src/source.rs`, `src/source/worker.rs`,
   `tests/it/deckcraft.rs`, `tests/it/main.rs`, `tests/it/view_pager.rs`, `tests/data/`, the docs.
   *Verify:* `cargo test -j 2 --test it deckcraft::`, and `cargo test -j 2 --bin clv deckcraft`.
-- [ ] **A slide's warnings** — `hidden slide`, the clicks of a slide's animations, deckcraft's
+- [x] **A slide's warnings** — `hidden slide`, the clicks of a slide's animations, deckcraft's
   warnings on reading the file with the first page's, and a failed page for a slide whose render
   panicked: the worker's answers to open and draw. *Files:* `src/source/deckcraft.rs`, `tests/it/deckcraft.rs`, `docs/usage.md`.
   *Verify:* `cargo test -j 2 --test it deckcraft::`, and `cargo test -j 2 --bin clv deckcraft`.

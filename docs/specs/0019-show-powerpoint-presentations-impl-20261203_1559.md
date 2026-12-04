@@ -104,3 +104,29 @@ Each test, with what was reverted and how it failed:
 | `every_deckcraft_crate_is_from_the_pinned_commit_and_of_what_it_patches_only_egui_fonts_and_maths_are_built` | `emath` patched to a copy on disk | `emath` wasn't from crates.io |
 | `nothing_but_this_backend_names_deckcraft` | `deckcraft` in a comment of `src/source/zip.rs` | named there |
 | `the_labels_fonts_come_without_fontconfig` (`resvg.rs`) | Blitz's `system-fonts` on; then fontique 0.11 patched to a copy whose `fontconfig-dlopen` leaves `dlopen` off | fontconfig in Blitz's build; then fontconfig linked |
+
+## Task 3: A slide's warnings
+
+- deckcraft's list of the slides that it left out names each by its part (`ppt/slides/slide2.xml`)
+  or its number (`slide 257`). The worker words each: `a slide that deckcraft couldn't read is
+  left out: …`. What deckcraft cut at its limits is already in words.
+- A presentation set to show without animation (`show.without_animation`) has no clicks, as
+  PowerPoint plays none. The spec doesn't say so: it is here, in usage, and in a test.
+- deckcraft refuses a presentation of more than 10,000 slides (`import_report`'s check), and
+  doesn't cut it. Usage's Limits said that it cut it, and now says that it refuses it.
+- The count of clicks runs under its own `catch_unwind`: a panic there costs the warning, not
+  the slide.
+- A file not in the task's list: `docs/architecture.md`, whose item for a presentation now names
+  `slide_warnings` and `panicked`.
+- The words of the warnings are the spec's drafts, `hidden slide` and `3 clicks of animation`
+  (`1 click of animation` for one). The open question stays for the owner.
+
+Each test, with what was reverted and how it failed:
+
+| Test | Reverted | How it failed |
+|---|---|---|
+| `a_hidden_slide_keeps_its_place_and_says_so` | the check of `hidden` | no warning |
+| `a_slides_page_says_how_many_clicks_its_animations_wait_for` | every step counted; then the check of a show without animation | `3 clicks` and a third page's `1 click`; then the clicks said in a show without animation |
+| `what_deckcraft_says_on_reading_comes_with_the_first_page` | the read's warnings put on page 0 | no warning |
+| `a_render_that_panicked_is_told_from_a_white_slide` | the count's rise, as `>=` | a white slide without a panic read as one |
+

@@ -88,8 +88,8 @@ const DRAW: u8 = 4;
 /// The presentation read and held: its slides, their width and height in points, and deckcraft's
 /// warnings on reading it.
 const OPENED: u8 = 1;
-/// A slide drawn: its width and height in pixels, its warnings, then its pixels, premultiplied
-/// RGBA, row by row.
+/// A slide drawn: its width and height in pixels, its warnings (hidden, the clicks of its
+/// animations), then its pixels, premultiplied RGBA, row by row.
 const DRAWN: u8 = 2;
 /// Why not, in words for the reader.
 const REFUSED: u8 = 3;
@@ -261,18 +261,26 @@ impl Session for Held {
 }
 
 /// The presentation in `bytes`, read by the reader that `kind` asks for, and deckcraft's warnings
-/// on reading it; or why not.
+/// on reading it: the slides it left out, then what it cut at its limits. Or why not.
 fn read(kind: u8, bytes: Vec<u8>) -> Result<(Presentation, Vec<String>), String> {
     let read = match kind {
         OPEN_WRAPPED if deckcraft_pptx::is_encrypted(&bytes) => {
             return Err("the presentation is protected with a password, which deckcraft can't decrypt".into());
         }
         OPEN_WRAPPED => return Err("not a presentation: a compound file, named as a package".into()),
-        OPEN_BINARY => deckcraft_ppt::import_checked(&bytes).map_err(|e| e.to_string()),
-        _ => deckcraft_pptx::import_report(&bytes).map(|(presentation, lost, said)| (presentation, [lost, said].concat())).map_err(|e| e.to_string()),
+        OPEN_BINARY => deckcraft_ppt::import_checked(&bytes).map(|(presentation, lost)| (presentation, left_out(lost))).map_err(|e| e.to_string()),
+        _ => deckcraft_pptx::import_report(&bytes)
+            .map(|(presentation, lost, said)| (presentation, [left_out(lost), said].concat()))
+            .map_err(|e| e.to_string()),
     };
     drop(bytes);
     read
+}
+
+/// The slides deckcraft left out, as it names them (a part's name, or a slide's number), in the
+/// reader's words.
+fn left_out(lost: Vec<String>) -> Vec<String> {
+    lost.into_iter().map(|slide| format!("a slide that deckcraft couldn't read is left out: {slide}")).collect()
 }
 
 /// The answer [`OPENED`] for `presentation`, read with `warnings`.
@@ -331,7 +339,11 @@ fn drawn(presentation: &Presentation, now: &Option<DateTime>, asked: Asked) -> (
         return refused("the slide is too large to draw at this size");
     };
     let opts = RenderOpts { scale: f64::from(asked.scale), now: *now, ..RenderOpts::default() };
+    let before = deckcraft_render::panics_caught();
     let image = deckcraft_render::render_slide(presentation, index, &opts);
+    if panicked(before, deckcraft_render::panics_caught(), &image.pixels) {
+        return refused("deckcraft could not draw this slide");
+    }
     let pixels = u64::from(image.width).saturating_mul(u64::from(image.height)).saturating_mul(4);
     if (image.width, image.height) != (w, h) || u64::try_from(image.pixels.len()).ok() != Some(pixels) {
         return refused("deckcraft drew the slide at another size");
@@ -342,9 +354,43 @@ fn drawn(presentation: &Presentation, now: &Option<DateTime>, asked: Asked) -> (
     }
     out.extend_from_slice(&image.width.to_le_bytes());
     out.extend_from_slice(&image.height.to_le_bytes());
-    put_strings(&mut out, &[]);
+    put_strings(&mut out, &slide_warnings(presentation, index));
     out.extend_from_slice(&image.pixels);
     (DRAWN, out)
+}
+
+/// Whether a render panicked: deckcraft counted a panic while it drew (`before`, then `after`), and
+/// gave the image it gives then, all white. A white slide drawn while another panicked would read
+/// as one too, but the worker draws one slide at a time.
+fn panicked(before: u64, after: u64, pixels: &[u8]) -> bool {
+    after > before && pixels.iter().all(|byte| *byte == u8::MAX)
+}
+
+/// What the reader should know of slide `index` of `presentation`: that it is hidden, and how many
+/// clicks its animations wait for.
+fn slide_warnings(presentation: &Presentation, index: usize) -> Vec<String> {
+    let mut warnings = Vec::new();
+    if presentation.slides.get(index).is_some_and(|slide| slide.hidden) {
+        warnings.push("hidden slide".to_string());
+    }
+    // A panic in the count costs the warning, not the slide.
+    match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| clicks(presentation, index))).unwrap_or(0) {
+        0 => {}
+        1 => warnings.push("1 click of animation".to_string()),
+        n => warnings.push(format!("{n} clicks of animation")),
+    }
+    warnings
+}
+
+/// How many steps of the main sequence of slide `index`'s animations wait for a click: not a first
+/// step that starts by itself, nor a sequence that a click on a shape starts. None in a show set to
+/// run without animation.
+fn clicks(presentation: &Presentation, index: usize) -> usize {
+    if presentation.show.without_animation {
+        return 0;
+    }
+    let timeline = deckcraft_anim::ShowState::timeline(presentation, index);
+    (0..timeline.steps()).filter(|step| !timeline.step_is_auto(*step)).count()
 }
 
 /// The answer [`REFUSED`], saying `why`.
@@ -467,6 +513,8 @@ struct Deck {
     slides: usize,
     /// A slide's width and height, in points.
     size: (f32, f32),
+    /// What deckcraft said on reading it, which comes with the first page.
+    warnings: Vec<String>,
     /// Workers killed on it since one last answered for it.
     kills: AtomicU32,
     service: &'static Service,
@@ -479,7 +527,7 @@ impl Deck {
         let (len, hash) = (bytes.len(), hashed(&bytes));
         let answer = service.open(key, kind, bytes)?;
         let mut at = Cursor(&answer);
-        let (slides, width, height, _warnings) =
+        let (slides, width, height, warnings) =
             (|| Some((at.u32()?, at.f64()?, at.f64()?, at.strings()?)))().ok_or_else(|| said(&Died::Malformed, "presentation"))?;
         if !at.0.is_empty() || slides > MAX_SLIDES {
             return Err(said(&Died::Malformed, "presentation"));
@@ -493,7 +541,7 @@ impl Deck {
         };
         // At most MAX_SLIDES, so exact as usize.
         let slides = slides as usize;
-        Ok(Self { key, kind, kept, len, hash, slides, size: (width, height), kills: AtomicU32::new(0), service })
+        Ok(Self { key, kind, kept, len, hash, slides, size: (width, height), warnings, kills: AtomicU32::new(0), service })
     }
 
     /// Its bytes, read again, if they are the bytes it was first read from.
@@ -505,8 +553,18 @@ impl Deck {
         }
     }
 
-    /// Page `request.page` drawn at `request.scale`, or why not.
+    /// Page `request.page` drawn at `request.scale`, or why not: the first with what deckcraft said
+    /// on reading the presentation, before its own warnings.
     fn drawn(&self, request: Request) -> Frame {
+        let mut frame = self.slide(request);
+        if request.page == 0 {
+            frame.warnings.splice(0..0, self.warnings.iter().cloned());
+        }
+        frame
+    }
+
+    /// Page `request.page` drawn at `request.scale`, with its own warnings, or why not.
+    fn slide(&self, request: Request) -> Frame {
         let Some(slide) = u32::try_from(request.page).ok().filter(|_| request.page < self.slides) else {
             return Frame::failed(request, "no such slide".into());
         };
@@ -931,6 +989,18 @@ mod tests {
         let refused = Deck::read(Kind::Wrapped, Kept::Memory(compound.clone()), compound, &SERVICE).err();
         assert_eq!(refused.as_deref(), Some("not a presentation: a compound file, named as a package"));
         SERVICE.end();
+    }
+
+    /// A render that panicked is the white image deckcraft gives then, with its count of panics
+    /// gone up: a failed page. A white slide drawn without a panic, or a panic counted with an image
+    /// that isn't white, is drawn.
+    #[test]
+    fn a_render_that_panicked_is_told_from_a_white_slide() {
+        let (white, inked) = (vec![255; 16], [vec![255; 12], vec![0, 0, 0, 255]].concat());
+        assert!(panicked(4, 5, &white));
+        assert!(!panicked(5, 5, &white));
+        assert!(!panicked(4, 5, &inked));
+        assert!(!panicked(5, 5, &inked));
     }
 
     /// A slide's size in pixels, as deckcraft rounds it, within deckcraft's side and the cap; none

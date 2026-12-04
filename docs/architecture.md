@@ -916,7 +916,11 @@ through its command) and that a key means one setting
   named as a pptx), shared with the link's writer thread (`Link::request_shared`). The worker
   answers the slides, their size, and deckcraft's warnings on reading them (`OPENED`), and holds
   the presentation. A page is a `DRAW`: the slide and the scale, answered with its pixels
-  (`DRAWN`). One `Service` serves every presentation in turn, behind a lock, as Mermaid's does: one
+  (`DRAWN`) and its warnings (`slide_warnings`): the slide hidden, and the clicks of its
+  animations, the steps of deckcraft-anim's timeline that don't start by themselves. A render that
+  panics gives a white image and counts the panic (`deckcraft_render::panics_caught`), so the
+  worker reads the count around each render, and answers a failed page for both (`panicked`).
+  The warnings of the read come first among page 0's (`Deck::drawn`). One `Service` serves every presentation in turn, behind a lock, as Mermaid's does: one
   worker, started on demand, killed by a timer of its own once idle for 10 s (`IDLE`). The service
   knows the key of the presentation its worker holds (`State::held`), a number each `Deck` gets
   when it is read. A request for another presentation, or to a worker that answers `NOT_HELD`,

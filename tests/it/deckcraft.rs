@@ -1,8 +1,8 @@
 //! The presentations' backend, `src/source/deckcraft.rs`: PowerPoint presentations (pptx and its
 //! kin, ppt) shown a slide a page, as deckcraft draws them in a worker process; which files are
 //! presentations; what a hostile one costs; the rule that nothing else names deckcraft; and its pin.
-//! It writes its presentations with deckcraft's own exporter, and gives `view_pager.rs` those it
-//! needs, so that no other test names deckcraft.
+//! It writes its presentations with deckcraft's own exporter. Its tests on a pseudo-terminal are
+//! here too, through `view_pager.rs`'s `Session`, so that no other test names deckcraft.
 #![cfg(all(unix, feature = "slides"))]
 
 use std::io::{Cursor, Read, Write};
@@ -14,7 +14,7 @@ use std::time::{Duration, Instant};
 use ::zip::write::SimpleFileOptions;
 use ::zip::{CompressionMethod, ZipArchive, ZipWriter};
 use deckcraft_model::text::TextBody;
-use deckcraft_model::{LayoutType, Presentation, Shape, ShapeId, Size, Xfrm, defaults};
+use deckcraft_model::{AnimStart, Animation, LayoutType, Presentation, Shape, ShapeId, Size, Xfrm, defaults};
 use serde_json::Value;
 
 use crate::view::{images, names, png_size, text, tmp, view};
@@ -144,6 +144,65 @@ fn a_slides_text_is_drawn() {
     let dark = page.pixels().filter(|p| p.0[..3].iter().all(|c| *c < 96)).count();
     let white = page.pixels().filter(|p| p.0[..3].iter().all(|c| *c > 240)).count();
     assert!(dark > 100 && white > page.pixels().len() / 2, "{dark} dark, {white} white");
+}
+
+/// `presentation`, written by deckcraft to `name` in a directory of the tests' own (`dir`).
+fn exported(dir: &str, name: &str, presentation: &Presentation) -> PathBuf {
+    write(tmp(dir, name), &deckcraft_pptx::export(presentation).unwrap())
+}
+
+/// A hidden slide keeps its place, and its page says so.
+#[test]
+fn a_hidden_slide_keeps_its_place_and_says_so() {
+    let mut p = presentation(&["One".into(), "Two".into(), "Three".into()], 960.0, 540.0);
+    Arc::make_mut(&mut p.slides[1]).hidden = true;
+    let out = view(&exported("slides-hidden", "talk.pptx", &p), &["--protocol", "kitty"]);
+    assert!(out.status.success(), "{}", text(&out.stderr));
+    assert_eq!((images(&out.stdout).len(), text(&out.stderr)), (3, "warning: page 2: hidden slide\n".to_string()));
+}
+
+/// A slide's page says how many clicks its animations wait for: the steps of its main sequence,
+/// not a first one that starts by itself, nor a sequence that a click on a shape starts. A slide
+/// whose animations all start by themselves says nothing, nor does a presentation set to show
+/// without animation.
+#[test]
+fn a_slides_page_says_how_many_clicks_its_animations_wait_for() {
+    let mut p = presentation(&["One".into(), "Two".into(), "Three".into()], 960.0, 540.0);
+    let ids: Vec<ShapeId> = p.slides.iter().map(|s| s.shapes[0].id).collect();
+    let button = ShapeId(p.alloc_id().unwrap());
+    let animation = |shape, start| Animation { shape, start, ..Default::default() };
+    let first = Arc::make_mut(&mut p.slides[0]);
+    first.shapes.push(Shape { id: button, xfrm: Some(Xfrm { x: 10.0, y: 10.0, w: 20.0, h: 20.0, ..Default::default() }), ..Default::default() });
+    first.animations = vec![
+        animation(ids[0], AnimStart::WithPrevious),
+        animation(ids[0], AnimStart::OnClick),
+        animation(ids[0], AnimStart::AfterPrevious),
+        animation(ids[0], AnimStart::OnClick),
+        Animation { trigger: Some(button), ..animation(ids[0], AnimStart::OnClick) },
+    ];
+    Arc::make_mut(&mut p.slides[1]).animations = vec![animation(ids[1], AnimStart::OnClick)];
+    Arc::make_mut(&mut p.slides[2]).animations = vec![animation(ids[2], AnimStart::AfterPrevious)];
+    let out = view(&exported("slides-clicks", "talk.pptx", &p), &["--protocol", "kitty"]);
+    assert!(out.status.success() && images(&out.stdout).len() == 3, "{}", text(&out.stderr));
+    assert_eq!(text(&out.stderr), "warning: page 1: 2 clicks of animation\nwarning: page 2: 1 click of animation\n");
+    // Set to show without animation, it has none.
+    p.show.without_animation = true;
+    let out = view(&exported("slides-clicks", "still.pptx", &p), &["--protocol", "kitty"]);
+    assert!(out.status.success() && out.stderr.is_empty(), "{}", text(&out.stderr));
+}
+
+/// What deckcraft says on reading a presentation comes with its first page, as a page's own
+/// warnings do: here, a slide it can't find. Without the first page, it isn't said.
+#[test]
+fn what_deckcraft_says_on_reading_comes_with_the_first_page() {
+    let parts: Vec<(String, Vec<u8>)> = parts(&deck(3, 960.0, 540.0)).into_iter().filter(|(name, _)| name != "ppt/slides/slide2.xml").collect();
+    let path = write(tmp("slides-said", "talk.pptx"), &zipped(&parts));
+    let out = view(&path, &["--protocol", "kitty"]);
+    let said = text(&out.stderr);
+    assert!(out.status.success() && images(&out.stdout).len() == 2, "{said}");
+    assert_eq!(said, "warning: page 1: a slide that deckcraft couldn't read is left out: ppt/slides/slide2.xml\n");
+    let out = view(&path, &["--protocol", "kitty", "--pages", "2"]);
+    assert!(out.status.success() && out.stderr.is_empty(), "{}", text(&out.stderr));
 }
 
 /// The content type of a package's main part, for each of the names of the first group.

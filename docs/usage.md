@@ -1565,7 +1565,18 @@ A PowerPoint presentation (pptx, pptm, ppsx, ppsm, potx, potm) or a PowerPoint 9
 pps, pot) is shown as [deckcraft](https://github.com/storytold/deckcraft) draws it: a page for each
 slide, in the presentation's order, at the slide's size. deckcraft draws each slide at rest, as
 PowerPoint's editor shows it: every shape in its place, and no animation run. A date field shows
-today's date. A hidden slide keeps its place among the pages.
+today's date.
+
+A page says what the reader should know of its slide, as a warning:
+
+- `hidden slide`: the slide is hidden in the slide show. It keeps its place among the pages.
+- `3 clicks of animation`: the steps of the slide's animations that wait for a click. A first
+  step that starts by itself isn't a click, nor is an animation that a click on a shape starts.
+  A presentation set to show without animation has none.
+
+What deckcraft says on reading the presentation comes with the first page: a slide that it
+couldn't read, and left out, and what it cut at its limits. A slide that deckcraft can't draw is
+a failed page that says so: `deckcraft could not draw this slide`.
 
 deckcraft reads less of a PowerPoint 97-2003 presentation: its text, shapes, pictures and hidden
 slides, but no links, no animations, and no tables or charts of their own kind.
@@ -1773,7 +1784,7 @@ limit, it does as the last column says. How large a page is drawn is under
 | A sheet's XML, as gridcraft reads it | a million elements (about 37,000 rows of twelve columns) | the sheet is cut short, with a warning |
 | A workbook's pages, as gridcraft prints them | 2,000, down a sheet's rows before across its columns | a very wide sheet loses its right-hand pages |
 | A [presentation](#presentations)'s file | 512 MiB | refused |
-| A presentation, as deckcraft reads it | 10,000 slides; 20,000 shapes on a slide; a part of 512 MiB unpacked, or of 96 MiB of XML; 2 GiB unpacked in all | deckcraft leaves out what is past them: the slides after the 10,000th, a slide's shapes after the 20,000th, and a part past its cap. A slide whose part it leaves out is left out |
+| A presentation, as deckcraft reads it | 10,000 slides; 20,000 shapes on a slide; a part of 512 MiB unpacked, or of 96 MiB of XML; 2 GiB unpacked in all | past 10,000 slides, refused. Past the others, deckcraft leaves out a slide's shapes after the 20,000th, and a part past its cap. A slide whose part it leaves out is left out, and the first page says so |
 | The process that reads presentations and draws their slides: its CPU time on each thing asked, and its memory | 5 s, or three times that on the clock; 2 GiB, the file included | the process is killed. Reading a presentation, it is refused: `deckcraft took too much memory on this presentation`. Drawing a slide, that page fails, saying why, and the next slide starts another |
 | The presentations' processes killed in a row on one presentation | 3 | the presentation's other pages fail at once, saying so |
 | A PDF whose text is [searched](#searching-a-documents-text) | 512 MiB | its text isn't read, and `/` says so |
