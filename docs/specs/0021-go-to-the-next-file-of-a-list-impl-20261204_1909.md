@@ -79,3 +79,31 @@ then the forms there were.
 the status line; the second also with the copy in `replace_with` taken out.
 
 **Gates:** pass. **Manual check left for the owner** (Task 2's *Verify*, in kitty).
+
+## Task 3: No blank screen between files
+
+**Not measured first.** The Open question asks to measure the blank in kitty before the task. That
+needs a visible kitty and someone to look at it, which this session doesn't have. So the task is
+done, not dropped, and the measurement is left for the owner's manual check: if no blank shows with
+the code reverted, the change can come out.
+
+**Wider than `L`.** The deferral is in `Pager::let_go`, which every level that goes passes through:
+`L` and `H`, Esc, a relayout and `r` (`Pager::replace_with`), and a list made again. So a relayout
+no longer blanks either, which `Pager::relayout`'s doc and the manual already said ("the old pages
+on screen until the new ones are ready"). One place is simpler than a flag for `L` alone.
+
+- `let_go` deletes at once the left level's pages that aren't placed. Those placed stay in `sent`
+  and `placed`, and the level goes into `Pager::left`.
+- `draw` already waits for a ready screen while `placed` isn't empty. The draw that places then
+  calls `Pager::drop_left`, which deletes them in that draw's synchronized output.
+- `Pager::missing` drops a page of a level left without asking for it again, or counting a resend.
+  `Pager::receive` needed nothing: `let_go` clears `wanted`, so no render of a level gone is taken.
+- A draw for a new window or a rerender deletes all of `sent`, these too, and clears `left`. `Drop`
+  deletes all of `sent`, so none is left in the terminal at the end.
+
+**Tests seen failing:** `next_file_keeps_the_left_files_pages_on_screen_until_the_next_ones_are_placed`,
+with `let_go` deleting the placed pages at once again. The rest of the suite passed with the change,
+the tmux tests among them.
+
+**Gates:** pass. **Manual check left for the owner** (Task 3's *Verify*, in kitty), with the
+measurement above.

@@ -356,7 +356,7 @@ One checkbox each: a session's work, and a commit that builds and passes on its 
   *Verify:* `cargo test -j 2 --bin clv file_place`, `cargo test -j 2 --test it`. Manual: in kitty,
   on the directory above, Enter on `b.pdf`: `page 1/3 · file 2/4`. Narrow the window: the file's
   place goes before the zoom does.
-- [ ] **No blank screen between files** — the left file's pages stay placed until the next file's
+- [x] **No blank screen between files** — the left file's pages stay placed until the next file's
   first screen is ready, and go in the draw that places it. Measure first (Open questions).
   *Files:* `src/view/pager.rs`, `tests/it/view_pager.rs`, `docs/architecture.md`. *Verify:*
   `cargo test -j 2 --test it next_file_keeps`: after `L`, the output deletes none of the left

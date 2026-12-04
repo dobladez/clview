@@ -180,6 +180,7 @@ pub(super) fn run(
         reading: None,
         going_into: None,
         to_file: None,
+        left: Vec::new(),
         levels: 1,
         later: Vec::new(),
         output: terminal.output,
@@ -2339,6 +2340,9 @@ struct Pager<'a> {
     /// The list's next file or its previous one, from a file opened from the list, waited for until
     /// it is opened, over the file on screen ([`Pager::file_on`]).
     to_file: Option<ToFile>,
+    /// The levels gone whose pages are still placed on screen: they stay there until the first draw
+    /// that places what took their place, which takes them from the terminal ([`Pager::let_go`]).
+    left: Vec<u64>,
     /// Levels made so far, for their ids.
     levels: u64,
     /// What the reader should know once the screen is back.
@@ -2573,6 +2577,7 @@ impl Pager<'_> {
             self.failed.clear();
             self.placed.clear();
             self.on_glass.clear();
+            self.left.clear();
             self.size = Some(size);
         }
         let grid = self.grid(Area { cols: max_cols, rows: area_rows, cell, max_rows });
@@ -2695,6 +2700,7 @@ impl Pager<'_> {
             self.help(&mut out, size);
         } else if ready || self.placed.is_empty() || self.level.nav.list {
             self.place(&mut out, size, area_rows, grid);
+            self.drop_left(&mut out);
         }
         let labels_sent = self.draw_labels(&mut out, cell, size.cols, area_rows);
         cursor(&mut out, size.rows.saturating_sub(1), 0);
@@ -3517,21 +3523,38 @@ impl Pager<'_> {
     }
 
     /// The level `gone` is no more: a copy still rendering on its pool stops, and says so, and its
-    /// pages go from the terminal.
+    /// pages go from the terminal. Those placed on screen stay until the first draw that places
+    /// what took its place ([`Pager::drop_left`]): until the next file's first screen is ready, the
+    /// screen shows the file left, never a blank.
     fn let_go(&mut self, gone: u64) -> Result<(), String> {
         if let Some(said) = self.copier.left(gone) {
             self.level.nav.message = Some(said);
         }
+        let placed = |s: &Sent| self.placed.iter().any(|(id, _)| *id == s.id);
+        let deleted: Vec<u32> = self.sent.iter().filter(|s| s.view.level == gone && !placed(s)).map(|s| s.id).collect();
         let mut out = Vec::new();
-        for sent in self.sent.iter().filter(|s| s.view.level == gone) {
-            delete(&mut out, sent.id, self.output);
+        for id in &deleted {
+            delete(&mut out, *id, self.output);
         }
-        let deleted: Vec<u32> = self.sent.iter().filter(|s| s.view.level == gone).map(|s| s.id).collect();
-        self.sent.retain(|s| s.view.level != gone);
-        self.placed.retain(|(id, _)| !deleted.contains(id));
+        self.sent.retain(|s| !deleted.contains(&s.id));
+        if self.sent.iter().any(|s| s.view.level == gone) {
+            self.left.push(gone);
+        }
         self.wanted.clear();
         self.wrote(0);
         self.tty.write_all(&out)
+    }
+
+    /// The pages of the levels gone ([`Pager::left`]) go from the terminal, in the draw that has just
+    /// placed what took their place over them.
+    fn drop_left(&mut self, out: &mut Vec<u8>) {
+        let left = std::mem::take(&mut self.left);
+        let gone: Vec<u32> = self.sent.iter().filter(|s| left.contains(&s.view.level)).map(|s| s.id).collect();
+        for id in &gone {
+            delete(out, *id, self.output);
+        }
+        self.sent.retain(|s| !gone.contains(&s.id));
+        self.placed.retain(|(id, _)| !gone.contains(id));
     }
 
     /// Lay the document on screen out again when a relayout setting it has is wanted at another value
@@ -4218,6 +4241,13 @@ impl Pager<'_> {
             return true;
         }
         if !self.sent.iter().any(|s| s.id == id) {
+            return false;
+        }
+        // A page of a level gone, still on screen until the next one's are placed: nobody asks for
+        // it again.
+        if self.sent.iter().any(|s| s.id == id && self.left.contains(&s.view.level)) {
+            self.sent.retain(|s| s.id != id);
+            self.placed.retain(|(placed, _)| *placed != id);
             return false;
         }
         if self.resends >= MAX_RESENDS {

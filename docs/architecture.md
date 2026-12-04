@@ -1067,7 +1067,7 @@ a zipper and a plate saying its kind for an archive, the letters drawn as stroke
 here has a font, none for a directory) for a container, each part with a name for its
 errors. The pager shows one level at a time (`pager.rs`'s `Level`): a list, or a file's pages opened
 from it, each with its own source and pool; going back drops the level and its images in the
-terminal, and the list's are still there.
+terminal (those on screen once the list is placed over them), and the list's are still there.
 
 `next-file` and `previous-file` (`L`, `H`) go through those levels too: no new kind of level is
 made. `Pager::enter` gives a file opened from a list the tile it came from (`Nav::in_list`), and
@@ -1080,6 +1080,16 @@ is open goes in at once (`Pager::go_into_file`): `Pager::back`, the tile chosen 
 `ToFile`), polled each `POLL` by `Pager::file_on` over the file on screen. The run loop takes only
 `quit`, `back` and `leave` meanwhile, as it does while a folder is read. The list's `Nav::at`
 changes only when a file goes in, so a wait stopped leaves the list as it was.
+
+A level left never blanks the screen. `Pager::let_go` deletes at once only the left level's pages
+that are not placed. It keeps those on screen in `Pager::sent` and `Pager::placed`, and notes the
+level in `Pager::left`. `draw` places nothing until the next level's screen is ready, because
+`placed` isn't empty. The draw that places it then deletes the left level's pages
+(`Pager::drop_left`), in the same synchronized output. So after `L`, the file left stays until the
+next file's first screen is ready. The same holds for Esc, a relayout and `r`. The pages kept
+count against the budget, and `make_room` may evict them meanwhile. A late answer that one of them
+is missing asks for nothing again (`Pager::missing`), and `Pager::receive` takes no render for a
+level gone, since its requests were dropped with it.
 
 A container is listed when it is gone into, by the `Opener` `mod.rs` hands the pager, without
 stopping the pager: first `Container::ready`, for a container that has to read itself before it
@@ -1176,8 +1186,8 @@ count never depends on how the importer splits what a document wrote, entities a
 returns among it, only on those two lines each being a paragraph
 (`a_block_shown_as_code_is_known_whole_however_its_lines_end`). The old level
 goes as one gone back from does (`Pager::let_go`, which `back` shares): a copy still rendering on its
-pool stops and says so (`clip::Copier::left`), its pages sent are deleted by its id, its renders
-wanted dropped. A failure keeps the old level, says why through `printable`, once, puts the shared value
+pool stops and says so (`clip::Copier::left`), its pages sent are deleted by its id once the new
+level's are placed, its renders wanted dropped. A failure keeps the old level, says why through `printable`, once, puts the shared value
 back to the document's `laid_at` (`Pager::put_back`), so the next step starts from what is on screen,
 and remembers the pair that failed (`Relayout::fail`): it isn't asked for again (`Relayout::refused`)
 until the values or the room change, or `r` (`Relayout::retry`), and leaving the level forgets it, so a

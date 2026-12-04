@@ -4315,6 +4315,53 @@ fn file_place_is_said_after_the_page_and_kept_through_a_reload() {
     std::fs::remove_dir_all(dir.parent().unwrap()).unwrap();
 }
 
+/// After `L`, the file left stays on screen until the next file's first screen is placed: none of
+/// its images is deleted or hidden before then, and each goes in the draw that places the next file.
+#[test]
+fn next_file_keeps_the_left_files_pages_on_screen_until_the_next_ones_are_placed() {
+    if !pty_works() {
+        return;
+    }
+    let dir = crate::view::tmp("next-file-keeps", "list");
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("a.pdf"), crate::fixtures::letter("First", 1)).unwrap();
+    std::fs::write(dir.join("b.pdf"), crate::fixtures::letter("Second", 2)).unwrap();
+    // PNGs in the stream, so every image is sent, placed and deleted in the output.
+    let mut view = Session::start(&dir, &["--protocol", "kitty", "--compression", "fast"], 100, 60);
+    view.wait_until("the list", |t| drawn(t, "1/2 · 2 per row"));
+    view.press("\r");
+    view.wait_until("a, whole", |t| last_bar(t).contains(" page 1/1 · file 1/2 · ") && !last_bar(t).contains('…'));
+    let ids = |text: &str, key: &str| -> Vec<String> {
+        text.match_indices(key).map(|(at, _)| text[at + key.len()..].chars().take_while(char::is_ascii_digit).collect()).collect()
+    };
+    let text = view.text();
+    let left = ids(last_draw(&text), "a=p,q=1,i=");
+    assert!(!left.is_empty(), "a placed: {:?}", last_draw(&text));
+    let from = text.len();
+    view.press("L");
+    view.wait_until("b, whole", |t| last_bar(t).contains(" page 1/2 · file 2/2 · ") && !last_bar(t).contains('…'));
+    let text = view.text();
+    let after = &text[from..];
+    let first = after
+        .match_indices("a=p,q=1,i=")
+        .find(|(at, key)| !left.iter().any(|id| after[at + key.len()..].starts_with(&format!("{id},"))))
+        .map(|(at, _)| at)
+        .expect("b placed");
+    for id in &left {
+        for gone in [format!("a=d,d=I,q=2,i={id}\x1b"), format!("a=d,d=i,q=2,i={id},")] {
+            assert!(!after[..first].contains(&gone), "{gone:?} before b's first placement: {:?}", &after[..first]);
+        }
+        let deleted = after.find(&format!("a=d,d=I,q=2,i={id}\x1b")).expect("a's page deleted");
+        let drawn = after[..first].rfind("\x1b[?2026h").unwrap();
+        let end = drawn + after[drawn..].find("\x1b[?2026l").unwrap();
+        assert!(deleted < end, "a's page deleted in the draw that places b");
+    }
+    view.press("q");
+    assert!(view.finish().success());
+    std::fs::remove_dir_all(dir.parent().unwrap()).unwrap();
+}
+
 /// `L` and `H` pass over a list's files that did not open, and say so: the last of them, and how
 /// many. They wait for a file still opening over the file on screen, saying so, and pass over it too
 /// if it does not open. When those run to the end of the list, the reader stays.
