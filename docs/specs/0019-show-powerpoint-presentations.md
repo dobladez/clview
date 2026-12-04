@@ -107,8 +107,9 @@ spreadsheet backends claim it by a name ([Backends](../architecture.md#backends)
   text in groups, and the text that the slide's layout and master put on it (a footer, a slide
   number). The text of hidden slides is searched too.
 - The text of a chart is not searched: `place_slide_with` does not place charts.
-- A chunk is one paragraph that `place_slide_with` places, in the order of the slides, then in the
-  order of placement. `chunks_on(page)` is a range of chunks that does not break.
+- A chunk is the text of one slide, as a PDF's chunk is a page's: the paragraphs that
+  `place_slide_with` places, in the order of placement, a line each. `chunks_on(page)` is that
+  slide's chunk. A match can run from one paragraph into the next, as on a PDF's page.
 - Positions in a text body are characters (Unicode scalar values), as `TextLayout` counts them.
 - The rectangles of a match come from `TextLayout::selection_rects`, moved onto the slide by the
   `PlacedText`'s transform. clv takes the bounds of each, square to the page, and clips them to the
@@ -118,9 +119,8 @@ spreadsheet backends claim it by a name ([Backends](../architecture.md#backends)
 - clv tints a match into the slide's pixels, as on the page of a PDF or a document
   ([Searching a document's text](../usage.md#searching-a-documents-text)).
 - The tests search text that wraps, text that turns, text in a group, and text in a table.
-- The worker places every slide's text when the presentation opens by itself, and gives the number
-  of paragraphs of each slide. When that work takes the worker past a cap, the presentation still
-  opens: `/` then says that its text could not be read, and why.
+- A slide whose text takes the worker past a cap costs the search that slide, as a PDF's page
+  does.
 
 ### Links
 
@@ -149,13 +149,13 @@ These apply to the first group of formats alone.
 - In a list, the backend defers a presentation (`Backend::deferred`). Its tile is its first slide,
   through the same source as when it is opened by itself, even when that slide is hidden. A
   presentation that fails keeps its tile, as ADR-0019 says. A tile asks for no placement of text.
-- The presentations of a list share the workers: each tile's presentation is read by a worker in
-  its turn.
+- The presentations of a list share the worker: it reads each tile's presentation in turn.
 
 ### What a presentation can cost
 
-- clv reads at most a cap of bytes from a presentation, through `Input::at_most`, before it holds
-  the file in memory. Thus a pipe and the file of an archive are bounded too.
+- clv reads at most 512 MiB from a presentation, through `Input::at_most`, before it holds the
+  file in memory. Thus a pipe and the file of an archive are bounded too. A larger file is
+  refused, and the message names the cap.
 - A hostile presentation costs that presentation, never the viewer. Its cost cannot be bounded
   before it is spent: a slide of 23 KiB costs 173 MiB of heap to read, a table of 116 KiB costs
   2 GiB, and drawing text costs more than its length does
@@ -166,7 +166,7 @@ These apply to the first group of formats alone.
   readers or renderer.
 - The worker's heap has a cap, past which it aborts, and each request has a cap on its CPU time,
   past which the kernel stops it. ADR-0047 sets the caps, with margin above the costliest real
-  presentations measured: a read of 421 ms and 95 MiB, and a slide drawn in 891 ms with 683 MiB.
+  presentations measured: a read of 150 ms and 95 MiB, and a slide drawn in 678 ms with 683 MiB.
 - A worker killed costs the request that it was doing: the presentation, if it was being read; the
   page, if a slide was being drawn; the text of the search, or a page's links. After a few workers
   killed in a row on one presentation, the rest of its requests fail at once, with why.
@@ -177,12 +177,16 @@ These apply to the first group of formats alone.
 ### The pin
 
 - Every deckcraft crate comes from one `rev` of `storytold/deckcraft`.
-- deckcraft builds its own fork of `epaint_default_fonts`. clv builds `epaint_default_fonts`
-  0.37.0 from crates.io instead. The fork holds the same font files, and its code differs only for
-  wasm.
+- deckcraft builds its own fork of `epaint_default_fonts`, `emath` and `ecolor`. clv builds all
+  three from crates.io at 0.37.0 instead. The fork of `epaint_default_fonts` holds the same font
+  files, and its code differs only for wasm. The code of `emath` and `ecolor` is the same as
+  crates.io's, byte for byte.
+- craft-libs asks for ICU `~2.3`, so clv's `icu_locale_core` and `icu_provider` move down from
+  2.4.0 to 2.3.0 and 2.3.1. Blitz asks for `^2.3`. They move back once craft-libs moves past
+  `~2.3`.
 - `tests/it/deckcraft.rs` checks the graph that clv resolves, as `tests/it/wordcraft.rs` does:
   - every deckcraft crate at the same `rev`;
-  - `epaint_default_fonts` from crates.io at 0.37.0;
+  - `epaint_default_fonts`, `emath` and `ecolor` from crates.io at 0.37.0;
   - no other crate that deckcraft patches;
   - no other file that names deckcraft.
 
@@ -218,21 +222,23 @@ wide, places its text and links, and counts its clicks. It times each part and c
 ADR-0047 gives the commands and the numbers.
 
 - 148 real presentations (102 `.ppt`, 45 `.pptx`, one `.pot`; 4,035 slides; files up to 23 MB):
-  a read takes at most 421 ms and 95 MiB, and a median of 4 ms. The costliest slide takes 891 ms
-  and 683 MiB to draw, and the median slide 90 ms. Text placement takes at most 146 ms a slide,
-  and the count of animations at most 27 ms. None panicked.
+  a read takes at most 150 ms and 95 MiB, and a median of 3 ms. The costliest slide takes 678 ms
+  and 683 MiB to draw. Text placement takes at most 29 ms a slide, and 601 ms for every slide of
+  the costliest presentation. The count of animations takes at most 0.1 ms. None panicked. On a
+  machine under a load of 50, the costliest read took 421 ms and the costliest slide 891 ms.
 - Hostile presentations, each a few KiB to 1 MiB:
 
   | What | Cost |
   |---|---|
   | One slide of 20,000 empty shapes (23 KiB) | read: 173 MiB |
-  | Five slides of 20,000 text boxes (859 KiB) | read: 1.3 s and 1.57 GiB |
-  | A table of 300 × 300 cells (116 KiB) | read: 2.6 s and 2.0 GiB; draw: 2.6 s; place: 3.7 s and 811 MiB |
+  | Five slides of 20,000 text boxes (859 KiB) | read: 1.06 s and 1.57 GiB |
+  | A table of 300 × 300 cells (116 KiB) | read: 0.6 s and 2.0 GiB; draw: 1.4 s; place: 2.4 s and 811 MiB |
   | Four slides of 90 MiB of spaces each (384 KiB) | read: 873 MiB |
-  | One paragraph of 1 MiB (28 KiB) | draw: 6.1 s and 421 MiB; place: 3.2 s and 401 MiB. 256 KiB: 0.45 s |
-  | 50 shapes with the widest glow, shadow and soft edge (23 KiB) | draw: 2.4 s and 481 MiB |
-  | A picture 11,585 pixels square (27 KiB) | draw: 0.4 s and 896 MiB |
-  | 10,000 slides (8.6 MiB) | read: 432 ms and 209 MiB |
+  | One paragraph of 1 MiB (28 KiB) | draw: 2.1 s and 421 MiB; place: 1.9 s and 401 MiB. 256 KiB: 0.3 s |
+  | 50 shapes with the widest glow, shadow and soft edge (23 KiB) | draw: 0.9 s and 481 MiB |
+  | A picture 11,585 pixels square (27 KiB) | draw: 0.3 s and 896 MiB |
+  | 10,000 slides (8.4 MiB) | read: 287 ms and 209 MiB |
+  | 256 MiB of video, stored | read: 513 MiB over the file's bytes; 0.7 MiB held after |
   | Groups nested 500 deep; XML cut short or never closed | the slide is left out |
 
   deckcraft allows 20,000 shapes a slide, 10,000 slides, 96 MiB of XML a part and 2 GiB in all,
@@ -250,34 +256,39 @@ ADR-0047 gives the commands and the numbers.
   `mermaid.rs` are both sides of theirs.
   - `Kind::of(path, head)`, as `gridcraft.rs` reads the kind of a workbook, with `head.rs`'s
     `Names`, `ZIP` and `COMPOUND`.
-  - The worker, `clv --worker slides`. Its session holds one presentation, read, under the
-    presentation's key: a hash of the file's bytes, with their length. It answers requests one at a
-    time, each a kind of request that names the presentation by its key:
-    - open: the key and the file's bytes, given once (`Link::request_shared`). It reads them, and
-      answers the number of slides, their size in points, and deckcraft's reading warnings, or
-      why it refused them.
+  - The worker, `clv --worker slides`. Its session holds one presentation, the one it read last.
+    The viewer gives each presentation that it opens a key, a number, which a later layout of the
+    same file keeps. The service knows the key of the presentation that its worker holds, so a
+    request names no presentation. The worker answers requests one at a time, each of a kind:
+    - open: the file's bytes, given once (`Link::request_shared`), in a kind for a package, for a
+      97-2003 file, or for a compound file named as a package. It reads them, and answers the
+      number of slides, their size in points, and deckcraft's reading warnings, or why it refused
+      them.
     - draw: a slide at a scale. It answers the pixels (premultiplied RGBA), and the page's
       warnings: the hidden slide, the clicks of animation, and a render that panicked.
-    - count: each slide's number of paragraphs, placed.
-    - text: a slide's paragraphs. Rectangles: where a range of a paragraph is on its slide.
+    - text: a slide's paragraphs, a line each. Rectangles: where a range of that text is on its
+      slide.
     - links: a slide's links, with where each goes.
-    - A presentation that the worker doesn't hold gets the answer that it isn't held. Then the
-      viewer gives it the bytes again, and asks again.
+    - A worker that holds no presentation answers that it holds none. Then the viewer gives it
+      the bytes again, and asks again.
   - The worker draws and places with the same `RenderOpts`, with one date for each presentation
     read, so that a date field says the same in the page and in its text.
-  - The viewer's side: a service, as `mermaid.rs` has. A few workers serve every presentation in
-    turn, within `MAX_WORKERS`. Each holds the presentation it read last. A request goes to the
-    worker that holds its presentation, else to a free one, which reads it. A worker is killed
-    once idle, and started again when it is wanted. Workers killed in a row are counted for each
-    presentation: past a few, its requests fail at once, with why.
+  - The viewer's side: a service, as `mermaid.rs` has. One worker serves every presentation in
+    turn, and holds the presentation it read last. A request for another presentation gives the
+    worker that presentation's bytes first. The worker is killed once idle for 10 s, and started
+    again when it is wanted. Workers killed in a row are counted for each presentation: past
+    three, its requests fail at once, with why.
   - The source: the number of slides, their size, the reading warnings, the key, and where the
     bytes are, within the cap: on disk, in memory for a pipe, or in the archive that holds the
     file, as `org.rs` keeps them (`Kept`). It reads them again when a worker needs the
-    presentation again. Bytes that no longer hash to the key fail the request: the file changed.
+    presentation again. Bytes whose hash is not the one first read fail the request: the file
+    changed.
   - `pool`: `source/threads.rs` with one thread, whose render asks the service to draw.
-  - `deferred`; `open_tile` opens without the count, and `Source::tile` says so.
-  - `texts`: the count, asked when the presentation opens by itself, sets the chunks. The text and
-    the rectangles are asked on a thread of their own (`source/texts.rs`'s `Queue`).
+  - `deferred`: a presentation in a list opens when its tile is wanted, and its tile is the first
+    page of the same source. It needs no `Backend::open_tile`, since the worker reads the
+    presentation whole either way.
+  - `texts`: a chunk for each slide. The text and the rectangles are asked on a thread of their
+    own (`source/texts.rs`'s `Queue`).
   - `links`: asked on a thread of their own (`Queue::serve`).
 - `src/source.rs`: the backend's line in `BACKENDS`, before the Word backend, its worker's line in
   `WORKERS`, and the `slides` feature in the `cfg` of what it uses (`head`, `texts`, the
@@ -285,12 +296,13 @@ ADR-0047 gives the commands and the numbers.
   `slides` feature in its `cfg_attr`.
 - `tests/it/deckcraft.rs` (new), and its line in `tests/it/main.rs`: presentations through the
   viewer, the hostile ones that take the worker past a cap, the pin, and the files that name
-  deckcraft. It writes its presentations with `deckcraft_pptx::export`, from a dev-dependency. It
-  gives `tests/it/view_pager.rs` the presentations that it needs, so that only this file names
-  deckcraft among the tests.
-- `tests/it/view_pager.rs`: `/` and `f` on a presentation, on a pseudo-terminal; the worker seen
-  with `ps`, started when a slide is wanted and gone once idle.
-- `tests/data/`: one `.ppt`, and its line in the folder's README.
+  deckcraft. It writes its presentations with `deckcraft_pptx::export`. Its tests on a
+  pseudo-terminal are here too, so that only this file names deckcraft among the tests: `/` and
+  `f` on a presentation, and the worker seen with `ps`, started when a slide is wanted and gone
+  once idle.
+- `tests/it/view_pager.rs`: `Session::pid`, for the tests that look for the worker with `ps`.
+- `tests/data/`: deckcraft's `old-talk.pps`, and its line in the folder's README. The tests copy
+  it under each name of the 97-2003 group that they need.
 - The docs, at `Done`: usage (a Presentations section, its row in the table of formats, and its
   limits), architecture (its row in the table of backends, with the new order, its item in "How
   each opens", and its worker), `CONTRIBUTING.md` (the pin, the rule "A backend's library is its
@@ -316,43 +328,36 @@ ADR-0047 gives the commands and the numbers.
 - Everything deckcraft does runs in the worker, and clv's own process never calls it: the read,
   the drawing, the placement and the count of animations. The owner decided this on 2026-12-03,
   from the measurements: none of these costs can be bounded before it is spent.
-- The caps: ADR-0047 sets them, with margin above the costliest real presentations measured (a
-  read of 421 ms and 95 MiB; a slide of 891 ms and 683 MiB). As a start: the file at most
-  128 MiB, the worker's heap 2 GiB, and 5 s of CPU time for each request.
-- One presentation in each worker, under its key. A later layout of the same file (Spec-0020's
+- The caps, which ADR-0047 sets: the file at most 512 MiB, the worker's heap 2 GiB, and 5 s of
+  CPU time for each request. One worker for every presentation, killed once idle for 10 s.
+- One presentation in the worker, under its key. A later layout of the same file (Spec-0020's
   settings) has the same key, so the worker that holds it answers without a read.
 - The kinds of request are open: a later spec adds its own (Spec-0020: a slide drawn at a step of
   its animations, and a slide's notes), and the kinds here keep their meaning. The worker answers a
   kind it doesn't take as `worker.rs` does: it failed.
-- The search's chunks are known when the presentation opens by itself, since `Source::texts` is
-  asked on the pager's thread. Placing every slide costs a real presentation little: at most
-  146 ms for its costliest slide.
+- A chunk of the search is a slide's text, so the chunks are known when the presentation opens,
+  and the worker counts nothing for them. A paragraph a chunk needs every slide placed when the
+  presentation opens: 601 ms for the costliest real presentation (ADR-0047).
 - A failed render is read from the counter and an image that is all white, in the worker. A
   fallible render in deckcraft (a `try_render_slide`) would be better. That is for deckcraft to
   add, and the backend can move to it at a later pin.
-- LibreOffice makes the `.ppt` fixture once (`soffice --headless --convert-to ppt`), from a
-  `.pptx` that a test writes. deckcraft writes no `.ppt`. The folder's README says how. Only a new
-  fixture needs LibreOffice.
+- The `.ppt` fixture is deckcraft's `crates/ppt/tests/fixtures/old-talk.pps` (CC0-1.0, one slide
+  built from records by deckcraft's tests), not a file that LibreOffice converts: LibreOffice
+  isn't installed where this is built. The folder's README gives its commit, its license and how
+  deckcraft built it. No test reads a `.ppt` of several slides. The owner decided this on
+  2026-12-03.
 
 ## Open questions
 
 🔴 blocks it · 🟡 to keep in mind.
 
 - 🟡 **The words of the warnings.** `hidden slide` and `3 clicks of animation` are drafts.
-- 🟡 **The `.ppt` fixture.** LibreOffice isn't installed where this is built. The owner chooses:
-  install it, or take deckcraft's own `.pps` fixture (CC0, one slide).
-- 🟡 **What deckcraft brings from crates.io.** craft-libs' `craft` brings `emath` and `ecolor`
-  0.37.0, which deckcraft's workspace patches to its egui fork, as it patches
-  `epaint_default_fonts`. Their code is the same as crates.io's. The owner says whether the pin's
-  test accepts them as it accepts `epaint_default_fonts`.
-- 🟡 **ICU moves down.** craft-libs asks for ICU `~2.3`, so `icu_locale_core` and `icu_provider` go
-  from 2.4.0 to 2.3.0 and 2.3.1 in `Cargo.lock`. Blitz asks for `^2.3`. The owner says yes or no.
 
 ## Tasks
 
 One checkbox each: a session's work, and a commit that builds and passes on its own.
 
-- [ ] **Measure deckcraft, and its ADR** — `docs/adr/0047-measure/`, a crate of its own with
+- [x] **Measure deckcraft, and its ADR** — `docs/adr/0047-measure/`, a crate of its own with
   deckcraft at the pin. It writes hostile presentations (a zip bomb, 10,000 slides, groups nested
   deep, a picture that decodes very large, broken XML). It reads, renders, places and counts the
   animations of those and of real ones, and it times each part and counts its heap. What the
@@ -373,24 +378,21 @@ One checkbox each: a session's work, and a commit that builds and passes on its 
   backends and the worker, `CONTRIBUTING.md`'s pin, rule and Tests, README, CHANGELOG. *Files:*
   `Cargo.toml`, `src/source/deckcraft.rs`, `src/source.rs`, `src/source/worker.rs`,
   `tests/it/deckcraft.rs`, `tests/it/main.rs`, `tests/it/view_pager.rs`, `tests/data/`, the docs.
-  *Verify:* `cargo test -j 2 --test it deckcraft::`, `cargo test -j 2 --test it view_pager::slides_`,
-  and `cargo test -j 2 --bin clv deckcraft`.
+  *Verify:* `cargo test -j 2 --test it deckcraft::`, and `cargo test -j 2 --bin clv deckcraft`.
 - [ ] **A slide's warnings** — `hidden slide`, the clicks of a slide's animations, deckcraft's
   warnings on reading the file with the first page's, and a failed page for a slide whose render
   panicked: the worker's answers to open and draw. *Files:* `src/source/deckcraft.rs`, `tests/it/deckcraft.rs`, `docs/usage.md`.
   *Verify:* `cargo test -j 2 --test it deckcraft::`, and `cargo test -j 2 --bin clv deckcraft`.
-- [ ] **Search a presentation's text** — `Texts` from `place_slide_with`, in the worker: the count
-  of each slide's paragraphs when the presentation opens, a paragraph a chunk, a match's rectangles
-  from `selection_rects` moved onto the slide, the match tinted. Text that wraps, that turns, in a
-  group and in a table. A count past the worker's caps leaves the presentation open, without its
-  text. *Files:* `src/source/deckcraft.rs`,
-  `tests/it/deckcraft.rs`, `tests/it/view_pager.rs`, the docs. *Verify:*
-  `cargo test -j 2 --test it view_pager::slides_`, and `cargo test -j 2 --bin clv deckcraft`.
+- [ ] **Search a presentation's text** — `Texts` from `place_slide_with`, in the worker: a slide's
+  text a chunk, a match's rectangles from `selection_rects` moved onto the slide, the match tinted.
+  Text that wraps, that turns, in a group and in a table. A slide past the worker's caps costs the
+  search that slide. *Files:* `src/source/deckcraft.rs`,
+  `tests/it/deckcraft.rs`, the docs. *Verify:*
+  `cargo test -j 2 --test it deckcraft::`, and `cargo test -j 2 --bin clv deckcraft`.
 - [ ] **Follow a presentation's links** — `Links` from `place_slide_with`, in the worker: the boxes
   of a hyperlink that wraps joined, a shape's action, and each target as Links says. *Files:*
-  `src/source/deckcraft.rs`, `tests/it/deckcraft.rs`, `tests/it/view_pager.rs`, the docs.
-  *Verify:* `cargo test -j 2 --test it view_pager::slides_`, and
-  `cargo test -j 2 --bin clv deckcraft`.
+  `src/source/deckcraft.rs`, `tests/it/deckcraft.rs`, the docs.
+  *Verify:* `cargo test -j 2 --test it deckcraft::`, and `cargo test -j 2 --bin clv deckcraft`.
 
 ## Done
 
@@ -413,3 +415,15 @@ One checkbox each: a session's work, and a commit that builds and passes on its 
   search and lists, the Approach and the Tasks rewritten for it. The questions of the binary's cost
   (6.12 MB) and of a worker are answered; those of the fixture, the crates from crates.io and ICU
   are open (spec-update).
+- 2026-12-03 — The owner's answers: the `.ppt` fixture is deckcraft's CC0 `old-talk.pps`, not one
+  that LibreOffice converts; `emath` and `ecolor` come from crates.io at 0.37.0, as
+  `epaint_default_fonts` does, and the pin's test requires the three; ICU's `icu_locale_core` and
+  `icu_provider` move down to 2.3.
+- 2026-12-03 — ADR-0047's caps and choices: the file at most 512 MiB (a video's part, as deckcraft
+  caps it), one worker for every presentation, killed once idle for 10 s, and a slide's text a
+  chunk of the search, as a PDF's page is, so that no count holds back the first page. The key
+  is a number the viewer gives, not a hash, and the service knows which its worker holds, so no
+  request names it. The survey's numbers measured again on an idle machine.
+- 2026-12-03 — The tests on a pseudo-terminal go in `tests/it/deckcraft.rs`, the one test file
+  that may name deckcraft, which writes their presentations; `tests/it/view_pager.rs` gives them
+  `Session::pid`. Their Verify lines say so. A tile needs no `open_tile`.

@@ -1,0 +1,25 @@
+[package]
+name = "measure"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+# Standalone, its own workspace: not part of clv's build. Measures what a presentation costs
+# deckcraft, at the commit clv pins, to read, to draw, to place its text and links, and to count
+# its animations, for ADR-0047: `cargo build --release` here, then `target/release/measure`. Like
+# clv, it builds epaint_default_fonts 0.37.0 from crates.io, not deckcraft's fork of it.
+[workspace]
+
+[dependencies]
+deckcraft-pptx = { git = "https://github.com/storytold/deckcraft", rev = "7c5bbeda349105b332b4174e7177c07a95f97796" }
+deckcraft-ppt = { git = "https://github.com/storytold/deckcraft", rev = "7c5bbeda349105b332b4174e7177c07a95f97796" }
+deckcraft-render = { git = "https://github.com/storytold/deckcraft", rev = "7c5bbeda349105b332b4174e7177c07a95f97796" }
+deckcraft-anim = { git = "https://github.com/storytold/deckcraft", rev = "7c5bbeda349105b332b4174e7177c07a95f97796" }
+deckcraft-model = { git = "https://github.com/storytold/deckcraft", rev = "7c5bbeda349105b332b4174e7177c07a95f97796" }
+epaint_default_fonts = "=0.37.0"
+# To write the hostile files: a zip's parts, and a large picture of one colour.
+zip = { version = "=9.5.1", default-features = false, features = ["deflate-flate2-zlib-rs"] }
+png = "=0.18.1"
+
+[profile.release]
+debug = false

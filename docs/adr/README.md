@@ -58,6 +58,7 @@ Use [`template.md`](template.md) as the starting point.
 | 0044 | [Files and lists on disk polled with `stat`, not watched through the OS's notices](0044-files-and-lists-on-disk-polled-with-stat.md) | Accepted |
 | 0045 | [A list's tiles as a width, and the count from it](0045-a-lists-tiles-as-a-width-and-the-count-from-it.md) | Accepted |
 | 0046 | [The place of `import` sets which wins, and clv never edits the config](0046-the-place-of-import-sets-which-wins-and-clv-never-edits-the-config.md) | Accepted |
+| 0047 | [Presentations drawn by deckcraft in a worker process, capped at 2 GiB and 5 s a request](0047-presentations-drawn-by-deckcraft-in-a-worker-process.md) | Accepted |
 
 ## When to write one
 

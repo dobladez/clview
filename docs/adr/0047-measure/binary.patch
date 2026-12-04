@@ -1,0 +1,181 @@
+What the presentations' backend adds to the release binary (ADR-0047): a backend that links what
+it would of deckcraft, both readers, the renderer, the text's placement and the count of
+animations, and nothing more. Apply it to clv before the backend (`git apply`), move the two ICU
+crates down as ADR-0047 says, then build `--release` with and without `slides`.
+
+diff --git a/Cargo.toml b/Cargo.toml
+index bde9145..4f75a2b 100644
+--- a/Cargo.toml
++++ b/Cargo.toml
+@@ -109,6 +109,12 @@ wordcraft-docbin = { git = "https://github.com/storytold/wordcraft", rev = "bbe3
+ wordcraft-formats = { git = "https://github.com/storytold/wordcraft", rev = "bbe3547dd11bb5f613f3aa893b12f593910644de", optional = true }
+ wordcraft-layout = { git = "https://github.com/storytold/wordcraft", rev = "bbe3547dd11bb5f613f3aa893b12f593910644de", optional = true }
+ wordcraft-render = { git = "https://github.com/storytold/wordcraft", rev = "bbe3547dd11bb5f613f3aa893b12f593910644de", optional = true }
++deckcraft-pptx = { git = "https://github.com/storytold/deckcraft", rev = "7c5bbeda349105b332b4174e7177c07a95f97796", optional = true }
++deckcraft-ppt = { git = "https://github.com/storytold/deckcraft", rev = "7c5bbeda349105b332b4174e7177c07a95f97796", optional = true }
++deckcraft-render = { git = "https://github.com/storytold/deckcraft", rev = "7c5bbeda349105b332b4174e7177c07a95f97796", optional = true }
++deckcraft-anim = { git = "https://github.com/storytold/deckcraft", rev = "7c5bbeda349105b332b4174e7177c07a95f97796", optional = true }
++deckcraft-model = { git = "https://github.com/storytold/deckcraft", rev = "7c5bbeda349105b332b4174e7177c07a95f97796", optional = true }
++deckcraft-text = { git = "https://github.com/storytold/deckcraft", rev = "7c5bbeda349105b332b4174e7177c07a95f97796", optional = true }
+ # Spreadsheets, read, recalculated and printed to a PDF in Rust by gridcraft's engine, a git
+ # dependency like pdfcraft, pinned to one commit of its `main` (tests/it/gridcraft.rs checks it).
+ # The engine because its print layout is there; it needs none of the crates gridcraft patches.
+@@ -125,7 +131,7 @@ png = "0.18"
+ toml = { version = "1", default-features = false, features = ["std", "parse"] }
+ 
+ [features]
+-default = ["pdf", "image", "svg", "svg-html", "mermaid", "zip", "tar", "word", "sheet", "epub", "org"]
++default = ["pdf", "image", "svg", "svg-html", "mermaid", "zip", "tar", "word", "sheet", "epub", "org", "slides"]
+ # PDFs: the PDF backend, `source/pdfcraft.rs`, which renders them through pdfcraft. Without it the
+ # viewer builds without pdfcraft at all, and shows no PDFs.
+ pdf = ["dep:pdfcraft-render", "dep:pdfcraft-engine", "dep:hayro-syntax"]
+@@ -173,6 +179,8 @@ org = ["dep:orgize", "word"]
+ # to see what an xlsx's sheets unpack to before gridcraft reads them.
+ sheet = ["dep:gridcraft-engine", "dep:zip", "dep:serde_json", "pdf"]
+ 
++slides = ["dep:deckcraft-pptx", "dep:deckcraft-ppt", "dep:deckcraft-render", "dep:deckcraft-anim", "dep:deckcraft-model", "dep:deckcraft-text"]
++
+ [target.'cfg(unix)'.dependencies]
+ # The terminal's size and raw mode (`termios`), and the user and process ids for the temporary
+ # files (`process`): safe calls, so no `unsafe` libc.
+diff --git a/src/source.rs b/src/source.rs
+index efe61bc..47e1bc0 100644
+--- a/src/source.rs
++++ b/src/source.rs
+@@ -2,13 +2,15 @@
+ //! pager and the printer in `view` see only the traits here; each backend brings its own renderer
+ //! and its own threads, so one can cancel or time out work the way it knows how.
+ 
++#[cfg(feature = "slides")]
++mod deckcraft;
+ mod dir;
+ #[cfg(feature = "epub")]
+ mod epub;
+ mod folder;
+ #[cfg(feature = "sheet")]
+ mod gridcraft;
+-#[cfg(any(feature = "word", feature = "sheet"))]
++#[cfg(any(feature = "word", feature = "sheet", feature = "slides"))]
+ mod head;
+ #[cfg(feature = "image")]
+ mod image;
+@@ -71,6 +73,8 @@ pub(crate) const BACKENDS: &[&dyn Backend] = &[
+     &mermaid::Mermaid,
+     #[cfg(feature = "tar")]
+     &tar::Tar,
++    #[cfg(feature = "slides")]
++    &deckcraft::Deckcraft,
+     #[cfg(feature = "word")]
+     &wordcraft::Wordcraft,
+     #[cfg(feature = "org")]
+diff --git a/src/source/deckcraft.rs b/src/source/deckcraft.rs
+new file mode 100644
+index 0000000..a97bc34
+--- /dev/null
++++ b/src/source/deckcraft.rs
+@@ -0,0 +1,105 @@
++//! For ADR-0047's measure of the binary alone: a backend that links what the presentations'
++//! backend would of deckcraft (both readers, the renderer, the placement of text and links, the
++//! count of animations), and nothing more.
++
++use std::sync::Arc;
++
++use deckcraft_render::{RenderOpts, place_slide_with, render_slide};
++
++use super::head::{COMPOUND, Names, ZIP};
++use super::threads::Threads;
++use super::{Backend, Format, Frame, Input, Opened, Pixels, Pool, Render, Request, Source, guarded};
++use crate::args::Parsed;
++
++pub(super) struct Deckcraft;
++
++const PPTX: Format = Format::of("PowerPoint", &["pptx", "pptm", "ppsx", "ppsm", "potx", "potm"]);
++const PPT: Format = Format::of("PowerPoint 97-2003", &["ppt", "pps", "pot"]);
++
++impl Backend for Deckcraft {
++    fn name(&self) -> &'static str {
++        "deckcraft"
++    }
++
++    fn shows(&self) -> &'static str {
++        "presentations"
++    }
++
++    fn formats(&self) -> Vec<Format> {
++        vec![PPTX, PPT]
++    }
++
++    fn credits(&self) -> &[&'static str] {
++        &["deckcraft"]
++    }
++
++    fn options(&self) -> &'static [crate::args::OptionSpec] {
++        &[]
++    }
++
++    fn opens(&self, path: &str, head: &[u8]) -> bool {
++        (head.starts_with(ZIP) && (Names(head).any(|n| n.starts_with(b"ppt/")) || PPTX.named(path)))
++            || (head.starts_with(COMPOUND) && PPT.named(path))
++    }
++
++    fn open(&self, input: Input, _options: &Parsed<'_>) -> Result<Opened, String> {
++        let compound = input.head.starts_with(COMPOUND);
++        let bytes = input.at_most(256 << 20)?.ok_or("too large")?;
++        let pres = if compound {
++            deckcraft_ppt::import_checked(&bytes).map(|(p, _)| p).map_err(|e| e.to_string())?
++        } else if deckcraft_pptx::is_encrypted(&bytes) {
++            return Err("protected".into());
++        } else {
++            deckcraft_pptx::import_report(&bytes).map(|(p, _, _)| p).map_err(|e| e.to_string())?
++        };
++        Ok(Opened::Pages(Box::new(Deck(Arc::new(pres)))))
++    }
++}
++
++struct Deck(Arc<deckcraft_model::Presentation>);
++
++impl Source for Deck {
++    fn pages(&self) -> usize {
++        self.0.slides.len()
++    }
++
++    fn size(&self, page: usize) -> Option<(f32, f32)> {
++        (page < self.0.slides.len()).then_some((self.0.slide_size.width as f32, self.0.slide_size.height as f32))
++    }
++
++    fn natural(&self, _page: usize) -> bool {
++        false
++    }
++
++    fn renderer(&self) -> Result<Box<dyn Render + '_>, String> {
++        Ok(Box::new(Drawer(self.0.clone())))
++    }
++
++    fn pool(&self, threads: usize) -> Box<dyn Pool> {
++        let pres = self.0.clone();
++        Box::new(Threads::new(threads, Arc::new(move |request| drawn(&pres, request))))
++    }
++}
++
++struct Drawer(Arc<deckcraft_model::Presentation>);
++
++impl Render for Drawer {
++    fn render(&mut self, request: Request) -> Frame {
++        guarded(request, || drawn(&self.0, request))
++    }
++}
++
++fn drawn(pres: &deckcraft_model::Presentation, request: Request) -> Frame {
++    let opts = RenderOpts { scale: f64::from(request.scale), now: deckcraft_text::datetime::DateTime::now_local(), ..Default::default() };
++    let image = render_slide(pres, request.page, &opts);
++    let placed = place_slide_with(pres, request.page, &opts);
++    let timeline = deckcraft_anim::ShowState::timeline(pres, request.page);
++    let clicks = (0..timeline.steps()).filter(|s| !timeline.step_is_auto(*s)).count();
++    let mut frame = Frame::failed(request, String::new());
++    frame.width = image.width;
++    frame.height = image.height;
++    frame.rgba = Pixels::new(image.pixels);
++    frame.error = None;
++    frame.warnings = vec![format!("{clicks} clicks, {} paragraphs, {} links", placed.texts.len(), placed.links.len())];
++    frame
++}
