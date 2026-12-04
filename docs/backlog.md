@@ -331,3 +331,26 @@ mode's keys behind `C-c`: the prefix, then a letter that may mean another settin
 format. `?` and the status line's reminder would show what follows the prefix. The keymaps
 ([Spec-0013](specs/0013-bind-keys-to-named-commands.md)) and the config's `[keys]` would need to
 read two keys as one binding.
+
+### The version before a relayout kept for going back
+
+A relayout makes a new version of the document, and the pager lets the old one go with the pages it
+drew (`Pager::replace`, `Pager::let_go`). A reader who turns a setting back and forth has the first
+version laid out and drawn again: a width, a font, blocks as code, a deck's notes. The pager could
+set the old version aside instead, and put it back on screen when it is wanted again. One version,
+the last replaced, would serve a reader going back and forth, and would bound the memory.
+
+No hash is needed to know that a version is the one wanted. It is when these three agree:
+
+- The values of its relayout settings: `relayout::of` takes them from `Values` in one order, and
+  they compare with `==`.
+- The room, by `Room::same`.
+- The file on disk, by its stamp.
+
+A number gone back to (a width of 72, then 80, then 72) would match as a toggle does. The reader's
+place is no part of it: it goes across with `Source::anchor` and `Source::find`, as it does today. A
+redraw setting (`theme`) changed meanwhile keeps the layout, and its drawn pages go. A page drawn at
+another zoom or with another tint is drawn again, as any page is. The pages drawn are in the
+terminal, and they count against the pager's 256 MiB
+([ADR-0029](adr/0029-the-pager-keeps-256-mib-of-pages-in-the-terminal.md)), so the version set aside
+would give its pages up before the one on screen does.
