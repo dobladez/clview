@@ -55,6 +55,7 @@ fails while it disagrees with them.
 | 0017 | [Save the settings changed in the pager to a file that the config imports](0017-save-pager-settings-to-an-autosave-file.md) | Done |
 | 0018 | [Bring an existing config up to this release's template, and keep a copy of it](0018-bring-a-config-up-to-the-template.md) | Draft |
 | 0019 | [Show PowerPoint presentations, a slide a page](0019-show-powerpoint-presentations.md) | Ready |
+| 0020 | [Show a deck's animation steps and speaker notes](0020-show-a-decks-animation-steps-and-speaker-notes.md) | Ready |
 
 ## Lifecycle
 
