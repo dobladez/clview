@@ -159,6 +159,8 @@ fn one(file: &str, slides: usize, width: f64) -> String {
     let panics = deckcraft_render::panics_caught();
     let (mut render, mut place, mut anim) = ((0.0f64, 0.0f64, 0usize), (0.0f64, 0.0f64, 0usize), (0.0f64, 0.0f64, 0usize));
     let (mut texts, mut links, mut clicks) = (0usize, 0usize, 0usize);
+    // The slide with the most clicks, and how many: the first such.
+    let mut most = (0usize, 0usize);
     // Every slide placed and its clicks counted, one after another, as a count of the search's
     // chunks and the page warnings would have them.
     let (mut placing, mut counting) = (0.0f64, 0.0f64);
@@ -191,10 +193,13 @@ fn one(file: &str, slides: usize, width: f64) -> String {
         worst(&mut anim, ms, mib, i);
         counting += ms;
         clicks += n;
+        if n > most.1 {
+            most = (i, n);
+        }
     }
     // The slide with the most clicks, drawn at its last step: its timeline made, and every shape's
     // state asked of it, as the worker draws a page of steps.
-    let most = (0..count.min(slides)).max_by_key(|i| deckcraft_anim::ShowState::timeline(&pres, *i).steps()).unwrap_or(0);
+    let most = most.0;
     let (_, stepped_ms, stepped_mib) = measured(|| {
         let timeline = deckcraft_anim::ShowState::timeline(&pres, most);
         let step = timeline.steps();

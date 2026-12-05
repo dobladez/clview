@@ -151,8 +151,10 @@ read on 2026-12-04, after Spec-0019. Nothing here was run.
 - `shape_state` in deckcraft's `ui-egui/src/canvas/preview.rs` maps that state to the renderer's
   `ShapeState`, and the paragraphs of `paragraph_targets` to `ParaState`. clv does not build
   `ui-egui`, so the backend has a mapping of its own.
-- The renderer (`render/src/renderer.rs`, `shape_at`) asks `RenderOpts::state` for every shape it
-  draws: the slide's, its layout's and its master's. It draws nothing of a shape that is not
+- The renderer (`render/src/renderer.rs`, `shape_at`) asks `RenderOpts::state` for every shape of
+  the slide's own that it draws. It draws the master's and the layout's shapes without states
+  (`backdrop`, `RenderOpts { state: None, .. }`), since their ids may be the slide's shapes'. It
+  draws nothing of a shape that is not
   visible or whose opacity is at most 0.001, the shapes of a group included. It moves a shape by its
   state's offset, and scales and turns it around its centre. At the pin, a group's state does not
   move the shapes in it.
@@ -353,3 +355,5 @@ One checkbox each: a session's work, and a commit that builds and passes on its 
 - 2026-12-04 — `old-talk.pps` holds notes already, from the same builders, so the `.ppt` test copies
   it as `noted-talk.ppt` and no file is added. The limits of a page with notes and notes that the
   worker dies on are unit tests with fake workers (implementation).
+- 2026-12-04 — Approach corrected: the renderer asks no state of the master's and the layout's
+  shapes, only of the slide's own; it said it asked every shape's (Codex review, implementation).

@@ -180,3 +180,34 @@ The lead relayed four findings from a Codex review of `main...9a5f32d`:
    when gone into, as before. Test: `deckcraft::steps_a_piped_presentation_in_a_list_is_a_tile_at_rest`.
 
 Each test failed with its fix reverted, the file copied back after and checked with `cmp`.
+
+## Codex review fixes, round 2 (the branch at `bc45096`)
+
+1. **The master's and the layout's shapes took the slide's states.** deckcraft's renderer draws them
+   with no state (`backdrop`), since their ids may be the slide's shapes'. At a step their texts and
+   actions are now as placed (`Owner::slide`), and actions pair with their shapes in placement order,
+   not by id; `paired` checks their count. The spec's Approach said otherwise, and is corrected.
+   Test: `steps_the_masters_shapes_take_no_state_whatever_their_ids`.
+2. **A grouped text box scaled by an animation** is laid out again, as the renderer does, from public
+   API: `deckcraft_render::shape_geometry`, `deckcraft_text::layout` with `NoFields` over the placed
+   body (its fields already written out), and deckcraft's `text_space` and `text_transform` written
+   again as coefficients (kurbo is named only in `svg/html.rs`; `deckcraft_model::Rect` is a re-export
+   of deckcraft's). A table's cell in such a group stays as placed. Test:
+   `steps_a_grouped_text_that_an_animation_scales_is_laid_out_again`.
+3. **An action's box at a step** is its shape's own box mapped by the step, cut to the slide, not
+   `place_slide_with`'s bounds turned again (`Acted::Moved`). Test:
+   `steps_an_actions_box_is_its_shapes_own_box_as_the_step_places_it`.
+4. **Notes that failed to draw** are kept by the `Deck` (`unnoted`) until they draw; a search of that
+   page reads the slide's text and says the notes weren't read. Test:
+   `notes_that_didnt_draw_arent_searched`.
+5. **Notes anchored at the bottom**: the notes' text box is anchored at the top, so overflowing notes
+   are cut at the bottom and said. Test: `notes_anchored_at_the_bottom_are_cut_at_the_bottom_and_said`.
+6. **WordArt in a paragraph that a build moves**: its box moves with the paragraph, in `boxes` and in
+   `text_of`'s check. Test: `steps_warped_text_moves_with_its_paragraph`.
+7. **A narrow status line**: forms without the page's name, which keep half the line for a message,
+   a search, the links' labels, a filter or a warning before the name is kept (`Nav::place_with`).
+   Test: `a_narrow_status_line_drops_the_pages_name_before_a_message`.
+8. **The measure** picks the slide with the most clicks from the count it makes, not from `steps()`,
+   which counts an automatic first step. Built and run again; no test, as it is a benchmark.
+
+Each test failed with its fix reverted (the file copied back and checked).

@@ -168,7 +168,7 @@ name without the dashes: `--per-row` is `per-row`. The value has one of these fo
 - A flag is a boolean: `recurse = true`. A flag set to `false` turns the flag off.
 
 A config may set `per-row`, `tile-width`, `compression`, `protocol`, `recurse`, `auto-reload`,
-`pager`, `no-pager`, and the options that `--help` lists under a kind of file: `theme`, `width`, `font`, `margin`, `fences`,
+`at-file-end`, `pager`, `no-pager`, and the options that `--help` lists under a kind of file: `theme`, `width`, `font`, `margin`, `fences`,
 `steps-as-pages` and `show-notes`.
 A config may not set these:
 
@@ -1679,7 +1679,7 @@ half as wide as the slide and as tall. The column is white, and deckcraft draws 
 the presentation's fonts and the notes' own formatting. What the notes don't set comes from the
 presentation's slide master, so they may look other than in PowerPoint's Notes Page. A slide without
 notes has an empty column, so every page keeps one size. Notes taller than the column are cut at its
-bottom, and the page says `notes cut short`. `/` searches the notes too, after the slide's text on
+bottom, wherever the notes say they sit, and the page says `notes cut short`. `/` searches the notes too, after the slide's text on
 each page. With the steps on, each page of a slide has its notes, so each page finds them. Links in
 the notes aren't labelled. `m` keeps the page, and the place on it. A PowerPoint 97-2003
 presentation shows its notes too. Notes that deckcraft can't draw leave the column white, and the page

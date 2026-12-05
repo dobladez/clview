@@ -990,7 +990,10 @@ through its command) and that a key means one setting
   column's, each as deckcraft rounds it, against `MAX_PIXELS` and `MAX_SIDE` before they draw
   (`page_size`). `Source::size` is the slide's size, half as wide again. A search reads two chunks a
   page, the slide's text then its notes' (`NOTES_TEXT`), and a match in the notes is moved right by
-  the slide's width (`NOTES_RECTS`, `Deck::notes_rects`). The notes have no links.
+  the slide's width (`NOTES_RECTS`, `Deck::notes_rects`). The notes have no links. Notes that failed
+  to draw are kept by the `Deck` (`Deck::unnoted`) until they draw, and a search of their page says
+  they weren't read. The notes' text box is anchored at its top, whatever the notes say, so notes
+  taller than the column are cut at its bottom and said.
 - **An image** opens by its header alone and decodes on its renderer's or pool's first render (on a
   render thread, so the keys work while a large photo decodes), which keeps the pixels for its
   renders at other sizes and lets them go with it; a picture on disk is read again to decode, one
@@ -2181,13 +2184,21 @@ the layout's, then the slide's, depth first, no hidden shape, none past 32 group
 cells with text one each, no text of a chart or of ink, and no empty text. `paired` checks the walk
 against the placement: as many texts, and each with as many paragraphs. When they don't agree, the
 slide's pages at a step answer no text and no links, and say why. The page at rest is as before.
-At a step (`at_step`), a text is drawn only where its shape and every group above it are visible
-and not fully transparent, as the renderer's `shape_at` asks each. Its paragraphs that a build
-hasn't shown are left out, and the rest moved by their own offset in the text's space. Its shape's
-state moves it as the renderer moves a shape: the offset in the parent's space, the scale and the
-turn around the shape's centre (`moved`, from the shape's place in its parent, `Owner`). A group's
-state moves nothing in it, as at the pin. The same holds for a shape's action. Each `Drawn` holds
-the moved transform, so `text_of`, `boxes` and `links_of` read, tint and link what the page draws.
+At a step (`at_step`), the master's and the layout's texts and actions are as placed: the renderer
+draws them without states (`backdrop`), since their ids may be the slide's shapes'. A slide's text
+is drawn only where its shape and every group above it are visible and not fully transparent, as
+the renderer's `shape_at` asks each. Its paragraphs that a build hasn't shown are left out, and the
+rest moved by their own offset in the text's space, a WordArt box too. Its shape's state moves it as
+the renderer moves a shape: the offset in the parent's space, the scale and the turn around the
+shape's centre (`moved`, from the shape's place in its parent, `Owner`). A group's state moves
+nothing in it, as at the pin. A text box in a group that the step scales is laid out again at its
+size on the slide, its type in points, as the renderer sets it (`relaid`: `text_space` and
+`text_transform` written as coefficients, deckcraft's `shape_geometry` and `deckcraft_text::layout`
+over the placed body, whose fields already hold what they show); a table's cell is left as placed.
+`paired` checks the count of shapes' actions too, and pairs them with their shapes in their order,
+not by id; at a step an action is its shape's own box as the step places it (`Acted`). Each `Drawn`
+holds the moved transform, and the lines laid out again if any, so `text_of`, `boxes` and
+`links_of` read, tint and link what the page draws.
 `the_texts_of_a_slide_are_paired_with_their_shapes` checks the walk at the pin.
 
 ## Following a file's links (`hints.rs`, `link.rs`, `pager.rs`)

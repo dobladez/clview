@@ -2029,33 +2029,50 @@ impl Nav {
             let line = format!(" {}", cut(notice, width.saturating_sub(2)));
             return (printable(&line.chars().chain(std::iter::repeat(' ')).take(width).collect::<String>()), None);
         }
-        let (place, widest) = self.place();
         let zoom = if self.zoom == Zoom::Width { "width".to_owned() } else { format!("{} per row", self.per_row) };
         let slot = if rendering { '…' } else { ' ' };
         let laid = self.relaying.as_ref().map(|wanted| format!("{wanted}…")).or_else(|| self.laid.clone());
         let laid = laid.map(|laid| format!("{laid:<width$} · ", width = self.laid_width()));
-        let mut rights = Vec::new();
-        // The file's place in its list after the page's, dropped right after auto-reload.
-        let alone = format!("{place:<widest$}");
-        let filed = self.file_place().map(|file| format!("{alone} · {file}"));
-        let first = filed.as_deref().unwrap_or(&alone);
-        // Auto-reload on is said first of all, and dropped first.
-        if self.settings.auto_reload.get() {
-            let laid = laid.as_deref().unwrap_or_default();
-            rights.push(format!("{slot} {first} · {laid}{zoom:<ZOOM_WIDTH$} · {AUTO} · {HELP} "));
-        }
-        if let Some(filed) = &filed {
-            let laid = laid.as_deref().unwrap_or_default();
-            rights.push(format!("{slot} {filed} · {laid}{zoom:<ZOOM_WIDTH$} · {HELP} "));
-        }
-        if let Some(laid) = laid {
-            rights.push(format!("{slot} {alone} · {laid}{zoom:<ZOOM_WIDTH$} · {HELP} "));
-        }
-        rights.push(format!("{slot} {alone} · {zoom:<ZOOM_WIDTH$} · {HELP} "));
-        rights.push(format!("{slot} {alone} · {HELP} "));
-        rights.push(format!("{slot} {place} "));
-        let shortest = rights.last().cloned().unwrap_or_default();
-        let right = rights.iter().find(|r| chars(r) <= width).cloned().unwrap_or_else(|| shortest.chars().take(width).collect());
+        let forms = |(place, widest): (String, usize)| {
+            let mut rights = Vec::new();
+            // The file's place in its list after the page's, dropped right after auto-reload.
+            let alone = format!("{place:<widest$}");
+            let filed = self.file_place().map(|file| format!("{alone} · {file}"));
+            let first = filed.as_deref().unwrap_or(&alone);
+            // Auto-reload on is said first of all, and dropped first.
+            if self.settings.auto_reload.get() {
+                let laid = laid.as_deref().unwrap_or_default();
+                rights.push(format!("{slot} {first} · {laid}{zoom:<ZOOM_WIDTH$} · {AUTO} · {HELP} "));
+            }
+            if let Some(filed) = &filed {
+                let laid = laid.as_deref().unwrap_or_default();
+                rights.push(format!("{slot} {filed} · {laid}{zoom:<ZOOM_WIDTH$} · {HELP} "));
+            }
+            if let Some(laid) = &laid {
+                rights.push(format!("{slot} {alone} · {laid}{zoom:<ZOOM_WIDTH$} · {HELP} "));
+            }
+            rights.push(format!("{slot} {alone} · {zoom:<ZOOM_WIDTH$} · {HELP} "));
+            rights.push(format!("{slot} {alone} · {HELP} "));
+            rights.push(format!("{slot} {place} "));
+            rights
+        };
+        let labelled = forms(self.place());
+        // The page's name, the first to go where something else is to be said: a message, a
+        // search, the links' labels, a filter, a warning. It keeps half the line for them.
+        let unlabelled = if self.labels.is_empty() { Vec::new() } else { forms(self.place_with(false)) };
+        let saying = self.message.is_some() || self.search.is_some() || self.hints.is_some() || self.filter.is_some() || !self.warnings().is_empty();
+        let left = if saying && !unlabelled.is_empty() { width / 2 } else { 0 };
+        let shortest = unlabelled.last().or(labelled.last()).cloned().unwrap_or_default();
+        let leaves = |r: &&String| chars(r).saturating_add(left) <= width;
+        let fits = |r: &&String| chars(r) <= width;
+        let right = labelled
+            .iter()
+            .find(leaves)
+            .or_else(|| unlabelled.iter().find(leaves))
+            .or_else(|| unlabelled.iter().find(fits))
+            .or_else(|| labelled.iter().find(fits))
+            .cloned()
+            .unwrap_or_else(|| shortest.chars().take(width).collect());
         let room = width.saturating_sub(chars(&right));
         let said = match &self.message {
             Some(message) => message.clone(),
@@ -2201,6 +2218,12 @@ impl Nav {
     /// document: the pages on screen, in a list the tile chosen, of how many; and where among the
     /// pages given when they are not all, or among the tiles that match a filter (`no match`).
     fn place(&self) -> (String, usize) {
+        self.place_with(true)
+    }
+
+    /// [`Nav::place`], with the page's name ([`Nav::labels`]) if `labelled`.
+    fn place_with(&self, labelled: bool) -> (String, usize) {
+        let labels: &[String] = if labelled { &self.labels } else { &[] };
         let digits = |n: usize| n.to_string().len();
         let count = self.count;
         let (mut place, mut widest, at) = if self.list {
@@ -2210,7 +2233,7 @@ impl Nav {
             let on_screen: Vec<usize> = self.on_screen().into_iter().flatten().collect();
             let place = match on_screen.as_slice() {
                 [a, .., b] => format!("pages {}–{}/{count}", a.saturating_add(1), b.saturating_add(1)),
-                [a] => match self.labels.get(*a).filter(|label| !label.is_empty()) {
+                [a] => match labels.get(*a).filter(|label| !label.is_empty()) {
                     Some(label) => format!("page {}/{count} · {label}", a.saturating_add(1)),
                     None => format!("page {}/{count}", a.saturating_add(1)),
                 },
@@ -2218,7 +2241,7 @@ impl Nav {
             };
             // `pages a–b/count`, both numbers as long as the count; or `page a/count · ` and the
             // longest label, so the right side stays put from page to page.
-            let labelled = self.labels.iter().map(|label| chars(label)).max().filter(|most| *most > 0);
+            let labelled = labels.iter().map(|label| chars(label)).max().filter(|most| *most > 0);
             let labelled = labelled.map_or(0, |most| digits(count).saturating_mul(2).saturating_add(9).saturating_add(most));
             (place, digits(count).saturating_mul(3).saturating_add(8).max(labelled), self.first())
         };
@@ -5838,6 +5861,21 @@ mod tests {
         let unnamed = Labelled(vec![None; 4]);
         assert!(labels_of(&unnamed).is_empty());
         assert_eq!(Nav { labels: labels_of(&unnamed), ..reader(0, 4, 40, 40) }.place(), ("page 1/4".into(), 11));
+    }
+
+    /// In a narrow window, the page's name goes before what else the status line says: a message
+    /// keeps half the line, the place without the name; with nothing to say, the name stays.
+    #[test]
+    fn a_narrow_status_line_drops_the_pages_name_before_a_message() {
+        let mut labels = vec![None; 15_000];
+        labels[9_999] = Some("slide 1, step 10000 of 10001".to_string());
+        let named = Labelled(labels);
+        let mut nav = Nav { labels: labels_of(&named), hint: false, ..reader(9_999, 15_000, 40, 40) };
+        assert!(nav.status("deck.pptx", 60, false).contains("slide 1, step 10000 of 10001"), "nothing else to say");
+        nav.message = Some("--pages picks them as laid out".into());
+        let line = nav.status("deck.pptx", 60, false);
+        assert!(line.contains("--pages picks them as laid out") && !line.contains("slide 1") && line.contains("page 10000/15000"), "{line:?}");
+        assert_eq!(chars(&line), 60);
     }
 
     /// The status line says what the document is laid out at, when that isn't the default, before the
