@@ -231,3 +231,13 @@ The owner chose to fix two findings and to record two as known limits.
   when the notes' text lays out but their drawing runs out of room.
 - **Known limit: grouped text that an animation scales and that has a PowerPoint 3-D rotation**
   (`camera_turn`) is laid out again without that turn, so it can wrap otherwise than drawn.
+
+## Codex review fixes, round 4 (the branch at `ea3c526`)
+
+- **The status line's budget comes from what it writes.** `Nav::said_in` is the left side's text,
+  as the line writes it, links' instructions included; a form is taken first when that text, the
+  warning and their separators fit beside it whole, as the line is then written. The count of
+  round 3 left out `Hints::status()` and counted two spaces too many for a message alone. Test:
+  `the_status_line_counts_what_its_left_side_says`, both halves seen failing with round 3's count.
+- **The notes' insets** are no less than nothing, so notes are set within their column. Test:
+  `notes_with_an_inset_below_nothing_are_set_within_their_column`, seen failing without the clamp.

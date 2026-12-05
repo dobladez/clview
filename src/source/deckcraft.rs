@@ -739,10 +739,13 @@ fn notes_of(presentation: &Presentation) -> Presentation {
         .slides
         .iter()
         .map(|slide| {
-            // At the top, upright, straight and wrapped, whatever the notes say: notes taller than
-            // the column are cut at its bottom, and said, never shifted up past its top nor run
-            // past one of its sides.
+            // At the top, upright, straight and wrapped, within the column's edges, whatever the
+            // notes say: notes taller than the column are cut at its bottom, and said, never
+            // shifted up past its top nor run past one of its sides.
             let mut notes = slide.notes.clone();
+            for inset in [&mut notes.body.inset_l, &mut notes.body.inset_t, &mut notes.body.inset_r, &mut notes.body.inset_b] {
+                *inset = inset.map(|inset| inset.max(0.0));
+            }
             notes.body.anchor = Some(TextAnchor::Top);
             notes.body.vert = Some(TextDir::Horizontal);
             notes.body.rot = Some(0.0);
@@ -3414,6 +3417,21 @@ mod tests {
         let mut held = Held { presentation: Some((p, None)), ..Held::default() };
         let (kind, answer) = held.answer(NOTES_DRAW, [0u32.to_le_bytes(), 0.25f32.to_le_bytes()].concat());
         assert_eq!((kind, answer.get(8).copied()), (NOTED, Some(1)), "{}", String::from_utf8_lossy(&answer));
+    }
+
+    /// Notes whose inset is less than nothing are set within their column all the same: short
+    /// notes that a top inset of -200 points would set above it are drawn, and not said cut.
+    #[test]
+    fn notes_with_an_inset_below_nothing_are_set_within_their_column() {
+        let mut p = with_shapes(|_| Vec::new());
+        let mut notes = TextBody::from_text("Short notes");
+        (notes.body.inset_t, notes.body.inset_l) = (Some(-200.0), Some(-100.0));
+        Arc::make_mut(&mut p.slides[0]).notes = notes;
+        let mut held = Held { presentation: Some((p, None)), ..Held::default() };
+        let (kind, answer) = held.answer(NOTES_DRAW, [0u32.to_le_bytes(), 0.5f32.to_le_bytes()].concat());
+        assert_eq!((kind, answer.get(8).copied()), (NOTED, Some(0)), "{}", String::from_utf8_lossy(&answer));
+        let ink = answer.get(9..).unwrap().as_chunks::<4>().0.iter().filter(|pixel| pixel[..3].iter().all(|c| *c < 128)).count();
+        assert!(ink > 20, "the notes drawn in the column: {ink} dark pixels");
     }
 
     /// The worker's walk pairs each text that deckcraft places with its shape, at the pin: a text on

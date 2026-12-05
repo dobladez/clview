@@ -995,8 +995,8 @@ through its command) and that a key means one setting
   they weren't read. A known limit: a search reads ahead of the drawing, so notes searched before
   their drawing fails, or marked unread and drawn later at another scale, can disagree with the
   page; only notes whose text lays out but whose drawing runs out of room do. The notes' text box is
-  anchored at its top, upright, straight and wrapped, whatever the notes say, so notes taller than
-  the column are cut at its bottom and said.
+  anchored at its top, upright, straight and wrapped, its insets no less than nothing, whatever the
+  notes say, so notes taller than the column are cut at its bottom and said.
 - **An image** opens by its header alone and decodes on its renderer's or pool's first render (on a
   render thread, so the keys work while a large photo decodes), which keeps the pixels for its
   renders at other sizes and lets them go with it; a picture on disk is read again to decode, one

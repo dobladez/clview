@@ -2063,11 +2063,16 @@ impl Nav {
         let saying = self.message.is_some() || self.search.is_some() || self.hints.is_some() || self.filter.is_some() || !self.warnings().is_empty();
         let left = if saying && !unlabelled.is_empty() { width / 2 } else { 0 };
         let shortest = unlabelled.last().or(labelled.last()).cloned().unwrap_or_default();
-        // What the left side says whole, but for the name: a form that leaves it that is taken
-        // before one that would cut it, without the name if need be.
-        let whole = [self.message.clone(), self.search.as_ref().map(Search::status), self.warnings().into_iter().next()];
-        let whole = whole.iter().flatten().map(|said| chars(said).saturating_add(2)).sum::<usize>().saturating_add(3);
-        let leaves_whole = |r: &&String| chars(r).saturating_add(whole) <= width;
+        // A form that leaves the left side room to say all it says, but for the name, is taken
+        // before one that would cut it, without the name if need be: as the line is written below,
+        // the warning and two spaces, then what is said, and three spaces about the name.
+        let warnings = self.warnings();
+        let leaves_whole = |r: &&String| {
+            let room = width.saturating_sub(chars(r));
+            let warning = warnings.iter().find(|warning| chars(warning) <= room.saturating_sub(3));
+            let warned = warning.map_or(0, |warning| chars(warning).saturating_add(2));
+            (warnings.is_empty() || warning.is_some()) && chars(&self.said_in(name, room)) <= room.saturating_sub(3).saturating_sub(warned)
+        };
         let leaves = |r: &&String| chars(r).saturating_add(left) <= width;
         let fits = |r: &&String| chars(r) <= width;
         let right = labelled
@@ -2082,6 +2087,33 @@ impl Nav {
             .cloned()
             .unwrap_or_else(|| shortest.chars().take(width).collect());
         let room = width.saturating_sub(chars(&right));
+        let said = self.said_in(name, room);
+        // A space at the start; the message, then two spaces; and at least two spaces between the
+        // name and the message, or one after the name alone. The warning comes first, and is cut last.
+        let warning = self.warnings().into_iter().find(|warning| chars(warning) <= room.saturating_sub(3));
+        let warned = warning.as_ref().map_or(0, |warning| chars(warning).saturating_add(2));
+        let said = cut(&said, room.saturating_sub(3).saturating_sub(warned));
+        let said = match &warning {
+            Some(warning) if said.is_empty() => warning.clone(),
+            Some(warning) => format!("{warning}  {said}"),
+            None => said,
+        };
+        let tail = if said.is_empty() { String::new() } else { format!("{said}  ") };
+        let name = cut(name, room.saturating_sub(chars(&tail)).saturating_sub(if said.is_empty() { 2 } else { 3 }));
+        let gap = room.saturating_sub(1usize.saturating_add(chars(&name)).saturating_add(chars(&tail)));
+        let left: String = format!(" {name}{}{tail}", " ".repeat(gap)).chars().chain(std::iter::repeat(' ')).take(room).collect();
+        // The tail ends the left side, which it fits: the warning starts it.
+        let span = warning.map(|warning| {
+            let start = room.saturating_sub(chars(&tail));
+            (start, start.saturating_add(chars(&warning)))
+        });
+        (printable(&format!("{left}{right}")), span)
+    }
+
+    /// What the left side of the status line says, its name aside, `room` characters wide: the
+    /// message or the keys' reminder, the links' labels, a filter, a search. As much as fits of it
+    /// is said ([`Nav::status_warned`]), after the warning.
+    fn said_in(&self, name: &str, room: usize) -> String {
         let said = match &self.message {
             Some(message) => message.clone(),
             // The keys leave the name room for its first characters at least.
@@ -2115,7 +2147,7 @@ impl Nav {
         // A search likewise while it is typed, but for why some of its text was left unread, which
         // comes as it is typed; one kept is always said, with its matches, before anything else
         // there is to say.
-        let said = match self.search.as_ref().map(|search| (search.typing(), search.status())) {
+        match self.search.as_ref().map(|search| (search.typing(), search.status())) {
             Some((true, typed)) if !said.is_empty() => format!("{typed}  {said}"),
             Some((true, typed)) => {
                 let keys = format!("{typed}  {SEARCH_KEYS}");
@@ -2125,27 +2157,7 @@ impl Nav {
             Some((false, kept)) if said.is_empty() => kept,
             Some((false, kept)) => format!("{kept}  {said}"),
             None => said,
-        };
-        // A space at the start; the message, then two spaces; and at least two spaces between the
-        // name and the message, or one after the name alone. The warning comes first, and is cut last.
-        let warning = self.warnings().into_iter().find(|warning| chars(warning) <= room.saturating_sub(3));
-        let warned = warning.as_ref().map_or(0, |warning| chars(warning).saturating_add(2));
-        let said = cut(&said, room.saturating_sub(3).saturating_sub(warned));
-        let said = match &warning {
-            Some(warning) if said.is_empty() => warning.clone(),
-            Some(warning) => format!("{warning}  {said}"),
-            None => said,
-        };
-        let tail = if said.is_empty() { String::new() } else { format!("{said}  ") };
-        let name = cut(name, room.saturating_sub(chars(&tail)).saturating_sub(if said.is_empty() { 2 } else { 3 }));
-        let gap = room.saturating_sub(1usize.saturating_add(chars(&name)).saturating_add(chars(&tail)));
-        let left: String = format!(" {name}{}{tail}", " ".repeat(gap)).chars().chain(std::iter::repeat(' ')).take(room).collect();
-        // The tail ends the left side, which it fits: the warning starts it.
-        let span = warning.map(|warning| {
-            let start = room.saturating_sub(chars(&tail));
-            (start, start.saturating_add(chars(&warning)))
-        });
-        (printable(&format!("{left}{right}")), span)
+        }
     }
 
     /// The status line while a number is typed, exactly `width` characters, none a control character:
@@ -5900,6 +5912,24 @@ mod tests {
         assert!(line.contains(said) && !line.contains("slide 1, step") && line.contains("page 1/4"), "{line:?}");
         nav.message = Some("short".into());
         assert!(nav.status("deck.pptx", 80, false).contains("page 1/4 · slide 1, step 1 of 3"), "the name stays where all fits");
+    }
+
+    /// The left side's room is counted from what the line says: the links' instructions with `f`,
+    /// whole, beside a page's name where they fit; and a warning of 60 characters, whole, at 75
+    /// columns beside the place without the name, its two spaces and the name's three counted.
+    #[test]
+    fn the_status_line_counts_what_its_left_side_says() {
+        let named = Labelled(vec![Some("slide 1, step 1 of 3".to_string()), None, None, None]);
+        let nav = Nav { labels: labels_of(&named), hint: false, ..reader(0, 4, 40, 40) };
+        let with_links = labelled(Nav { labels: nav.labels.clone(), hint: false, ..reader(0, 4, 40, 40) }, Vec::new());
+        let line = with_links.status("deck.pptx", 100, false);
+        assert!(line.contains("f: type a label to follow its link · esc cancel"), "{line:?}");
+        let mut warned = nav;
+        let said = "page 1: notes not shown: the renderer took too long on these";
+        assert_eq!(chars(said), 60);
+        warned.message = Some(said.into());
+        let line = warned.status("deck.pptx", 75, false);
+        assert!(line.contains(said) && line.contains("page 1/4") && !line.contains("slide 1, step"), "{line:?}");
     }
 
     /// The status line says what the document is laid out at, when that isn't the default, before the
