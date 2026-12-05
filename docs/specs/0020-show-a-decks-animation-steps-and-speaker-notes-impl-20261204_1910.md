@@ -211,3 +211,23 @@ Each test failed with its fix reverted, the file copied back after and checked w
    which counts an automatic first step. Built and run again; no test, as it is a benchmark.
 
 Each test failed with its fix reverted (the file copied back and checked).
+
+## Codex review fixes, round 3 (the branch at `970e2bc`)
+
+The owner chose to fix two findings and to record two as known limits.
+
+- **Fixed: turned notes.** The overflow check reads each line's bottom alone, so a line turned 90°
+  could run past the column's bottom unsaid. The notes' text box is now upright, straight and
+  wrapped as well as anchored at the top (`vert`, `rot`, `wrap`, `warp` set in `notes_of`), so the
+  check holds. Test: `notes_turned_are_set_across_and_cut_at_the_bottom`; with the fix reverted, a
+  single turned line not wrapped is not said cut.
+- **Fixed: the status line keeping the step's name over a message that would then fit.** Before
+  the half-line rule, the line now tries the forms that leave the left side's text whole (the
+  message, the search, the warning): with the name, then without it. Test:
+  `a_status_line_drops_the_pages_name_for_a_message_that_then_fits`, at 80 columns with
+  `page 1: notes not shown: deckcraft failed on slide 1's notes`.
+- **Known limit: a search reads ahead of the drawing.** Notes searched before their drawing fails,
+  or marked unread and later drawn at another scale, can disagree with the page. It happens only
+  when the notes' text lays out but their drawing runs out of room.
+- **Known limit: grouped text that an animation scales and that has a PowerPoint 3-D rotation**
+  (`camera_turn`) is laid out again without that turn, so it can wrap otherwise than drawn.

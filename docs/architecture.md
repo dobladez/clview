@@ -992,8 +992,11 @@ through its command) and that a key means one setting
   page, the slide's text then its notes' (`NOTES_TEXT`), and a match in the notes is moved right by
   the slide's width (`NOTES_RECTS`, `Deck::notes_rects`). The notes have no links. Notes that failed
   to draw are kept by the `Deck` (`Deck::unnoted`) until they draw, and a search of their page says
-  they weren't read. The notes' text box is anchored at its top, whatever the notes say, so notes
-  taller than the column are cut at its bottom and said.
+  they weren't read. A known limit: a search reads ahead of the drawing, so notes searched before
+  their drawing fails, or marked unread and drawn later at another scale, can disagree with the
+  page; only notes whose text lays out but whose drawing runs out of room do. The notes' text box is
+  anchored at its top, upright, straight and wrapped, whatever the notes say, so notes taller than
+  the column are cut at its bottom and said.
 - **An image** opens by its header alone and decodes on its renderer's or pool's first render (on a
   render thread, so the keys work while a large photo decodes), which keeps the pixels for its
   renders at other sizes and lets them go with it; a picture on disk is read again to decode, one
@@ -2195,6 +2198,8 @@ nothing in it, as at the pin. A text box in a group that the step scales is laid
 size on the slide, its type in points, as the renderer sets it (`relaid`: `text_space` and
 `text_transform` written as coefficients, deckcraft's `shape_geometry` and `deckcraft_text::layout`
 over the placed body, whose fields already hold what they show); a table's cell is left as placed.
+A known limit: such a text with a PowerPoint 3-D rotation (`camera_turn`) is laid out again without
+that turn, so its lines may break otherwise than drawn.
 `paired` checks the count of shapes' actions too, and pairs them with their shapes in their order,
 not by id; at a step an action is its shape's own box as the step places it (`Acted`). Each `Drawn`
 holds the moved transform, and the lines laid out again if any, so `text_of`, `boxes` and

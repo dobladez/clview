@@ -2063,11 +2063,19 @@ impl Nav {
         let saying = self.message.is_some() || self.search.is_some() || self.hints.is_some() || self.filter.is_some() || !self.warnings().is_empty();
         let left = if saying && !unlabelled.is_empty() { width / 2 } else { 0 };
         let shortest = unlabelled.last().or(labelled.last()).cloned().unwrap_or_default();
+        // What the left side says whole, but for the name: a form that leaves it that is taken
+        // before one that would cut it, without the name if need be.
+        let whole = [self.message.clone(), self.search.as_ref().map(Search::status), self.warnings().into_iter().next()];
+        let whole = whole.iter().flatten().map(|said| chars(said).saturating_add(2)).sum::<usize>().saturating_add(3);
+        let leaves_whole = |r: &&String| chars(r).saturating_add(whole) <= width;
         let leaves = |r: &&String| chars(r).saturating_add(left) <= width;
         let fits = |r: &&String| chars(r) <= width;
         let right = labelled
             .iter()
-            .find(leaves)
+            .filter(|_| saying && !unlabelled.is_empty())
+            .find(leaves_whole)
+            .or_else(|| unlabelled.iter().filter(|_| saying).find(leaves_whole))
+            .or_else(|| labelled.iter().find(leaves))
             .or_else(|| unlabelled.iter().find(leaves))
             .or_else(|| unlabelled.iter().find(fits))
             .or_else(|| labelled.iter().find(fits))
@@ -5876,6 +5884,22 @@ mod tests {
         let line = nav.status("deck.pptx", 60, false);
         assert!(line.contains("--pages picks them as laid out") && !line.contains("slide 1") && line.contains("page 10000/15000"), "{line:?}");
         assert_eq!(chars(&line), 60);
+    }
+
+    /// A message that the page's name would cut, but that fits beside the place without it, is said
+    /// whole: at 80 columns, a page's warning beside `page 1/4`, not `page 1/4 · slide 1, step 1 of 3`.
+    /// (The words of the presentations' backend, but for its library's name, which the viewer never
+    /// names.)
+    #[test]
+    fn a_status_line_drops_the_pages_name_for_a_message_that_then_fits() {
+        let named = Labelled(vec![Some("slide 1, step 1 of 3".to_string()), None, None, None]);
+        let mut nav = Nav { labels: labels_of(&named), hint: false, ..reader(0, 4, 40, 40) };
+        let said = "page 1: notes not shown: the renderer failed on slide 1's notes";
+        nav.message = Some(said.into());
+        let line = nav.status("deck.pptx", 80, false);
+        assert!(line.contains(said) && !line.contains("slide 1, step") && line.contains("page 1/4"), "{line:?}");
+        nav.message = Some("short".into());
+        assert!(nav.status("deck.pptx", 80, false).contains("page 1/4 · slide 1, step 1 of 3"), "the name stays where all fits");
     }
 
     /// The status line says what the document is laid out at, when that isn't the default, before the

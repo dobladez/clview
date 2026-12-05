@@ -23,7 +23,7 @@ use std::time::{Duration, Instant};
 use deckcraft_anim::Timeline;
 use deckcraft_model::resolve::{self, Ctx};
 use deckcraft_model::style::{ColorRef, Fill};
-use deckcraft_model::text::{Action, Anchor as TextAnchor, Hyperlink, Paragraph, TextBody};
+use deckcraft_model::text::{Action, Anchor as TextAnchor, Hyperlink, Paragraph, TextBody, TextDir};
 use deckcraft_model::{Background, Presentation, Rgba, Shape, ShapeId, ShapeKind, Size, Slide, Xfrm};
 use deckcraft_render::{ParaState, Placed, PlacedText, RenderOpts, ShapeState};
 use deckcraft_text::datetime::DateTime;
@@ -722,7 +722,8 @@ impl Held {
 
 /// The presentation made of `presentation`'s speaker notes, for the column beside each slide: its
 /// slides at the column's size, half as wide as a slide and as tall, each white, without its
-/// master's or its layout's shapes, holding one text box of the slide's notes, anchored at its top. What the notes'
+/// master's or its layout's shapes, holding one text box of the slide's notes, anchored at its top,
+/// its lines running across and wrapped. What the notes'
 /// text doesn't set comes from the slide master, as for any text box, and its colours from the
 /// theme's dark text on its light paper, whatever the master maps them to. A copy costs little: a
 /// presentation holds its slides, masters and media behind `Arc`.
@@ -738,10 +739,15 @@ fn notes_of(presentation: &Presentation) -> Presentation {
         .slides
         .iter()
         .map(|slide| {
-            // At the top, whatever the notes say: notes taller than the column are cut at its
-            // bottom, and said, never shifted up past its top.
+            // At the top, upright, straight and wrapped, whatever the notes say: notes taller than
+            // the column are cut at its bottom, and said, never shifted up past its top nor run
+            // past one of its sides.
             let mut notes = slide.notes.clone();
             notes.body.anchor = Some(TextAnchor::Top);
+            notes.body.vert = Some(TextDir::Horizontal);
+            notes.body.rot = Some(0.0);
+            notes.body.wrap = Some(true);
+            notes.body.warp = None;
             let text = Shape {
                 id: ShapeId(1),
                 xfrm: Some(Xfrm { x: 0.0, y: 0.0, w: column, h: height, ..Xfrm::default() }),
@@ -3395,6 +3401,19 @@ mod tests {
             answer[8]
         };
         assert_eq!((cut(&mut held, 0), cut(&mut held, 1)), (1, 0));
+    }
+
+    /// Notes turned a quarter, in one line that doesn't wrap, are set across and wrapped in their
+    /// column, so what is taller than it is cut at its bottom, and said.
+    #[test]
+    fn notes_turned_are_set_across_and_cut_at_the_bottom() {
+        let mut p = with_shapes(|_| Vec::new());
+        let mut notes = TextBody::from_text(&"Words of the notes ".repeat(100));
+        (notes.body.vert, notes.body.wrap) = (Some(TextDir::Vertical), Some(false));
+        Arc::make_mut(&mut p.slides[0]).notes = notes;
+        let mut held = Held { presentation: Some((p, None)), ..Held::default() };
+        let (kind, answer) = held.answer(NOTES_DRAW, [0u32.to_le_bytes(), 0.25f32.to_le_bytes()].concat());
+        assert_eq!((kind, answer.get(8).copied()), (NOTED, Some(1)), "{}", String::from_utf8_lossy(&answer));
     }
 
     /// The worker's walk pairs each text that deckcraft places with its shape, at the pin: a text on
