@@ -30,6 +30,9 @@ works today. A version's section becomes the notes of its
 
 - On macOS, an Org document given as `/dev/stdin` and redirected from a file showed without its
   first 1,024 bytes. clv now reads it whole, as through a pipe.
+- clv keeps a file's pages on screen until the pages that replace them are placed. That holds for
+  the list after Esc, a document laid out again, and a file that `r` reloads. Before this release,
+  the screen went blank while the new pages rendered.
 
 ## 0.7.0 (2026-11-30)
 
