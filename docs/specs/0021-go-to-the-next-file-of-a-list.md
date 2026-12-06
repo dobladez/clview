@@ -1,6 +1,6 @@
 # Spec-0021: Go from a file to the next or the previous file of its list
 
-- **Status:** Implementing
+- **Status:** Done
 - **Date:** 2026-12-03
 - **Related:** [Several files](../usage.md#several-files), [Keys](../usage.md#keys),
   [The status line](../usage.md#the-status-line) and [Filtering a list](../usage.md#filtering-a-list)
@@ -384,7 +384,7 @@ One checkbox each: a session's work, and a commit that builds and passes on its 
 - [x] Tests added, each seen failing without the change: the `next_file_…`, `file_place_…` and
   `at_file_end_…` tests in `tests/it/view_pager.rs` and in `src/view/pager.rs`, and the test of
   `?` at 80 columns in a file from a list.
-- [ ] Manual: each task's check in kitty. Task 1's check again in a pane of a private tmux server
+- [x] Manual: each task's check in kitty. Task 1's check again in a pane of a private tmux server
   (`tmux -L`), and in kitty with `--protocol ascii`, in text cells. Task 4's check on pictures,
   on PDFs, on Markdown files and on a mix.
 - [x] The ADR for the stop, the pause and the default, with what was tried.
@@ -400,3 +400,4 @@ One checkbox each: a session's work, and a commit that builds and passes on its 
   the left pages kept in `sent`, the wait that goes back to the list first, the option read in
   `asked`. Said: Backspace stops a wait, several files skipped, skips that reach the end.
 - 2026-12-04 — Implementing ([notes](0021-go-to-the-next-file-of-a-list-impl-20261204_1909.md)).
+- 2026-12-06 — Done.
