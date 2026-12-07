@@ -74,9 +74,10 @@ when either setting turns.
 
 - The option is `--show-notes off|beside`, the command is `cycle-show-notes`, and the key is `m`.
   The default is `off`. It applies to every format that the backend opens, the `.ppt` group too.
-- With `beside`, each page is the slide with a column on its right. The column is half as wide as
-  the slide, as tall as the slide, and white. It holds the slide's notes, with the presentation's
-  fonts and with the formatting of the notes' own text.
+- With `beside`, each page is the slide with a column on its right, and a gap between the two, a
+  48th of the slide's width, clear, so that the terminal's own colour shows, as between pages. The
+  column is half as wide as the slide, as tall as the slide, and white. It holds the slide's notes,
+  with the presentation's fonts and with the formatting of the notes' own text.
 - A slide without notes has an empty column, so that every page keeps one size.
 - Notes taller than the column are cut at its bottom, with the page warning `notes cut short`.
 - With `beside`, `/` searches the notes too. On each page, they come after the slide's text. With
@@ -357,3 +358,5 @@ One checkbox each: a session's work, and a commit that builds and passes on its 
   worker dies on are unit tests with fake workers (implementation).
 - 2026-12-04 — Approach corrected: the renderer asks no state of the master's and the layout's
   shapes, only of the slide's own; it said it asked every shape's (Codex review, implementation).
+- 2026-12-07 — A clear gap between a slide and its notes' column, a 48th of the slide's width: the
+  owner asked for it, so that the two read as apart.

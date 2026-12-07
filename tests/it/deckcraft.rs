@@ -1148,7 +1148,11 @@ fn pager_steps_links_are_those_each_page_draws() {
 // Notes beside the slide (Spec-0020).
 
 /// Where the notes' column of a slide of 960 × 540 points is on its page.
-const COLUMN: [f32; 4] = [960.0, 0.0, 1440.0, 540.0];
+const COLUMN: [f32; 4] = [980.0, 0.0, 1460.0, 540.0];
+
+/// A page with its notes, as wide again as its slide by this share: the gap, a 48th of the slide,
+/// and the column, half of it. A slide of 960 points makes a page of 1460, the gap from 960 to 980.
+const NOTED: f32 = 1.5 + 1.0 / 48.0;
 
 /// Three slides of 960 × 540 points: the first with notes, `Speak of zebras`; the second without;
 /// the third with notes longer than their column.
@@ -1164,18 +1168,29 @@ fn noted() -> Presentation {
 }
 
 /// With `--show-notes beside`, each page is its slide with a column on the right, half as wide,
-/// white, its notes drawn in it: a slide without notes has an empty column, and notes taller than
-/// it are cut at its bottom, said. Without it, the pages are the slides alone.
+/// white, its notes drawn in it, and a clear gap between the two, a 48th of the slide wide: a slide
+/// without notes has an empty column, and notes taller than it are cut at its bottom, said. Without
+/// it, the pages are the slides alone.
 #[test]
 fn notes_beside_a_slide_widen_its_page_and_are_drawn_in_their_column() {
     let path = exported("slides-notes", "noted.pptx", &noted());
     let (pages, said) = printed(&path, &["--show-notes", "beside"]);
     assert_eq!(said, "warning: page 3: notes cut short\n");
     let sizes: Vec<(u32, u32)> = pages.iter().map(|page| page.dimensions()).collect();
-    assert!(pages.len() == 3 && shaped(&sizes, 1440.0, 540.0), "{sizes:?}");
-    let column: Vec<usize> = pages.iter().map(|page| ink_on(page, 1440.0, COLUMN)).collect();
+    assert!(pages.len() == 3 && shaped(&sizes, 1460.0, 540.0), "{sizes:?}");
+    let column: Vec<usize> = pages.iter().map(|page| ink_on(page, 1460.0, COLUMN)).collect();
     assert!(column[0] > 50 && column[1] == 0 && column[2] > column[0], "the notes' ink: {column:?}");
-    assert!(ink_on(&pages[1], 1440.0, [0.0, 0.0, 960.0, 540.0]) > 20, "the slide beside it");
+    assert!(ink_on(&pages[1], 1460.0, [0.0, 0.0, 960.0, 540.0]) > 20, "the slide beside it");
+    // The gap, clear from top to bottom, so the terminal's own colour shows; the slide and the
+    // column on each side of it, not.
+    let out = view(&path, &["--protocol", "kitty", "--show-notes", "beside"]);
+    let page = ::image::load_from_memory(&images(&out.stdout)[1].png).unwrap().to_rgba8();
+    let scale = page.width() as f32 / 1460.0;
+    let alpha = |x: f32| {
+        (0..page.height()).map(|y| page.get_pixel((x * scale) as u32, y).0[3]).fold((u8::MAX, 0), |(least, most), a| (least.min(a), most.max(a)))
+    };
+    let ((slide, _), (_, gap), (column, _)) = (alpha(950.0), alpha(970.0), alpha(990.0));
+    assert!(gap == 0 && slide > 240 && column > 240, "{:?}", (alpha(950.0), alpha(970.0), alpha(990.0)));
     let white = |page: &::image::RgbImage| {
         let x = page.width() * 3 / 4;
         (0..page.height()).all(|y| page.get_pixel(x, y).0 == [255, 255, 255])
@@ -1197,10 +1212,10 @@ fn notes_ppt_are_drawn_and_searched() {
     assert!(said.is_empty() && pages.len() == 1, "{said}");
     let (bare, _) = printed(&path, &[]);
     let ratio = pages[0].width() as f32 / bare[0].width() as f32 * bare[0].height() as f32 / pages[0].height() as f32;
-    assert!((ratio - 1.5).abs() < 0.01, "a column half as wide: {ratio}");
-    let wide = 1.5 * bare[0].width() as f32 * 540.0 / bare[0].height() as f32;
-    let slide = wide / 1.5;
-    assert!(ink_on(&pages[0], wide, [slide, 0.0, wide, 540.0]) > 50, "the notes in their column");
+    assert!((ratio - NOTED).abs() < 0.01, "a gap and a column half as wide: {ratio}");
+    let wide = NOTED * bare[0].width() as f32 * 540.0 / bare[0].height() as f32;
+    let column = wide / NOTED * (1.0 + 1.0 / 48.0);
+    assert!(ink_on(&pages[0], wide, [column, 0.0, wide, 540.0]) > 50, "the notes in their column");
     if !pty_works() {
         return;
     }
@@ -1216,7 +1231,7 @@ fn notes_ppt_are_drawn_and_searched() {
 }
 
 /// In the pager, `m` puts the notes beside the slide and takes them away on the same page, its
-/// width as wide again by half; `/` finds a word of the notes after the slide's words, tinted in
+/// width as wide again by half and a gap; `/` finds a word of the notes after the slide's words, tinted in
 /// the column; and with the steps on, on each page of the slide.
 #[test]
 fn pager_notes_m_keeps_the_page_and_slash_finds_the_notes_after_the_slide() {
@@ -1240,7 +1255,7 @@ fn pager_notes_m_keeps_the_page_and_slash_finds_the_notes_after_the_slide() {
     let alone = shape_of(&view.text());
     let before = view.text().len();
     view.press("m");
-    let wider = |t: &str| pngs(t).iter().any(|(_, page)| (page.width() as f32 / page.height() as f32 / alone - 1.5).abs() < 0.01);
+    let wider = |t: &str| pngs(t).iter().any(|(_, page)| (page.width() as f32 / page.height() as f32 / alone - NOTED).abs() < 0.01);
     view.wait_until("the notes beside, the page as wide again by half", |t| t.get(before..).is_some_and(|t| drawn(t, "page 2/2") && wider(t)));
     view.press("/zebra\r");
     view.wait_until("the slide's word first", |t| last_bar(t).contains(" /zebra 1/2 ") && last_bar(t).contains(" page 2/2 "));
@@ -1287,7 +1302,7 @@ fn pager_steps_and_notes_turn_together_on_the_same_slide() {
     view.wait_until("its last step", |t| t.get(before..).is_some_and(|t| drawn(t, "page 3/4 · slide 1, step 3 of 3")));
     let before = view.text().len();
     view.press("m");
-    let wider = |t: &str| pngs(t).iter().any(|(_, page)| (page.width() as f32 / page.height() as f32 / alone - 1.5).abs() < 0.01);
+    let wider = |t: &str| pngs(t).iter().any(|(_, page)| (page.width() as f32 / page.height() as f32 / alone - NOTED).abs() < 0.01);
     view.wait_until("the notes beside, the page as wide again by half", |t| {
         t.get(before..).is_some_and(|t| drawn(t, "page 3/4 · slide 1, step 3 of 3") && wider(t))
     });

@@ -241,3 +241,25 @@ The owner chose to fix two findings and to record two as known limits.
   `the_status_line_counts_what_its_left_side_says`, both halves seen failing with round 3's count.
 - **The notes' insets** are no less than nothing, so notes are set within their column. Test:
   `notes_with_an_inset_below_nothing_are_set_within_their_column`, seen failing without the clamp.
+
+## A gap between the slide and its notes (the owner, 2026-12-07)
+
+- **The gap** is a 48th of the slide's width (`GAP`), about 0.2 in on a slide 10 in wide, rounded in
+  pixels as the column is (`page_size`, `drawn_size`), so at least a pixel. The page is the slide,
+  the gap and the column (`noted_width`), and the limits check the three together. A match in the
+  notes moves right by the slide and the gap.
+- **Clear, not gray.** Every path keeps alpha, so the terminal's own colour shows, as between pages:
+  - kitty's PNG (`encode_png`) writes RGBA once any pixel is translucent;
+  - the raw path (`f=32`, `files.rs`) writes straight RGBA;
+  - tmux wraps the escape codes and changes no pixel;
+  - text cells (`cells.rs`, `sample`) leave a box that is mostly clear as the terminal's
+    background, since it can't know that colour;
+  - a print through a pipe goes through the same encoders;
+  - a search's tint (`search::tinted`) leaves a pixel of no alpha alone;
+  - the theme's dark paper is the documents' and diagrams' setting, never a presentation's, and no
+    document shows a presentation as a picture.
+- **Tests:** `deckcraft::notes_beside_…` checks the page 1,460 points wide for a slide of 960, and
+  the gap's alpha 0 from top to bottom with the slide and the column opaque on each side; the
+  `.ppt`'s and the pager's tests check the new width (`NOTED`); the unit tests of the column check
+  the gap's clear pixel and its share of `page_size`. Seen failing: with the backend as before, the
+  page's width (pages of 800 × 300 pixels, 1,440 to 540, where 1,460 to 540 was expected); with the gap filled white, its alpha.

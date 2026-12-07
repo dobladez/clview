@@ -985,12 +985,17 @@ through its command) and that a key means one setting
   Its colours map the theme's dark text onto its light paper, whatever the master maps. A page is
   then two requests (`noted`): the slide's `DRAW`, and the notes' `NOTES_DRAW`, answered with the
   column's pixels and whether a line of the notes goes past its bottom (`NOTED`). The viewer joins
-  the two, row by row. Notes that fail leave the column white, and the page says why, so they cost
-  the column and not the slide. Both sides check the whole page, the slide's width in pixels and the
-  column's, each as deckcraft rounds it, against `MAX_PIXELS` and `MAX_SIDE` before they draw
-  (`page_size`). `Source::size` is the slide's size, half as wide again. A search reads two chunks a
-  page, the slide's text then its notes' (`NOTES_TEXT`), and a match in the notes is moved right by
-  the slide's width (`NOTES_RECTS`, `Deck::notes_rects`). The notes have no links. Notes that failed
+  the two, row by row, with a gap between them, a 48th of the slide's width (`GAP`), of clear pixels:
+  every way a page reaches the terminal keeps its alpha (a PNG is RGBA once a pixel is translucent,
+  `f=32` is straight RGBA, tmux passes it on, text cells leave a box that is mostly clear as the
+  terminal's colour, and a search's tint leaves a clear pixel alone), so the terminal's own colour
+  shows there, as between pages. Notes that fail leave the column white, and the page says why, so
+  they cost the column and not the slide. Both sides check the whole page, the slide's width in
+  pixels, the gap's and the column's, each as deckcraft rounds it, against `MAX_PIXELS` and
+  `MAX_SIDE` before they draw (`page_size`). `Source::size` is the slide's size, wider by the gap
+  and the column (`noted_width`). A search reads two chunks a page, the slide's text then its notes'
+  (`NOTES_TEXT`), and a match in the notes is moved right by the slide's width and the gap
+  (`NOTES_RECTS`, `Deck::notes_rects`). The notes have no links. Notes that failed
   to draw are kept by the `Deck` (`Deck::unnoted`) until they draw, and a search of their page says
   they weren't read. A known limit: a search reads ahead of the drawing, so notes searched before
   their drawing fails, or marked unread and drawn later at another scale, can disagree with the

@@ -1675,7 +1675,8 @@ at rest, and so does each slide after it: each says `3 clicks of animation, past
 The first page says where the steps stop: `steps shown up to slide 41 of 300`.
 
 `m`, or `--show-notes beside`, puts each slide's speaker notes in a column on the right of its page,
-half as wide as the slide and as tall. The column is white, and deckcraft draws the notes in it with
+half as wide as the slide and as tall, with a narrow gap between the two in the terminal's own
+colour. The column is white, and deckcraft draws the notes in it with
 the presentation's fonts and the notes' own formatting. What the notes don't set comes from the
 presentation's slide master, so they may look other than in PowerPoint's Notes Page. A slide without
 notes has an empty column, so every page keeps one size. Notes taller than the column are cut at its

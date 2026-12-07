@@ -644,7 +644,7 @@ impl Held {
         let Some((presentation, now)) = &self.presentation else { return (NOT_HELD, Vec::new()) };
         let (now, size) = (*now, size_of(presentation));
         let Some(index) = usize::try_from(slide).ok().filter(|i| *i < presentation.slides.len()) else { return refused(NO_SLIDE) };
-        let Some(((_, h), column)) = page_size(size, scale) else { return refused(TOO_LARGE) };
+        let Some(((_, h), _, column)) = page_size(size, scale) else { return refused(TOO_LARGE) };
         let Some(notes) = self.notes() else { return (NOT_HELD, Vec::new()) };
         let opts = RenderOpts { scale: f64::from(scale), now, ..RenderOpts::default() };
         let before = deckcraft_render::panics_caught();
@@ -772,14 +772,25 @@ fn notes_of(presentation: &Presentation) -> Presentation {
     notes
 }
 
+/// How wide the gap between a slide and its notes' column is, a share of the slide's width: about
+/// 0.2 in on a slide 10 in wide. The owner asked for it, so that the two read as apart.
+const GAP: f64 = 1.0 / 48.0;
+
+/// How wide a page of a slide `width` points and its notes is, in points: the slide, the gap and
+/// the column, half as wide as the slide.
+fn noted_width(width: f64) -> f64 {
+    width * (1.5 + GAP)
+}
+
 /// The size in pixels of a page of a slide `size` points and its notes' column, drawn at `scale`:
-/// the slide's, and the column's width, each as deckcraft rounds them. `None` past
+/// the slide's, the gap's width and the column's, each as deckcraft rounds them. `None` past
 /// [`MAX_PIXELS`] or deckcraft's longest side, for the whole page.
-fn page_size(size: (f64, f64), scale: f32) -> Option<((u32, u32), u32)> {
+fn page_size(size: (f64, f64), scale: f32) -> Option<((u32, u32), u32, u32)> {
     let (w, h) = drawn_size(size.0, size.1, scale)?;
+    let (gap, _) = drawn_size(size.0 * GAP, size.1, scale)?;
     let (column, _) = drawn_size(size.0 / 2.0, size.1, scale)?;
-    let wide = w.checked_add(column).filter(|wide| *wide <= deckcraft_render::MAX_SIDE)?;
-    (u64::from(wide).saturating_mul(u64::from(h)) <= MAX_PIXELS).then_some(((w, h), column))
+    let wide = w.checked_add(gap)?.checked_add(column).filter(|wide| *wide <= deckcraft_render::MAX_SIDE)?;
+    (u64::from(wide).saturating_mul(u64::from(h)) <= MAX_PIXELS).then_some(((w, h), gap, column))
 }
 
 /// Why a page isn't drawn at the size asked.
@@ -2035,10 +2046,11 @@ fn paged(deck: &Deck, table: &Table, notes: bool, said: Option<&str>, request: R
 
 /// Slide `slide` of `deck` at `step`, and its notes in the column beside it, drawn at
 /// `request.scale` for page `request.page`, with the slide's warnings and the clicks of its
-/// animations, as [`Deck::slide`]. Two requests to the worker: notes that fail leave the column
+/// animations, as [`Deck::slide`]. Between the two, a gap ([`GAP`]), clear, so that the terminal's
+/// own colour shows, as between pages. Two requests to the worker: notes that fail leave the column
 /// white, and say why. A page past the limits fails as a slide does, before either is drawn.
 fn noted(deck: &Deck, request: Request, slide: usize, step: Step) -> (Frame, u32) {
-    let Some(((w, h), column)) = page_size(deck.summary.size, request.scale) else { return (Frame::failed(request, TOO_LARGE.into()), 0) };
+    let Some(((w, h), gap, column)) = page_size(deck.summary.size, request.scale) else { return (Frame::failed(request, TOO_LARGE.into()), 0) };
     let (mut frame, clicks) = deck.slide(request, slide, step);
     if frame.error.is_some() {
         return (frame, clicks);
@@ -2046,12 +2058,12 @@ fn noted(deck: &Deck, request: Request, slide: usize, step: Step) -> (Frame, u32
     let notes = deck.notes(slide, request.scale, (column, h));
     deck.noted(slide, notes.as_ref().err());
     // Within MAX_PIXELS, as page_size checked, so each fits in usize.
-    let (w, column, h) = (w as usize, column as usize, h as usize);
+    let (w, gap, column, h) = (w as usize, gap as usize, column as usize, h as usize);
     let mut pixels = Vec::new();
-    if pixels.try_reserve_exact(w.saturating_add(column).saturating_mul(h).saturating_mul(4)).is_err() {
+    if pixels.try_reserve_exact(w.saturating_add(gap).saturating_add(column).saturating_mul(h).saturating_mul(4)).is_err() {
         return (Frame::failed(request, "no room for the page's pixels".into()), clicks);
     }
-    let white = vec![u8::MAX; column.saturating_mul(4)];
+    let (white, clear) = (vec![u8::MAX; column.saturating_mul(4)], vec![0; gap.saturating_mul(4)]);
     let rows = frame.rgba.chunks(w.saturating_mul(4).max(1));
     let theirs: Box<dyn Iterator<Item = &[u8]>> = match &notes {
         Ok((_, noted)) => Box::new(noted.as_ref().chunks(column.saturating_mul(4).max(1))),
@@ -2059,6 +2071,7 @@ fn noted(deck: &Deck, request: Request, slide: usize, step: Step) -> (Frame, u32
     };
     for (row, beside) in rows.zip(theirs).take(h) {
         pixels.extend_from_slice(row);
+        pixels.extend_from_slice(&clear);
         pixels.extend_from_slice(beside);
     }
     match notes {
@@ -2066,8 +2079,8 @@ fn noted(deck: &Deck, request: Request, slide: usize, step: Step) -> (Frame, u32
         Ok((false, _)) => {}
         Err(why) => frame.warnings.push(format!("notes not shown: {why}")),
     }
-    // The column's width at most MAX_SIDE, so exact as u32.
-    frame.width = frame.width.saturating_add(column as u32);
+    // The gap's and the column's widths within MAX_SIDE, so exact as u32.
+    frame.width = frame.width.saturating_add(gap as u32).saturating_add(column as u32);
     frame.rgba = Pixels::new(pixels);
     (frame, clicks)
 }
@@ -2304,8 +2317,8 @@ impl Deck {
         else {
             return Err(NO_SLIDE.into());
         };
-        // The column starts at the slide's right edge.
-        let right = self.summary.size.0 as f32;
+        // The column starts past the slide and the gap.
+        let right = (self.summary.size.0 * (1.0 + GAP)) as f32;
         let rect = |rect: &[u8; 16]| {
             let (sides, _) = rect.as_chunks::<4>();
             let mut out = [f32::NAN; 4];
@@ -2820,10 +2833,10 @@ impl Source for Slides {
     }
 
     /// The size the pager lays a page out by, narrowed from the worker's own: with the notes, the
-    /// slide's and the column's, half as wide.
+    /// slide's, the gap's and the column's, half as wide ([`noted_width`]).
     fn size(&self, page: usize) -> Option<(f32, f32)> {
         let (width, height) = self.deck.summary.size;
-        let width = if self.at.notes { width * 1.5 } else { width };
+        let width = if self.at.notes { noted_width(width) } else { width };
         self.table.place(page).map(|_| (width as f32, height as f32))
     }
 
@@ -3340,9 +3353,9 @@ mod tests {
         static SERVICE: Service = Service::new(|| worker::spawn(&DIES));
         let deck = Deck::read(Kind::Package, Kept::Memory(some_bytes()), &SERVICE).unwrap();
         let frame = paged(&deck, &Table::Rest(2), true, None, tiny());
-        // The slide 2 × 1 pixels, and its column 1.
-        assert_eq!((frame.error, frame.width, frame.height), (None, 3, 1));
-        assert_eq!(&frame.rgba[..], &[255, 0, 0, 255, 255, 0, 0, 255, 255, 255, 255, 255]);
+        // The slide 2 × 1 pixels, the gap 1, clear, and the column 1, white.
+        assert_eq!((frame.error, frame.width, frame.height), (None, 4, 1));
+        assert_eq!(&frame.rgba[..], &[255, 0, 0, 255, 255, 0, 0, 255, 0, 0, 0, 0, 255, 255, 255, 255]);
         assert_eq!(frame.warnings, ["notes not shown: deckcraft failed on slide 1's notes"]);
         assert_eq!(deck.kills.load(Ordering::Relaxed), 1);
         let alone = paged(&deck, &Table::Rest(2), false, None, tiny());
@@ -3374,7 +3387,7 @@ mod tests {
     #[test]
     fn notes_a_page_past_the_limits_fails_with_its_column_and_not_without() {
         assert!(drawn_size(960.0, 540.0, 10.0).is_some() && page_size((960.0, 540.0), 10.0).is_none(), "past MAX_PIXELS with its column");
-        assert_eq!(page_size((960.0, 540.0), 9.0), Some(((8640, 4860), 4320)));
+        assert_eq!(page_size((960.0, 540.0), 9.0), Some(((8640, 4860), 180, 4320)));
         assert!(drawn_size(10_000.0, 10.0, 1.5).is_some() && page_size((10_000.0, 10.0), 1.5).is_none(), "past the longest side");
         let _turn = serial();
         static DYING: Fake = Fake(|| Box::new(DiesDrawing));
