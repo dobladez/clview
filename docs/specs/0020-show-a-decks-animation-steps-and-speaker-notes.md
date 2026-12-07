@@ -78,7 +78,10 @@ when either setting turns.
   48th of the slide's width, clear, so that the terminal's own colour shows, as between pages. The
   column is half as wide as the slide, as tall as the slide, and white. It holds the slide's notes,
   with the presentation's fonts and with the formatting of the notes' own text.
-- A slide without notes has an empty column, so that every page keeps one size.
+- The column has a title at its top, `Presentation notes`: small, gray, in the presentation's font,
+  aligned right, on one line. The notes start below it. It is on every page with the column, a slide
+  without notes too, and it is never searched and has no link.
+- A slide without notes has an empty column, but for its title, so that every page keeps one size.
 - Notes taller than the column are cut at its bottom, with the page warning `notes cut short`.
 - With `beside`, `/` searches the notes too. On each page, they come after the slide's text. With
   `steps-as-pages` on, each page of the slide shows the notes, so each page searches them.
@@ -360,3 +363,5 @@ One checkbox each: a session's work, and a commit that builds and passes on its 
   shapes, only of the slide's own; it said it asked every shape's (Codex review, implementation).
 - 2026-12-07 — A clear gap between a slide and its notes' column, a 48th of the slide's width: the
   owner asked for it, so that the two read as apart.
+- 2026-12-07 — A title at the top of the notes' column, `Presentation notes`, small and gray,
+  aligned right: the owner asked for it, so that an empty column reads as no notes.

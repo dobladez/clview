@@ -263,3 +263,23 @@ The owner chose to fix two findings and to record two as known limits.
   `.ppt`'s and the pager's tests check the new width (`NOTED`); the unit tests of the column check
   the gap's clear pixel and its share of `page_size`. Seen failing: with the backend as before, the
   page's width (pages of 800 × 300 pixels, 1,440 to 540, where 1,460 to 540 was expected); with the gap filled white, its alpha.
+
+## A title on the notes' column (the owner, 2026-12-07)
+
+- **What deckcraft sets.** A second text box of the notes' presentation, first on each of its
+  slides (`titled`): `Presentation notes`, in a run of 9 points with a gray fill (128, 128, 128),
+  in a paragraph aligned right, its body at the top, across, not turned and not wrapped. The font is
+  what the slide master gives a text box, the presentation's. A fixed size rather than 60% of the
+  notes': the notes' size is what they inherit, often unset in the body, and 9 points reads as small
+  at the column's usual zoom. deckcraft sets all of it as asked.
+- **The notes start below it** (`TITLE_HEIGHT`: a line of 9 points and the box's insets, 18 points),
+  their text box as tall as what is left. The top anchor, the clamped insets and the overflow check
+  stay; the check reads the texts after the title.
+- **Never searched.** The title is the first text placed, so `Held::noted` takes its `Drawn` out:
+  the notes' text and rectangles are the notes' alone, and line up as before.
+- **Tests:** `deckcraft::notes_beside_…` checks the title's pixels at the column's top right on
+  every page, nothing under it in an empty column, and the notes' first ink below it;
+  `notes_their_title_is_not_searched` checks the notes' text without the title and a word's
+  rectangle below its box. Seen failing: with the backend as before, no title; with the title
+  searched, `Presentation notes\nShort notes`; with the notes set from the column's top, their ink
+  under the title.

@@ -1676,10 +1676,11 @@ The first page says where the steps stop: `steps shown up to slide 41 of 300`.
 
 `m`, or `--show-notes beside`, puts each slide's speaker notes in a column on the right of its page,
 half as wide as the slide and as tall, with a narrow gap between the two in the terminal's own
-colour. The column is white, and deckcraft draws the notes in it with
-the presentation's fonts and the notes' own formatting. What the notes don't set comes from the
+colour. The column is white, with a small gray title at its top right, `Presentation notes`,
+which `/` never finds. Below the title, deckcraft draws the notes with the presentation's fonts
+and the notes' own formatting. What the notes don't set comes from the
 presentation's slide master, so they may look other than in PowerPoint's Notes Page. A slide without
-notes has an empty column, so every page keeps one size. Notes taller than the column are cut at its
+notes has a column with its title alone, so every page keeps one size. Notes taller than the column are cut at its
 bottom, wherever the notes say they sit, and the page says `notes cut short`. `/` searches the notes too, after the slide's text on
 each page. With the steps on, each page of a slide has its notes, so each page finds them. Links in
 the notes aren't labelled. `m` keeps the page, and the place on it. A PowerPoint 97-2003

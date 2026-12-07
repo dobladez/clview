@@ -981,7 +981,10 @@ through its command) and that a key means one setting
   **Notes beside the slides** (`show-notes`, a relayout setting of both groups, `At::notes`). No call
   of deckcraft's renderer draws a slide's notes, so the worker makes a presentation of them
   (`notes_of`), once, from a copy of the one held: its slides as wide as half a slide and as tall,
-  each white, without its master's or its layout's shapes, holding one text box of the slide's notes.
+  each white, without its master's or its layout's shapes, holding two text boxes: the column's title
+  (`TITLE`, `titled`), 9 points, gray, aligned right, on one line, at the top, and below it the
+  slide's notes. The title is the first text placed, so the overflow check and a search of the notes
+  (`Held::noted`, its `Drawn` taken out) leave it out.
   Its colours map the theme's dark text onto its light paper, whatever the master maps. A page is
   then two requests (`noted`): the slide's `DRAW`, and the notes' `NOTES_DRAW`, answered with the
   column's pixels and whether a line of the notes goes past its bottom (`NOTED`). The viewer joins

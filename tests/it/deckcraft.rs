@@ -1168,9 +1168,10 @@ fn noted() -> Presentation {
 }
 
 /// With `--show-notes beside`, each page is its slide with a column on the right, half as wide,
-/// white, its notes drawn in it, and a clear gap between the two, a 48th of the slide wide: a slide
-/// without notes has an empty column, and notes taller than it are cut at its bottom, said. Without
-/// it, the pages are the slides alone.
+/// white, its notes drawn in it, and a clear gap between the two, a 48th of the slide wide. The
+/// column has a small gray title at its top right, `Presentation notes`, on every page, and the
+/// notes start below it: a slide without notes has a column with the title alone, and notes taller
+/// than it are cut at its bottom, said. Without it, the pages are the slides alone.
 #[test]
 fn notes_beside_a_slide_widen_its_page_and_are_drawn_in_their_column() {
     let path = exported("slides-notes", "noted.pptx", &noted());
@@ -1196,6 +1197,23 @@ fn notes_beside_a_slide_widen_its_page_and_are_drawn_in_their_column() {
         (0..page.height()).all(|y| page.get_pixel(x, y).0 == [255, 255, 255])
     };
     assert!(white(&pages[1]), "an empty column is white");
+    // The title, gray, at the top right of every column; nothing below it in an empty column.
+    let drawn_on = |page: &::image::RgbImage, [left, top, right, bottom]: [f32; 4]| {
+        let scale = page.width() as f32 / 1460.0;
+        page.enumerate_pixels()
+            .filter(|(x, y, pixel)| {
+                let (x, y) = (*x as f32 / scale, *y as f32 / scale);
+                (left..right).contains(&x) && (top..bottom).contains(&y) && pixel.0 != [255, 255, 255]
+            })
+            .count()
+    };
+    let title = [1300.0, 0.0, 1460.0, 18.0];
+    assert!(pages.iter().all(|page| drawn_on(page, title) > 20), "the title on every page");
+    assert_eq!(drawn_on(&pages[1], [980.0, 18.0, 1460.0, 540.0]), 0, "nothing under the title of an empty column");
+    // The notes start below the title.
+    let notes = [980.0, 0.0, 1300.0, 540.0];
+    let top = (0..540).find(|y| ink_on(&pages[0], 1460.0, [notes[0], *y as f32, notes[2], *y as f32 + 1.0]) > 0);
+    assert!(top.is_some_and(|top| top >= 18), "the notes' first ink at {top:?} points down");
     let (pages, said) = printed(&path, &[]);
     let sizes: Vec<(u32, u32)> = pages.iter().map(|page| page.dimensions()).collect();
     assert!(said.is_empty() && shaped(&sizes, 960.0, 540.0), "{said} {sizes:?}");

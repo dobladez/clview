@@ -23,7 +23,7 @@ use std::time::{Duration, Instant};
 use deckcraft_anim::Timeline;
 use deckcraft_model::resolve::{self, Ctx};
 use deckcraft_model::style::{ColorRef, Fill};
-use deckcraft_model::text::{Action, Anchor as TextAnchor, Hyperlink, Paragraph, TextBody, TextDir};
+use deckcraft_model::text::{Action, Align, Anchor as TextAnchor, BodyProps, Hyperlink, ParaProps, Paragraph, Run, RunProps, TextBody, TextDir};
 use deckcraft_model::{Background, Presentation, Rgba, Shape, ShapeId, ShapeKind, Size, Slide, Xfrm};
 use deckcraft_render::{ParaState, Placed, PlacedText, RenderOpts, ShapeState};
 use deckcraft_text::datetime::DateTime;
@@ -657,7 +657,8 @@ impl Held {
             return refused("deckcraft drew the notes at another size");
         }
         let placed = deckcraft_render::place_slide_with(notes, index, &RenderOpts { now, ..RenderOpts::default() });
-        let cut = placed.texts.iter().any(|text| {
+        // The notes, below the title, the first text placed.
+        let cut = placed.texts.iter().skip(1).any(|text| {
             let [_, _, _, d, _, f] = text.transform.as_coeffs();
             // The column is the box the text is laid out in, upright: a line goes past it downward.
             text.layout.lines.iter().any(|line| d * line.bottom + f > size.1 + 0.5)
@@ -685,7 +686,11 @@ impl Held {
             let notes = self.notes.as_ref().ok_or(NO_SLIDE)?;
             let placed = deckcraft_render::place_slide_with(notes, index, &RenderOpts { now, ..RenderOpts::default() });
             let bent = bent(notes, index, &placed);
-            let (drawn, actions) = resting(&placed, &bent);
+            let (mut drawn, actions) = resting(&placed, &bent);
+            // The title, the first text placed, is never searched.
+            if let Some(title) = drawn.first_mut() {
+                *title = None;
+            }
             let (read, lines) = text_of(&placed, &drawn, size);
             text = Some(read);
             self.noted = Some(Laid { index, placed, bent, owners: None, step: AT_REST, drawn, actions, lines });
@@ -735,6 +740,7 @@ fn notes_of(presentation: &Presentation) -> Presentation {
     let white = Background::Fill { fill: Fill::Solid { color: ColorRef::rgb(Rgba::rgb(255, 255, 255)) } };
     let colours: Vec<(String, String)> =
         [("bg1", "lt1"), ("tx1", "dk1"), ("bg2", "lt2"), ("tx2", "dk2")].iter().map(|(a, b)| ((*a).into(), (*b).into())).collect();
+    let title = titled(column);
     notes.slides = presentation
         .slides
         .iter()
@@ -751,9 +757,11 @@ fn notes_of(presentation: &Presentation) -> Presentation {
             notes.body.rot = Some(0.0);
             notes.body.wrap = Some(true);
             notes.body.warp = None;
+            // Below the title, which comes first, so it is always the first text placed.
+            let below = TITLE_HEIGHT.min(height);
             let text = Shape {
-                id: ShapeId(1),
-                xfrm: Some(Xfrm { x: 0.0, y: 0.0, w: column, h: height, ..Xfrm::default() }),
+                id: ShapeId(2),
+                xfrm: Some(Xfrm { x: 0.0, y: below, w: column, h: height - below, ..Xfrm::default() }),
                 text: Some(notes),
                 text_box: true,
                 ..Shape::default()
@@ -761,7 +769,7 @@ fn notes_of(presentation: &Presentation) -> Presentation {
             Arc::new(Slide {
                 id: slide.id,
                 layout: slide.layout,
-                shapes: vec![text],
+                shapes: vec![title.clone(), text],
                 background: Some(white.clone()),
                 show_master_shapes: false,
                 color_map: Some(colours.clone()),
@@ -770,6 +778,36 @@ fn notes_of(presentation: &Presentation) -> Presentation {
         })
         .collect();
     notes
+}
+
+/// The title at the top of the notes' column, on every page with the column, notes or none: so an
+/// empty column reads as no notes. The owner asked for it. Never searched, and no link.
+const TITLE: &str = "Presentation notes";
+
+/// The title's type size, in points, and the height of its box: a line of it, with the box's insets
+/// above and below it. The notes are set below that box.
+const TITLE_SIZE: f64 = 9.0;
+const TITLE_HEIGHT: f64 = TITLE_SIZE * 1.2 + 2.0 * 3.6;
+
+/// The title's text box, `column` points wide: [`TITLE`] in the presentation's font, small, gray,
+/// on one line, aligned right.
+fn titled(column: f64) -> Shape {
+    let gray = Fill::Solid { color: ColorRef::rgb(Rgba::rgb(128, 128, 128)) };
+    let props = RunProps { size: Some(TITLE_SIZE), fill: Some(gray), ..RunProps::default() };
+    let paragraph = Paragraph {
+        props: ParaProps { align: Some(Align::Right), ..ParaProps::default() },
+        runs: vec![Run::with(TITLE, props)],
+        ..Paragraph::default()
+    };
+    let body =
+        BodyProps { anchor: Some(TextAnchor::Top), vert: Some(TextDir::Horizontal), rot: Some(0.0), wrap: Some(false), ..BodyProps::default() };
+    Shape {
+        id: ShapeId(1),
+        xfrm: Some(Xfrm { x: 0.0, y: 0.0, w: column, h: TITLE_HEIGHT, ..Xfrm::default() }),
+        text: Some(TextBody { body, paragraphs: vec![paragraph], ..TextBody::default() }),
+        text_box: true,
+        ..Shape::default()
+    }
 }
 
 /// How wide the gap between a slide and its notes' column is, a share of the slide's width: about
@@ -3445,6 +3483,23 @@ mod tests {
         assert_eq!((kind, answer.get(8).copied()), (NOTED, Some(0)), "{}", String::from_utf8_lossy(&answer));
         let ink = answer.get(9..).unwrap().as_chunks::<4>().0.iter().filter(|pixel| pixel[..3].iter().all(|c| *c < 128)).count();
         assert!(ink > 20, "the notes drawn in the column: {ink} dark pixels");
+    }
+
+    /// The notes' title is never searched: the notes' text is the notes' alone, and a word of them is
+    /// found below the title's box, where it is drawn.
+    #[test]
+    fn notes_their_title_is_not_searched() {
+        let mut p = with_shapes(|_| Vec::new());
+        Arc::make_mut(&mut p.slides[0]).notes = TextBody::from_text("Short notes");
+        let mut held = Held { presentation: Some((p, None)), ..Held::default() };
+        let (kind, text) = held.answer(NOTES_TEXT, 0u32.to_le_bytes().to_vec());
+        assert_eq!((kind, String::from_utf8(text).unwrap()), (TEXT_READ, "Short notes".to_string()));
+        let (kind, empty) = held.answer(NOTES_TEXT, 1u32.to_le_bytes().to_vec());
+        assert_eq!((kind, empty), (TEXT_READ, Vec::new()), "a slide without notes has no text");
+        let (kind, answer) = held.answer(NOTES_RECTS, [0u32, 0, 5].iter().flat_map(|n| n.to_le_bytes()).collect());
+        assert_eq!(kind, PLACED);
+        let top = f32::from_le_bytes(answer[4..8].try_into().unwrap());
+        assert!(top >= TITLE_HEIGHT as f32, "the word below the title: {top}");
     }
 
     /// The worker's walk pairs each text that deckcraft places with its shape, at the pin: a text on
