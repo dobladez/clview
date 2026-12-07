@@ -810,9 +810,11 @@ fn titled(column: f64) -> Shape {
     }
 }
 
-/// How wide the gap between a slide and its notes' column is, a share of the slide's width: about
-/// 0.2 in on a slide 10 in wide. The owner asked for it, so that the two read as apart.
-const GAP: f64 = 1.0 / 48.0;
+/// How wide the gap between a slide and its notes' column is, a share of the slide's width: a
+/// couple of pixels, 3 on a slide drawn 1,000 pixels wide and 4 on one 1,600 wide, at least 1. The
+/// owner asked for it, so that the two read as apart. A share, never a floor in pixels: the page's
+/// size in points (`Source::size`) is what the viewer maps a match's place into its pixels by.
+const GAP: f64 = 1.0 / 400.0;
 
 /// How wide a page of a slide `width` points and its notes is, in points: the slide, the gap and
 /// the column, half as wide as the slide.
@@ -3425,7 +3427,7 @@ mod tests {
     #[test]
     fn notes_a_page_past_the_limits_fails_with_its_column_and_not_without() {
         assert!(drawn_size(960.0, 540.0, 10.0).is_some() && page_size((960.0, 540.0), 10.0).is_none(), "past MAX_PIXELS with its column");
-        assert_eq!(page_size((960.0, 540.0), 9.0), Some(((8640, 4860), 180, 4320)));
+        assert_eq!(page_size((960.0, 540.0), 9.0), Some(((8640, 4860), 22, 4320)));
         assert!(drawn_size(10_000.0, 10.0, 1.5).is_some() && page_size((10_000.0, 10.0), 1.5).is_none(), "past the longest side");
         let _turn = serial();
         static DYING: Fake = Fake(|| Box::new(DiesDrawing));

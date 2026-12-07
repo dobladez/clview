@@ -1148,11 +1148,15 @@ fn pager_steps_links_are_those_each_page_draws() {
 // Notes beside the slide (Spec-0020).
 
 /// Where the notes' column of a slide of 960 × 540 points is on its page.
-const COLUMN: [f32; 4] = [980.0, 0.0, 1460.0, 540.0];
+const COLUMN: [f32; 4] = [960.0 * (1.0 + GAP), 0.0, PAGE, 540.0];
 
-/// A page with its notes, as wide again as its slide by this share: the gap, a 48th of the slide,
-/// and the column, half of it. A slide of 960 points makes a page of 1460, the gap from 960 to 980.
-const NOTED: f32 = 1.5 + 1.0 / 48.0;
+/// The gap between a slide and its notes' column, a share of the slide's width: a 400th.
+const GAP: f32 = 1.0 / 400.0;
+
+/// A page with its notes, as wide again as its slide by this share: the gap and the column, half
+/// of it. A slide of 960 points makes a page of 1,442.4, the gap from 960 to 962.4.
+const NOTED: f32 = 1.5 + GAP;
+const PAGE: f32 = 960.0 * NOTED;
 
 /// Three slides of 960 × 540 points: the first with notes, `Speak of zebras`; the second without;
 /// the third with notes longer than their column.
@@ -1168,7 +1172,7 @@ fn noted() -> Presentation {
 }
 
 /// With `--show-notes beside`, each page is its slide with a column on the right, half as wide,
-/// white, its notes drawn in it, and a clear gap between the two, a 48th of the slide wide. The
+/// white, its notes drawn in it, and a clear gap between the two, a 400th of the slide wide. The
 /// column has a small gray title at its top right, `Presentation notes`, on every page, and the
 /// notes start below it: a slide without notes has a column with the title alone, and notes taller
 /// than it are cut at its bottom, said. Without it, the pages are the slides alone.
@@ -1178,20 +1182,23 @@ fn notes_beside_a_slide_widen_its_page_and_are_drawn_in_their_column() {
     let (pages, said) = printed(&path, &["--show-notes", "beside"]);
     assert_eq!(said, "warning: page 3: notes cut short\n");
     let sizes: Vec<(u32, u32)> = pages.iter().map(|page| page.dimensions()).collect();
-    assert!(pages.len() == 3 && shaped(&sizes, 1460.0, 540.0), "{sizes:?}");
-    let column: Vec<usize> = pages.iter().map(|page| ink_on(page, 1460.0, COLUMN)).collect();
+    assert!(pages.len() == 3 && shaped(&sizes, PAGE.into(), 540.0), "{sizes:?}");
+    let column: Vec<usize> = pages.iter().map(|page| ink_on(page, PAGE, COLUMN)).collect();
     assert!(column[0] > 50 && column[1] == 0 && column[2] > column[0], "the notes' ink: {column:?}");
-    assert!(ink_on(&pages[1], 1460.0, [0.0, 0.0, 960.0, 540.0]) > 20, "the slide beside it");
+    assert!(ink_on(&pages[1], PAGE, [0.0, 0.0, 960.0, 540.0]) > 20, "the slide beside it");
     // The gap, clear from top to bottom, so the terminal's own colour shows; the slide and the
     // column on each side of it, not.
     let out = view(&path, &["--protocol", "kitty", "--show-notes", "beside"]);
     let page = ::image::load_from_memory(&images(&out.stdout)[1].png).unwrap().to_rgba8();
-    let scale = page.width() as f32 / 1460.0;
-    let alpha = |x: f32| {
-        (0..page.height()).map(|y| page.get_pixel((x * scale) as u32, y).0[3]).fold((u8::MAX, 0), |(least, most), a| (least.min(a), most.max(a)))
-    };
-    let ((slide, _), (_, gap), (column, _)) = (alpha(950.0), alpha(970.0), alpha(990.0));
-    assert!(gap == 0 && slide > 240 && column > 240, "{:?}", (alpha(950.0), alpha(970.0), alpha(990.0)));
+    let clear = |x: u32| (0..page.height()).all(|y| page.get_pixel(x, y).0[3] == 0);
+    // Above the bottom row, which deckcraft covers in part where the slide's height rounds up.
+    let opaque = |x: u32| (0..page.height() - 1).all(|y| page.get_pixel(x, y).0[3] > 240);
+    let gap: Vec<u32> = (0..page.width()).filter(|x| clear(*x)).collect();
+    let (first, last) = (gap[0], gap[gap.len() - 1]);
+    let slide = page.width() as f32 * 960.0 / PAGE;
+    assert!(last - first + 1 == gap.len() as u32 && (1..=4).contains(&gap.len()), "one gap, of a pixel or a few: {gap:?}");
+    assert!((first as f32 - slide).abs() <= 1.0, "right after the slide, at {slide}: {gap:?}");
+    assert!(opaque(first - 1) && opaque(last + 1), "the slide and the column beside it, opaque");
     let white = |page: &::image::RgbImage| {
         let x = page.width() * 3 / 4;
         (0..page.height()).all(|y| page.get_pixel(x, y).0 == [255, 255, 255])
@@ -1199,7 +1206,7 @@ fn notes_beside_a_slide_widen_its_page_and_are_drawn_in_their_column() {
     assert!(white(&pages[1]), "an empty column is white");
     // The title, gray, at the top right of every column; nothing below it in an empty column.
     let drawn_on = |page: &::image::RgbImage, [left, top, right, bottom]: [f32; 4]| {
-        let scale = page.width() as f32 / 1460.0;
+        let scale = page.width() as f32 / PAGE;
         page.enumerate_pixels()
             .filter(|(x, y, pixel)| {
                 let (x, y) = (*x as f32 / scale, *y as f32 / scale);
@@ -1207,12 +1214,12 @@ fn notes_beside_a_slide_widen_its_page_and_are_drawn_in_their_column() {
             })
             .count()
     };
-    let title = [1300.0, 0.0, 1460.0, 18.0];
+    let title = [PAGE - 160.0, 0.0, PAGE, 18.0];
     assert!(pages.iter().all(|page| drawn_on(page, title) > 20), "the title on every page");
-    assert_eq!(drawn_on(&pages[1], [980.0, 18.0, 1460.0, 540.0]), 0, "nothing under the title of an empty column");
+    assert_eq!(drawn_on(&pages[1], [COLUMN[0], 18.0, PAGE, 540.0]), 0, "nothing under the title of an empty column");
     // The notes start below the title.
-    let notes = [980.0, 0.0, 1300.0, 540.0];
-    let top = (0..540).find(|y| ink_on(&pages[0], 1460.0, [notes[0], *y as f32, notes[2], *y as f32 + 1.0]) > 0);
+    let notes = [COLUMN[0], 0.0, PAGE - 160.0, 540.0];
+    let top = (0..540).find(|y| ink_on(&pages[0], PAGE, [notes[0], *y as f32, notes[2], *y as f32 + 1.0]) > 0);
     assert!(top.is_some_and(|top| top >= 18), "the notes' first ink at {top:?} points down");
     let (pages, said) = printed(&path, &[]);
     let sizes: Vec<(u32, u32)> = pages.iter().map(|page| page.dimensions()).collect();
@@ -1232,7 +1239,7 @@ fn notes_ppt_are_drawn_and_searched() {
     let ratio = pages[0].width() as f32 / bare[0].width() as f32 * bare[0].height() as f32 / pages[0].height() as f32;
     assert!((ratio - NOTED).abs() < 0.01, "a gap and a column half as wide: {ratio}");
     let wide = NOTED * bare[0].width() as f32 * 540.0 / bare[0].height() as f32;
-    let column = wide / NOTED * (1.0 + 1.0 / 48.0);
+    let column = wide / NOTED * (1.0 + GAP);
     assert!(ink_on(&pages[0], wide, [column, 0.0, wide, 540.0]) > 50, "the notes in their column");
     if !pty_works() {
         return;

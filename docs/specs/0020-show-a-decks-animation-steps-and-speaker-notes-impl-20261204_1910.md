@@ -283,3 +283,19 @@ The owner chose to fix two findings and to record two as known limits.
   rectangle below its box. Seen failing: with the backend as before, no title; with the title
   searched, `Presentation notes\nShort notes`; with the notes set from the column's top, their ink
   under the title.
+
+## The gap narrowed (the owner, 2026-12-07)
+
+- **A 400th of the slide's width**, rounded as the column is (`drawn_size`, at least a pixel): 2 at
+  a slide drawn 600 or 800 pixels wide, 3 at 1,000 (2.5 rounded) and at 1,200, 4 at 1,600.
+- **No floor of 2 pixels.** The viewer never checks a frame's size against `Source::size`: it fits
+  the image into cells, and maps a match's place in points into the frame's pixels by the frame's
+  width over the page's width in points (`search::tint`). A floor in pixels where the share gives
+  less would move the column off that proportion, a match in the notes off by up to a pixel or two
+  at small zooms. The share alone keeps the column where the points say; `drawn_size` already gives
+  every part at least a pixel.
+- **Tests:** `deckcraft::notes_beside_…` now finds the gap as the one run of clear pixel columns,
+  1 to 4 pixels wide, right after the slide, with opaque columns on each side above the bottom row
+  (which deckcraft covers in part where the slide's height rounds up, before this change too); the
+  widths are `NOTED` = 1.5 + 1/400. Seen failing with the gap a 48th wide again: the page's shape,
+  and `page_size`'s 180 pixels where 22 are expected.

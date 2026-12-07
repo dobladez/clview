@@ -988,7 +988,7 @@ through its command) and that a key means one setting
   Its colours map the theme's dark text onto its light paper, whatever the master maps. A page is
   then two requests (`noted`): the slide's `DRAW`, and the notes' `NOTES_DRAW`, answered with the
   column's pixels and whether a line of the notes goes past its bottom (`NOTED`). The viewer joins
-  the two, row by row, with a gap between them, a 48th of the slide's width (`GAP`), of clear pixels:
+  the two, row by row, with a gap between them, a 400th of the slide's width (`GAP`), of clear pixels:
   every way a page reaches the terminal keeps its alpha (a PNG is RGBA once a pixel is translucent,
   `f=32` is straight RGBA, tmux passes it on, text cells leave a box that is mostly clear as the
   terminal's colour, and a search's tint leaves a clear pixel alone), so the terminal's own colour
