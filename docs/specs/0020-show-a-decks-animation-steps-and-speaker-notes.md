@@ -1,6 +1,6 @@
 # Spec-0020: Show a deck's animation steps and speaker notes
 
-- **Status:** Implementing
+- **Status:** Done
 - **Date:** 2026-12-02
 - **Related:**
   - [Spec-0019](0019-show-powerpoint-presentations.md): the presentations backend, which this spec
@@ -341,10 +341,10 @@ One checkbox each: a session's work, and a commit that builds and passes on its 
 - [x] The cap: `cargo test -j 2 --test it deckcraft::steps_cap` opens a presentation whose clicks pass
   `MAX_STEP_PAGES` at its third slide. Slides 1 and 2 give their steps, and every slide after them
   gives one page with the warning. The first page says `steps shown up to slide 2 of N`.
-- [ ] Manual: in kitty, open a real presentation with builds and notes, press `a`, then `n` through
+- [x] Manual: in kitty, open a real presentation with builds and notes, press `a`, then `n` through
   a slide: each click's text appears as PowerPoint shows it. Press `m`: the notes are in the right
   column. Press `/` and a word of a bullet that leaves: it is tinted on the pages that show it only.
-- [ ] Manual: in kitty, open a real `.ppt` with notes, press `m`: its notes are in the column.
+- [x] Manual: in kitty, open a real `.ppt` with notes, press `m`: its notes are in the column.
 - [x] The docs say what shipped ([When a spec is Done](README.md#when-a-spec-is-done)).
 
 ## Changelog
@@ -372,3 +372,4 @@ One checkbox each: a session's work, and a commit that builds and passes on its 
   found a 48th too wide.
 - 2026-12-08 — The notes' title laid over the notes, on a white backing four fifths opaque, in
   capitals: the owner asked for it, so that the notes keep the column's top.
+- 2026-12-08 — Done.
