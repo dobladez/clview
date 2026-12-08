@@ -206,3 +206,100 @@ fn convert_what_a_converter_writes_is_never_opened_by_the_inputs_name() {
     let said = refused(&shown(&home, &file, &[]));
     assert!(said.contains("table.csv (converted): what cat wrote is no format clv shows (the converter Table in [convert.Table])"), "{said}");
 }
+
+/// What `clv` printed of the document at `path` with the config at `home`: its pages, and what it said.
+#[cfg(feature = "word")]
+fn pages(home: &Path, path: &Path) -> (Vec<image::RgbaImage>, String) {
+    let out = shown(home, path, &[]);
+    assert!(out.status.success(), "{}", text(&out.stderr));
+    (images(&out.stdout).iter().map(|drawn| image::load_from_memory(&drawn.png).unwrap().into_rgba8()).collect(), text(&out.stderr))
+}
+
+/// How many of `page`'s pixels are `colour`.
+#[cfg(feature = "word")]
+fn count(page: &image::RgbaImage, colour: [u8; 4]) -> usize {
+    page.pixels().filter(|pixel| pixel.0 == colour).count()
+}
+
+/// A config whose converter of `.sketch` files and ` ```sketch ` blocks runs `run`.
+#[cfg(feature = "word")]
+fn fenced(run: &str) -> String {
+    format!("[convert.Sketch]\nextensions = [\"sketch\"]\nfences = [\"sketch\"]\nrun = {run}\n")
+}
+
+/// A Markdown document whose ` ```sketch ` block draws red and whose picture `g.sketch` draws blue.
+#[cfg(feature = "word")]
+fn document() -> String {
+    format!("# Sketches\n\n```sketch\n{}\n```\n\nThen a picture.\n\n![blue](g.sketch)\n", drawing("red"))
+}
+
+/// A ` ```sketch ` block and a picture by path (`g.sketch`) in Markdown are drawn by the converter:
+/// fed on stdin, or by `{in}`. A block has no file of its own, so `{in}` is a file of its text
+/// written for the command, gone once it has run.
+#[cfg(feature = "word")]
+#[test]
+fn convert_fence_a_block_and_a_picture_by_path_are_drawn_by_the_converter() {
+    let file = written("convert-fence", "a.md", document());
+    written("convert-fence", "g.sketch", drawing("blue"));
+    let given = tmp("convert-fence", "given");
+    let by_path = format!(r#"["sh", "-c", "echo \"$0\" >> '{}'; cat \"$0\"", "{{in}}"]"#, given.display());
+    for run in [r#"["cat"]"#.to_owned(), by_path] {
+        let _ = std::fs::remove_file(&given);
+        let (drawn, said) = pages(&home("convert-fence", &fenced(&run)), &file);
+        assert!(said.is_empty(), "{run}: {said}");
+        let [page] = drawn.as_slice() else { panic!("{run}: {} pages", drawn.len()) };
+        assert!(count(page, RED) > 100 && count(page, BLUE) > 100, "{run}: {} red, {} blue", count(page, RED), count(page, BLUE));
+    }
+    let given = std::fs::read_to_string(&given).unwrap();
+    let paths: Vec<&str> = given.lines().collect();
+    assert_eq!(paths.len(), 2, "{given}");
+    assert!(paths.iter().any(|path| path.ends_with("/g.sketch")), "the picture's own file: {given}");
+    let written = paths.iter().find(|path| !path.ends_with("/g.sketch")).unwrap();
+    assert!(written.ends_with("/in.sketch") && !Path::new(written).exists(), "the block's file left: {written}");
+}
+
+/// A block's text, and a picture held in an archive, travel without a file of their own: drawn in
+/// Markdown come through a pipe, and in a zip, the picture read from the zip, by `{in}` too.
+#[cfg(feature = "word")]
+#[test]
+fn convert_fence_a_block_is_drawn_through_a_pipe_and_in_a_zip() {
+    let home = home("convert-fence-piped", &fenced(r#"["sh", "-c", "cat \"$0\"", "{in}"]"#));
+    let pipe = tmp("convert-fence-piped", "piped.md");
+    let _ = std::fs::remove_file(&pipe);
+    assert!(std::process::Command::new("mkfifo").arg(&pipe).status().unwrap().success());
+    let (to, contents) = (pipe.clone(), format!("```sketch\n{}\n```\n", drawing("red")));
+    let writer = std::thread::spawn(move || std::fs::write(to, contents).unwrap());
+    let (piped, said) = pages(&home, &pipe);
+    writer.join().unwrap();
+    assert!(said.is_empty(), "{said}");
+    assert!(piped.len() == 1 && count(&piped[0], RED) > 100, "through a pipe");
+    #[cfg(feature = "zip")]
+    {
+        use std::io::Write as _;
+        let archive = tmp("convert-fence-piped", "docs.zip");
+        let mut zip = ::zip::ZipWriter::new(std::fs::File::create(&archive).unwrap());
+        zip.start_file("readme.md", ::zip::write::SimpleFileOptions::default()).unwrap();
+        zip.write_all(document().as_bytes()).unwrap();
+        zip.start_file("g.sketch", ::zip::write::SimpleFileOptions::default()).unwrap();
+        zip.write_all(drawing("blue").as_bytes()).unwrap();
+        zip.finish().unwrap();
+        // The zip's two files are its tiles, by name: the picture, then the document with both drawn.
+        let (tiles, said) = pages(&home, &archive);
+        assert!(said.is_empty(), "{said}");
+        let counts: Vec<_> = tiles.iter().map(|tile| (count(tile, RED), count(tile, BLUE))).collect();
+        assert!(matches!(counts.as_slice(), [(0, 1000..), (100.., 100..)]), "in a zip: {counts:?}");
+    }
+}
+
+/// A block whose command fails is the code block it would have been, and the first page says so,
+/// as for a block no backend draws.
+#[cfg(feature = "word")]
+#[test]
+fn convert_fence_a_block_that_fails_is_left_as_its_code() {
+    let file = written("convert-fence-failed", "a.md", format!("```sketch\n{}\n```\n", drawing("red")));
+    let (failed, said) = pages(&home("convert-fence-failed", &fenced(r#"["sh", "-c", "exit 3"]"#)), &file);
+    assert_eq!(said, "warning: page 1: one of its blocks could not be drawn, and is shown as its code\n");
+    let code = written("convert-fence-failed", "b.md", format!("```text\n{}\n```\n", drawing("red")));
+    let (shown, _) = pages(&home("convert-fence-failed", ""), &code);
+    assert!(failed == shown, "not the code block it would have been");
+}

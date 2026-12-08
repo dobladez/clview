@@ -2076,7 +2076,7 @@ fn a_lists_diagram_starts_a_worker_only_when_its_tile_is_wanted() {
 
 /// Whether `text` has a status line saying the pages on screen with nothing left to render:
 /// `  page 2/3 ` or `  pages 1–2/5 `, not `… page 2/3`.
-#[cfg(all(feature = "mermaid", feature = "word"))]
+#[cfg(all(any(feature = "mermaid", feature = "convert"), feature = "word"))]
 fn rendered(text: &str) -> bool {
     ["    page ", "    pages "].iter().any(|start| {
         text.match_indices(start).any(|(at, found)| {
@@ -6686,7 +6686,7 @@ fn t_is_offered_only_where_contents_are_declared_never_on_a_pdf() {
 
 /// A converter's command runs once a file, whatever the pager does with it: the file's tile in a
 /// list, the file opened from it, zoomed and turned. `r`, once the file changed on disk, runs it again.
-#[cfg(feature = "convert")]
+#[cfg(all(feature = "convert", feature = "svg"))]
 #[test]
 fn convert_r_runs_a_converters_command_again_once_its_file_changed() {
     if !pty_works() {
@@ -6724,6 +6724,42 @@ fn convert_r_runs_a_converters_command_again_once_its_file_changed() {
     view.press("r");
     view.wait_until("reloaded", |t| t.get(before..).is_some_and(|t| transmitted(t) > 0));
     assert_eq!(runs(), 3);
+    view.press("q");
+    assert!(view.finish().success());
+}
+
+/// A converter's block and picture in a document are converted once each, however the document is
+/// laid out: to open, for its first render, then a page on, at other widths, and back.
+#[cfg(all(feature = "convert", feature = "svg", feature = "word"))]
+#[test]
+fn convert_fence_a_document_laid_out_again_runs_no_command() {
+    if !pty_works() {
+        return;
+    }
+    let drawing =
+        |fill: &str| format!(r#"<svg xmlns="http://www.w3.org/2000/svg" width="40" height="20"><rect width="40" height="20" fill="{fill}"/></svg>"#);
+    let path = crate::view::tmp("pager-convert-fence", "a.md");
+    std::fs::write(path.with_file_name("g.sketch"), drawing("blue")).unwrap();
+    let words: String = (1..=40).map(|n| format!("Paragraph {n}, with words enough in it to fill a line or two of a page.\n\n")).collect();
+    std::fs::write(&path, format!("# Sketches\n\n```sketch\n{}\n```\n\n![blue](g.sketch)\n\n{words}", drawing("red"))).unwrap();
+    let counter = path.with_file_name("counter");
+    let _ = std::fs::remove_file(&counter);
+    let config = format!(
+        "autosave-to = false\n[convert.Sketch]\nextensions = [\"sketch\"]\nfences = [\"sketch\"]\nrun = [\"sh\", \"-c\", \"echo run >> '{}'; cat\"]\n",
+        counter.display()
+    );
+    let home = crate::bin::config_home("pager-convert-fence", &config);
+    let runs = || std::fs::read_to_string(&counter).unwrap_or_default().lines().count();
+    let command = format!("XDG_CONFIG_HOME='{}' exec '{BIN}' '{}' --pager", home.display(), path.display());
+    let mut view = Session::start_command(KITTY, &command, 100, 40);
+    view.wait_until("page 1", |t| t.contains("  page 1/"));
+    assert_eq!(runs(), 2, "a run for the block and one for the picture");
+    for (keys, said) in [("n", "page 2/"), ("40]", "width 40"), ("g", "pages 1–2/"), ("]", "width 44")] {
+        let before = view.text().len();
+        view.press(keys);
+        view.wait_until(keys, |t| t.get(before..).is_some_and(|t| t.contains(said) && rendered(t)));
+        assert_eq!(runs(), 2, "{keys}: a command run again");
+    }
     view.press("q");
     assert!(view.finish().success());
 }

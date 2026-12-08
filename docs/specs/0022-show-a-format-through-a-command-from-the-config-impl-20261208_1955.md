@@ -88,3 +88,24 @@ surprises, and what a later reader would want.
 - **A refusal's list.** The existing test `a_file_no_backend_opens_is_refused_and_a_pdf_is_known_by_its_header`
   caught "converted formats" in the list of what clv shows, with no converter in the config.
   `pick` now leaves out a backend that reads a table and lists no format.
+
+## Fences and pictures
+
+- **No code change.** A converter's `fences` are its format's fences, and the backend draws
+  pictures, so `picture.rs` hands it a block (as held bytes) and a picture by path (on disk, or held
+  in an archive) as it does Mermaid's. `picture.rs` is unchanged.
+- **The tests** are in `tests/it/convert.rs` (`convert_fence_…`: a block and a picture by stdin and
+  by `{in}`, through a pipe, in a zip, a failed block) and in `tests/it/view_pager.rs` (the document
+  laid out again, with a counter file). The `rendered` helper there now serves converters too.
+- **`{in}` for a block** is `in.<first extension>` in the private directory, and the test checks
+  that it is gone after the run. A picture on disk is given by its own path.
+- **The cache's proof.** Here the cache is what the integration tests need: without it, page 1 alone
+  runs the block's command more than once.
+- **Seen failing**, each fix reverted and copied back (`cmp`):
+  - `draws_pictures` false: all four `convert_fence_…` tests;
+  - no cache: `convert_fence_a_document_laid_out_again_runs_no_command`, at page 1;
+  - the private directory never removed (`ManuallyDrop`):
+    `convert_fence_a_block_and_a_picture_by_path_are_drawn_by_the_converter`;
+  - held bytes refused: `convert_fence_a_block_is_drawn_through_a_pipe_and_in_a_zip`.
+  - The failed block's test checks the documents' existing behaviour, which this change doesn't
+    touch: it failed only with `draws_pictures` false, where the block is code for another reason.

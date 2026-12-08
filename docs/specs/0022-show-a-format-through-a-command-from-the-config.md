@@ -234,7 +234,7 @@ One checkbox each: a session's work, and a commit that builds and passes on its 
   `tests/it/convert.rs`, `tests/it/main.rs`. *Verify:* `cargo test -j 2 --test it convert`: a file
   converted by `cat` and shown as SVG, a converter that fails said with its stderr, a list of three
   converted once each, a table in an imported file refused with its line.
-- [ ] **Fences and pictures** — a fenced block in the language `sketch`, and a picture by path
+- [x] **Fences and pictures** — a fenced block in the language `sketch`, and a picture by path
   (`g.sketch`), in Markdown, in a zip and through a pipe, by stdin and by `{in}` with a temporary
   file deleted after; a failed block left as code; a document laid out again with no command run (`ps`, or a counter file that the fake
   converter appends to). *Files:* `tests/it/convert.rs`, `tests/it/view_pager.rs`, maybe
