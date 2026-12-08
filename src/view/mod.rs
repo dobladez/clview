@@ -508,8 +508,23 @@ fn catalog(backends: &[&dyn Backend]) -> Catalog {
     let mut catalog = Catalog::of(OPTIONS);
     for backend in backends {
         catalog.declare(backend.name(), backend.options(), backend.settings());
+        if let Some(table) = backend.table() {
+            catalog.declare_table(table);
+        }
     }
     catalog
+}
+
+/// Each of `backends` that reads a table of the config ([`Backend::table`]) handed that table, as
+/// `config` has it: what is wrong in it is the error, with the file and the line. A backend whose
+/// table the config doesn't have is asked nothing.
+fn configure(backends: &[&dyn Backend], config: &config::Config) -> Result<(), String> {
+    for backend in backends {
+        let Some(name) = backend.table() else { continue };
+        let Some((_, table)) = config.tables.iter().find(|(table, _)| *table == name) else { continue };
+        backend.configure(table).map_err(|(line, why)| config.wrong(line, &why))?;
+    }
+    Ok(())
 }
 
 /// What is wrong with the options this build declares, the viewer's and those of `backends`, for a
@@ -951,17 +966,33 @@ const SHOWN: &str = "The files it shows, known by how they start or, where that 
 /// The columns `--help` wraps the formats it lists at.
 const HELP_WIDTH: usize = 100;
 
-/// Prints [`usage`], with the icon beside its first lines where this terminal shows it.
+/// Prints [`usage`], with the icon beside its first lines where this terminal shows it. It reads the
+/// reader's config, for what the backends say of it ([`Backend::notes`]): a config that is wrong is
+/// said as a warning, and `--help` prints all the same.
 pub(crate) fn print_help(backends: &[&dyn Backend]) -> Result<(), CliError> {
+    let catalog = catalog(backends);
+    let config = config::Config::read(config::Which::Own, &catalog).and_then(|config| configure(backends, &config).map(|()| config));
+    let config = config.unwrap_or_else(|why| {
+        note(&format!("warning: {why}"));
+        config::Config::default()
+    });
+    let options = configured(Parsed::default(), &config).unwrap_or_default();
     let mut stdout = std::io::stdout().lock();
-    stdout.write_all(&icon::with_icon(&usage(backends))).and_then(|()| stdout.flush()).map_err(CliError::Stdout)
+    stdout.write_all(&icon::with_icon(&usage_with(backends, &options))).and_then(|()| stdout.flush()).map_err(CliError::Stdout)
 }
 
 /// What `--help` prints: what clview is, how it is called, the viewer's options, then those of
 /// each of `backends` that takes some, under what it shows, then the formats they show, under what
 /// each shows and the libraries it shows them through, and last its manual and where clview comes
 /// from.
+#[cfg(test)]
 pub(crate) fn usage(backends: &[&dyn Backend]) -> String {
+    usage_with(backends, &Parsed::default())
+}
+
+/// [`usage`], with what each of `backends` says of the options `options` set ([`Backend::notes`]),
+/// after the formats, under what it shows.
+fn usage_with(backends: &[&dyn Backend], options: &Parsed<'_>) -> String {
     let name = crate::NAME;
     let mut out = format!("{IS}\n\n{name} [options] <file>…\n{name} --help | --version\n\n{ABOUT}\n\nGeneral Options:\n");
     // A backend's options sit further in, under its heading, and every option's help starts at one
@@ -1002,6 +1033,13 @@ pub(crate) fn usage(backends: &[&dyn Backend]) -> String {
         for Listed { shows, credits, formats } in shown(backends) {
             let named = formats.iter().map(listed);
             wrapped(&mut out, &format!("{}{}:", capitalized(shows), by(&credits)), &named.collect::<Vec<_>>());
+        }
+    }
+    for backend in backends {
+        let notes = backend.notes(options);
+        if !notes.is_empty() {
+            out.push_str(&format!("\n{}:\n", capitalized(backend.shows())));
+            notes.iter().for_each(|line| out.push_str(&format!("  {}\n", printable(line))));
         }
     }
     out.push_str(&format!("\n{MANUAL}\n{REPORT}\n"));
@@ -1105,6 +1143,7 @@ fn view(args: &[String], backends: &'static [&'static dyn Backend]) -> Result<()
     // The config is read before anything is shown, when clv prints too: whatever is wrong with it
     // stops clv here.
     let config = config::Config::read(which(&typed)?, &catalog)?;
+    configure(backends, &config)?;
     // What clv left out of the autosave file: said, and never a reason to stop.
     for warning in &config.warnings {
         note(&format!("warning: {warning}"));

@@ -21,7 +21,7 @@ use toml::de::{DeTable, DeValue};
 use super::commands::{self, Binding, Keymaps, Mode};
 use super::keys::{self, Key};
 use crate::args::{Arg, Catalog, Entry, Parsed, Settable};
-use crate::source::Setting;
+use crate::source::{Data, Item, Setting, Table};
 
 /// The most of a config that clv reads, in bytes: 1 MiB. A config of a few options and keys is a
 /// few hundred bytes, and a larger file is refused before it is parsed.
@@ -166,6 +166,8 @@ pub(super) struct Config {
     /// What clv left out of the autosave file as it read it, each with the file and the line: said
     /// on stderr, and never a reason to stop.
     pub(super) warnings: Vec<String>,
+    /// The tables that backends read ([`Catalog::tables`]), each by its name, as the file has it.
+    pub(super) tables: Vec<(&'static str, Table)>,
 }
 
 impl Config {
@@ -350,6 +352,11 @@ impl Config {
                 config.import = Some(Import { paths: imports(value.get_ref()).map_err(|why| Wrong::at(at, format!("{IMPORT}: {why}")))?, line: at });
                 continue;
             }
+            if let Some(declared) = catalog.tables().iter().find(|table| **table == name) {
+                let DeValue::Table(table) = value.get_ref() else { return Err(Wrong::at(at, format!("{name}: expected a table, [{name}.…]"))) };
+                config.tables.push((declared, neutral(table, text, &lines, 0)));
+                continue;
+            }
             if name == KEYS {
                 let DeValue::Table(keys) = value.get_ref() else { return Err(Wrong::at(at, format!("{KEYS}: expected a table of keys"))) };
                 bindings(keys, None, text, &lines, catalog, &mut config.keys)?;
@@ -368,6 +375,81 @@ impl Config {
         // In the order of the file, whichever table each is in.
         config.keys.sort_by_key(|binding| binding.at);
         Ok(config)
+    }
+}
+
+/// How deep a table that a backend reads is read: past it, a value is handed on as it is written.
+const MAX_DEPTH: usize = 8;
+
+/// `table`, a table of `text` that a backend reads, as the backend is handed it ([`Table`]): each key
+/// in the order of the file, with its line, `depth` tables down.
+fn neutral(table: &DeTable<'_>, text: &str, lines: &Lines, depth: usize) -> Table {
+    let mut entries: Vec<_> = table.iter().collect();
+    entries.sort_by_key(|(key, _)| key.span().start);
+    Table(
+        entries
+            .into_iter()
+            .map(|(key, value)| Item {
+                key: key.get_ref().to_string(),
+                line: lines.at(key.span().start),
+                value: data(value.get_ref(), text.get(value.span()).unwrap_or_default(), text, lines, depth),
+            })
+            .collect(),
+    )
+}
+
+/// `value`, written as `written` in `text`, as a backend is handed it ([`Data`]), `depth` tables down.
+fn data(value: &DeValue<'_>, written: &str, text: &str, lines: &Lines, depth: usize) -> Data {
+    if depth >= MAX_DEPTH {
+        return Data::Other(written.to_owned());
+    }
+    match value {
+        DeValue::String(string) => Data::Text(string.to_string()),
+        DeValue::Integer(integer) => {
+            i64::from_str_radix(integer.as_str(), integer.radix()).map_or_else(|_| Data::Other(written.to_owned()), Data::Integer)
+        }
+        DeValue::Boolean(on) => Data::Boolean(*on),
+        DeValue::Array(items) => Data::Array(
+            items.iter().map(|item| data(item.get_ref(), text.get(item.span()).unwrap_or_default(), text, lines, depth.saturating_add(1))).collect(),
+        ),
+        DeValue::Table(table) => Data::Table(neutral(table, text, lines, depth.saturating_add(1))),
+        _ => Data::Other(written.to_owned()),
+    }
+}
+
+/// The table `table`, called `path` (`convert.Graphviz`), as a config writes it: a line for its
+/// header and one for each of its values, then each table in it, under its own header; each line
+/// after `# ` where `commented`. A table of nothing but tables has no header of its own.
+pub(super) fn table_written(path: &str, table: &Table, commented: bool) -> String {
+    let start = if commented { "# " } else { "" };
+    let (tables, values): (Vec<&Item>, Vec<&Item>) = table.0.iter().partition(|item| matches!(item.value, Data::Table(_)));
+    let mut out = String::new();
+    if !values.is_empty() || tables.is_empty() {
+        out.push_str(&format!("{start}[{path}]\n"));
+        for item in values {
+            out.push_str(&format!("{start}{} = {}\n", key_written(&item.key), data_written(&item.value)));
+        }
+    }
+    for item in tables {
+        if let Data::Table(inner) = &item.value {
+            out.push_str(&table_written(&format!("{path}.{}", key_written(&item.key)), inner, commented));
+        }
+    }
+    out
+}
+
+/// `data` as a config writes it.
+fn data_written(data: &Data) -> String {
+    match data {
+        Data::Text(text) => quoted(text),
+        Data::Integer(integer) => integer.to_string(),
+        Data::Boolean(on) => on.to_string(),
+        Data::Array(items) => format!("[{}]", items.iter().map(data_written).collect::<Vec<_>>().join(", ")),
+        Data::Table(table) => {
+            let items: Vec<String> = table.0.iter().map(|item| format!("{} = {}", key_written(&item.key), data_written(&item.value))).collect();
+            format!("{{ {} }}", items.join(", "))
+        }
+        Data::Other(written) => written.clone(),
     }
 }
 
@@ -636,6 +718,11 @@ pub(super) fn written(catalog: &Catalog, options: &Parsed<'_>, config: &Config, 
     });
     if config.import.is_some() {
         group(&mut out, true);
+    }
+    // The tables that backends read, after every option: a table's header ends the options.
+    for (name, table) in &config.tables {
+        out.push('\n');
+        out.push_str(&table_written(name, table, false));
     }
     out.push('\n');
     banner(&mut out, KEYS_TITLE);

@@ -1,0 +1,208 @@
+//! Converters, `src/source/convert.rs`, through the viewer: a format shown through a program the
+//! config names, its output shown by the backend that opens it, the program's failures said, its
+//! limits, and the config's tables read and refused where they don't belong. The programs are fakes
+//! (`cat`, `sh`), so the tests run wherever a shell does.
+#![cfg(all(unix, feature = "convert", feature = "svg"))]
+
+use std::path::{Path, PathBuf};
+use std::process::Output;
+
+use crate::view::{images, text, tmp, view_with};
+
+/// An SVG drawing of one colour, `fill`, 40 × 20.
+fn drawing(fill: &str) -> String {
+    format!(r#"<svg xmlns="http://www.w3.org/2000/svg" width="40" height="20"><rect width="40" height="20" fill="{fill}"/></svg>"#)
+}
+
+/// `bytes` written as `name` in the test's own directory.
+fn written(test: &str, name: &str, bytes: impl AsRef<[u8]>) -> PathBuf {
+    let path = tmp(test, name);
+    std::fs::write(&path, bytes).unwrap();
+    path
+}
+
+/// A config of `text`, for the test `test`: its `XDG_CONFIG_HOME`.
+fn home(test: &str, text: &str) -> PathBuf {
+    crate::bin::config_home(test, &format!("autosave-to = false\n{text}"))
+}
+
+/// `clv path args…` with the config at `home`, through a pipe.
+fn shown(home: &Path, path: &Path, args: &[&str]) -> Output {
+    view_with(path, &[&["--protocol", "kitty"], args].concat(), &[("XDG_CONFIG_HOME", home.to_str().unwrap())])
+}
+
+/// The colour of the middle of each picture `out` printed, which must have succeeded without a word.
+fn colours(out: &Output) -> Vec<[u8; 4]> {
+    assert!(out.status.success() && out.stderr.is_empty(), "{}", text(&out.stderr));
+    let middle = |png: &[u8]| {
+        let picture = image::load_from_memory(png).unwrap().into_rgba8();
+        picture.get_pixel(picture.width() / 2, picture.height() / 2).0
+    };
+    images(&out.stdout).iter().map(|drawn| middle(&drawn.png)).collect()
+}
+
+/// What `clv` said on stderr, which must have refused, printing nothing.
+fn refused(out: &Output) -> String {
+    assert!(!out.status.success() && out.stdout.is_empty(), "{}", text(&out.stderr));
+    text(&out.stderr)
+}
+
+/// A config's converter of `.sketch` files, which run `run`.
+fn sketch(run: &str) -> String {
+    format!("[convert.Sketch]\nextensions = [\"sketch\"]\nrun = {run}\n")
+}
+
+const RED: [u8; 4] = [255, 0, 0, 255];
+const BLUE: [u8; 4] = [0, 0, 255, 255];
+
+/// A file of a converter's is shown as what its command writes, by the backend that opens that by
+/// its first bytes: fed on stdin, given by `{in}`, written to `{out}`; and its extension matched in
+/// any case.
+#[test]
+fn convert_a_file_is_shown_as_what_its_command_writes() {
+    let file = written("convert-shown", "red.Sketch", drawing("red"));
+    for run in [r#"["cat"]"#, r#"["cat", "{in}"]"#, r#"["sh", "-c", "cat \"$0\" > \"$1\"", "{in}", "{out}"]"#] {
+        let home = home("convert-shown", &sketch(run));
+        assert_eq!(colours(&shown(&home, &file, &[])), [RED], "{run}");
+    }
+}
+
+/// A reader's converter is asked before the backends built in: one of `.svg` files wins over the
+/// SVG backend, and what it writes, an SVG too, is shown by that backend.
+#[test]
+fn convert_a_readers_converter_wins_over_a_backend_built_in() {
+    let file = written("convert-wins", "red.svg", drawing("red"));
+    let blue = written("convert-wins", "blue.out", drawing("blue"));
+    assert_eq!(colours(&shown(crate::bin::shared_config_home(), &file, &[])), [RED]);
+    let run = format!(r#"["cat", "{}"]"#, blue.display());
+    let home = home("convert-wins", &format!("[convert.Inverted]\nextensions = [\"svg\"]\nrun = {run}\n"));
+    assert_eq!(colours(&shown(&home, &file, &[])), [BLUE]);
+    // With `starts-with`, only the files that start so.
+    let home = home_starting("convert-wins", &run, "<svg xmlns");
+    assert_eq!(colours(&shown(&home, &file, &[])), [BLUE]);
+    let other = written("convert-wins", "other.svg", format!("<?xml version=\"1.0\"?>\n{}", drawing("red")));
+    assert_eq!(colours(&shown(&home, &other, &[])), [RED]);
+}
+
+/// [`home`] for `.svg` files that start with `starts`, run through `run`.
+fn home_starting(test: &str, run: &str, starts: &str) -> PathBuf {
+    home(test, &format!("[convert.Inverted]\nextensions = [\"svg\"]\nstarts-with = {starts:?}\nrun = {run}\n"))
+}
+
+/// A command that fails is said with how it ended and its stderr's first lines; a program that isn't
+/// there by its name; and output that no backend opens, with the converter's name.
+#[test]
+fn convert_a_failure_is_said_with_its_stderr() {
+    let file = written("convert-failed", "a.sketch", drawing("red"));
+    let said = |run: &str| refused(&shown(&home("convert-failed", &sketch(run)), &file, &[]));
+    let failed = said(r#"["sh", "-c", "echo 'bad input' >&2; echo more >&2; exit 3"]"#);
+    assert!(failed.contains("a.sketch: sh failed (exit status 3): bad input; more"), "{failed}");
+    let missing = said(r#"["clv-no-such-converter", "{in}"]"#);
+    assert!(missing.contains("a.sketch: its program, clv-no-such-converter, isn't found"), "{missing}");
+    let unknown = said(r#"["echo", "hello"]"#);
+    assert!(unknown.contains("what echo wrote is no format clv shows (the converter Sketch in [convert.Sketch])"), "{unknown}");
+}
+
+/// The command runs without a terminal: it can't open `/dev/tty`, even with clv on one.
+#[test]
+fn convert_the_command_has_no_terminal() {
+    if !crate::view_pager::pty_works() {
+        return;
+    }
+    let file = written("convert-tty", "a.sketch", drawing("red"));
+    let run = r#"["sh", "-c", "if (: < /dev/tty) 2>/dev/null; then echo has-a-terminal >&2; exit 1; fi; cat"]"#;
+    let home = home("convert-tty", &sketch(run));
+    let line = format!(
+        "XDG_CONFIG_HOME='{}' '{}' '{}' --protocol kitty --no-pager > /dev/null 2> '{}'; echo \"exit $?\"",
+        home.display(),
+        crate::bin::CLV,
+        file.display(),
+        tmp("convert-tty", "stderr").display()
+    );
+    // clv on a terminal, its output and stderr to files.
+    let out = crate::bin::script(&format!("(: < /dev/tty) && {line}")).output().unwrap();
+    let said = std::fs::read_to_string(tmp("convert-tty", "stderr")).unwrap_or_default();
+    assert!(text(&out.stdout).contains("exit 0"), "{}: {said}", text(&out.stdout));
+    assert!(!said.contains("has-a-terminal"), "{said}");
+}
+
+/// A list's files of a converter's are each converted once, as their tiles are wanted.
+#[test]
+fn convert_a_list_converts_each_file_once() {
+    let dir = tmp("convert-list", "list");
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    for (name, fill) in [("a", "red"), ("b", "blue"), ("c", "red")] {
+        std::fs::write(dir.join(format!("{name}.sketch")), drawing(fill)).unwrap();
+    }
+    let counter = tmp("convert-list", "counter");
+    let _ = std::fs::remove_file(&counter);
+    let run = format!(r#"["sh", "-c", "echo \"$0\" >> '{}'; cat \"$0\"", "{{in}}"]"#, counter.display());
+    let home = home("convert-list", &sketch(&run));
+    let out = shown(&home, &dir, &[]);
+    assert_eq!(colours(&out), [RED, BLUE, RED]);
+    let ran = std::fs::read_to_string(&counter).unwrap();
+    assert_eq!(ran.lines().count(), 3, "{ran}");
+}
+
+/// A `[convert]` table is refused in a file that the config imports, which holds options only, with
+/// that file and the line; and a table that is wrong is said with the config and the line.
+#[test]
+fn convert_a_table_in_an_imported_file_is_refused_with_its_line() {
+    let file = written("convert-imported", "a.sketch", drawing("red"));
+    let importing = home("convert-imported", "import = [\"more.toml\"]\n");
+    std::fs::write(importing.join("clv/more.toml"), format!("theme = \"dark\"\n\n{}", sketch(r#"["cat"]"#))).unwrap();
+    let said = refused(&shown(&importing, &file, &[]));
+    assert!(said.contains("more.toml:3: convert: an imported file holds options only"), "{said}");
+    let wrong = home("convert-wrong", "[convert.Sketch]\nextensions = [\"sketch\"]\n\n[convert.Other]\nextensions = [\".x\"]\nrun = [\"cat\"]\n");
+    let said = refused(&shown(&wrong, &file, &[]));
+    assert!(said.contains("config.toml:2: convert.Sketch: run is missing"), "{said}");
+}
+
+/// `--help` reads the config and lists its converters, with their programs; with the config wrong,
+/// it prints all the same, with a warning that names the file and the line.
+#[test]
+fn convert_help_lists_the_converters_of_the_config() {
+    let help = |home: &Path| {
+        let out = crate::bin::clv().arg("--help").env("XDG_CONFIG_HOME", home).env("TERM", "dumb").output().unwrap();
+        assert!(out.status.success(), "{}", text(&out.stderr));
+        (text(&out.stdout), text(&out.stderr))
+    };
+    let (out, err) = help(&home("convert-help", &sketch(r#"["cat"]"#)));
+    assert!(out.contains("Sketch (.sketch)") && out.contains("Sketch: cat"), "{out}");
+    assert!(err.is_empty(), "{err}");
+    let (out, err) = help(&home("convert-help-missing", &sketch(r#"["clv-no-such-converter"]"#)));
+    assert!(out.contains("Sketch: clv-no-such-converter, which isn't found"), "{out}");
+    assert!(err.is_empty(), "{err}");
+    let (out, err) = help(&home("convert-help-wrong", "[convert.Sketch]\nrun = [\"cat\"]\n"));
+    assert!(out.contains("General Options:") && !out.contains("Sketch"), "{out}");
+    assert!(err.contains("warning: ") && err.contains("config.toml:2: convert.Sketch: extensions is missing"), "{err}");
+}
+
+/// `--print-config` writes the converters as the config has them, and what it writes reads back.
+#[test]
+fn convert_print_config_writes_the_converters() {
+    let table = "[convert.Sketch]\nextensions = [\"sketch\", \"sk\"]\nstarts-with = \"<svg\"\nrun = [\"sh\", \"-c\", \"cat \\\"$0\\\"\", \"{in}\"]\nfences = [\"sketch\"]\ntime = 5\n";
+    let home = home("convert-print", table);
+    let printed = crate::bin::clv().arg("--print-config").env("XDG_CONFIG_HOME", &home).output().unwrap();
+    assert!(printed.status.success(), "{}", text(&printed.stderr));
+    let printed = text(&printed.stdout);
+    assert!(printed.contains(table), "{printed}");
+    let again = crate::bin::config_home("convert-print-again", &printed);
+    let file = written("convert-print", "a.sketch", drawing("red"));
+    assert_eq!(colours(&shown(&again, &file, &[])), [RED]);
+}
+
+/// What a converter writes is opened by its first bytes alone, never by the input's name: HTML
+/// without a doctype that a converter of `.csv` files writes is no spreadsheet. Opened by its name,
+/// it would be printed as a spreadsheet, whose PDF, under the same name, the converter would claim
+/// again, and so on until the stack ran out.
+#[cfg(feature = "sheet")]
+#[test]
+fn convert_what_a_converter_writes_is_never_opened_by_the_inputs_name() {
+    let file = written("convert-named", "table.csv", "a,b\n1,2\n");
+    let page = written("convert-named", "page.out", "<h1>Converted</h1>\n<p>words</p>\n");
+    let home = home("convert-named", &format!("[convert.Table]\nextensions = [\"csv\"]\nrun = [\"cat\", \"{}\"]\n", page.display()));
+    let said = refused(&shown(&home, &file, &[]));
+    assert!(said.contains("table.csv (converted): what cat wrote is no format clv shows (the converter Table in [convert.Table])"), "{said}");
+}

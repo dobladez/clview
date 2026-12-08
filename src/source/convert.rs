@@ -9,15 +9,18 @@
 //! safe `setsid` before `exec`, and this crate has no `unsafe`. Until the trampoline's `setsid` is
 //! done, the trampoline leads no group, so a kill goes to its process alone.
 
-#![cfg_attr(not(test), allow(dead_code, reason = "the converters' backend comes in the next commit"))]
-
+use std::collections::hash_map::DefaultHasher;
+use std::hash::{Hash as _, Hasher as _};
 use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, ExitStatus, Stdio};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, channel};
-use std::sync::{Arc, Condvar, Mutex, PoisonError};
+use std::sync::{Arc, Condvar, Mutex, OnceLock, PoisonError};
 use std::time::{Duration, Instant};
+
+use super::{Again, BACKENDS, Backend, Data, Deferred, Format, HEAD, Input, Opened, Room, Stamp, Table, opener};
+use crate::args::{OptionSpec, Parsed};
 
 /// The most output a command may write, to its stdout or to `{out}`: past it, its group is killed.
 pub(super) const MAX_OUTPUT: u64 = 128 << 20;
@@ -505,9 +508,495 @@ impl Drop for Private {
     }
 }
 
+// The backend.
+
+/// The converters' backend: the reader's converters, and the presets that are active.
+pub(super) struct Converters;
+
+/// What `--help` and messages call what it shows.
+const SHOWS: &str = "converted formats";
+
+/// The table of the config it reads: `[convert.<Name>]`.
+const TABLE: &str = "convert";
+
+/// The keys of a converter's table.
+const EXTENSIONS: &str = "extensions";
+const STARTS_WITH: &str = "starts-with";
+const RUN: &str = "run";
+const FENCES: &str = "fences";
+const TIME: &str = "time";
+const KEYS: &[&str] = &[EXTENSIONS, STARTS_WITH, RUN, FENCES, TIME];
+
+/// The wall-clock seconds a converter's command may take unless its `time` says otherwise.
+const TIME_DEFAULT: u64 = 10;
+/// The most seconds a `time` may say.
+const MAX_TIME: i64 = 3600;
+/// The most converters a config may have.
+const MAX_CONVERTERS: usize = 64;
+/// The most extensions or fences one converter may list, and the longest of each, in bytes.
+const MAX_NAMES: usize = 64;
+const MAX_NAME: usize = 64;
+/// The most arguments a command may have, the program among them, and the longest, in bytes.
+const MAX_ARGS: usize = 256;
+const MAX_ARG: usize = 4096;
+/// The most a file read whole to be converted may be: a file of its own is never read here.
+const MAX_INPUT: u64 = 128 << 20;
+
+/// A converter: a format, the program that turns its files into one that a backend shows, and how
+/// long that may take.
+pub(super) struct Converter {
+    /// What `--help`, the table and the reader call it: `Graphviz`.
+    name: &'static str,
+    /// Its format: its name, its extensions in lowercase, its fences.
+    format: Format,
+    /// What its files' first bytes start with, if that is said too.
+    starts_with: Vec<u8>,
+    /// The program, then its arguments, each cut into its text and its placeholders.
+    run: Vec<Vec<Piece>>,
+    /// The program, as messages name it.
+    program: &'static str,
+    time: Duration,
+}
+
+impl Converter {
+    /// Whether it converts the file at `path`, which starts with `head`.
+    fn converts(&self, path: &str, head: &[u8]) -> bool {
+        self.format.named(path) && head.starts_with(&self.starts_with)
+    }
+
+    /// Whether its command takes `piece` anywhere.
+    fn takes(&self, piece: &Piece) -> bool {
+        self.run.iter().flatten().any(|p| p == piece)
+    }
+}
+
+/// The converters of this run, once the config is read ([`Backend::configure`]); none until then.
+static CONVERTERS: OnceLock<Vec<Converter>> = OnceLock::new();
+
+/// The converters of this run.
+fn converters() -> &'static [Converter] {
+    CONVERTERS.get_or_init(Vec::new)
+}
+
+impl Backend for Converters {
+    fn name(&self) -> &'static str {
+        "converters"
+    }
+
+    fn shows(&self) -> &'static str {
+        SHOWS
+    }
+
+    fn formats(&self) -> Vec<Format> {
+        converters().iter().map(|converter| converter.format).collect()
+    }
+
+    fn credits(&self) -> &[&'static str] {
+        static CREDITS: OnceLock<Vec<&'static str>> = OnceLock::new();
+        CREDITS.get_or_init(|| {
+            let mut programs: Vec<&'static str> = Vec::new();
+            for converter in converters() {
+                if !programs.contains(&converter.program) {
+                    programs.push(converter.program);
+                }
+            }
+            programs
+        })
+    }
+
+    fn options(&self) -> &'static [OptionSpec] {
+        &[]
+    }
+
+    /// A converter's claim is sure: the reader named the format, and the converters are asked first,
+    /// so a reader's converter wins over a backend that shows the same extension.
+    fn opens(&self, path: &str, head: &[u8]) -> bool {
+        converters().iter().any(|converter| converter.converts(path, head))
+    }
+
+    /// A document may show what a converter makes as a picture: a fenced block in one of its fences,
+    /// or a picture by path. What it makes goes to another backend, never to a converter.
+    fn draws_pictures(&self) -> bool {
+        true
+    }
+
+    /// It runs a program to open a file: a list's tile runs it once the tile is wanted.
+    fn deferred(&self, _path: &str, _head: &[u8]) -> Option<Deferred> {
+        Some(Deferred { settings: &[] })
+    }
+
+    fn open(&self, input: Input, options: &Parsed<'_>) -> Result<Opened, String> {
+        converted(input, options, Open::Whole)
+    }
+
+    fn open_at(&self, input: Input, options: &Parsed<'_>, room: Room) -> Result<Opened, String> {
+        converted(input, options, Open::At(room))
+    }
+
+    fn open_tile(&self, input: Input, options: &Parsed<'_>, room: Room) -> Result<Opened, String> {
+        converted(input, options, Open::Tile(room))
+    }
+
+    fn table(&self) -> Option<&'static str> {
+        Some(TABLE)
+    }
+
+    fn configure(&self, table: &Table) -> Result<(), (usize, String)> {
+        let read = read(table)?;
+        CONVERTERS.set(read).map_err(|_| (0, "the converters were set already".to_owned()))
+    }
+
+    fn notes(&self, _options: &Parsed<'_>) -> Vec<String> {
+        converters()
+            .iter()
+            .map(|converter| match on_path_or_there(converter.program) {
+                true => format!("{}: {}", converter.name, converter.program),
+                false => format!("{}: {}, which isn't found", converter.name, converter.program),
+            })
+            .collect()
+    }
+}
+
+/// Whether `program`, a name or an absolute path, is there to run.
+fn on_path_or_there(program: &str) -> bool {
+    found(program, Path::new("/"))
+}
+
+/// How a file is opened, by the backend that shows what its converter made of it.
+#[derive(Clone, Copy)]
+enum Open {
+    Whole,
+    At(Room),
+    Tile(Room),
+}
+
+/// `input` converted by the first converter that converts it (a fenced block, by its name alone),
+/// and what that made opened by the backend that opens it by its first bytes, as `how` says.
+fn converted(input: Input, options: &Parsed<'_>, how: Open) -> Result<Opened, String> {
+    let all = converters();
+    let (at, converter) = all
+        .iter()
+        .enumerate()
+        .find(|(_, converter)| converter.converts(&input.path, &input.head))
+        .or_else(|| all.iter().enumerate().find(|(_, converter)| converter.format.named(&input.path)))
+        .ok_or_else(|| format!("{}: no converter converts it", input.path))?;
+    let path = input.path.clone();
+    let made = made(at, converter, input).map_err(|why| format!("{path}: {why}"))?;
+    shown(&path, converter, made, options, how)
+}
+
+/// What `converter`, the `at`th, made of `input`: kept from before, or its command run now.
+fn made(at: usize, converter: &Converter, input: Input) -> Result<Arc<Vec<u8>>, String> {
+    let of = match input.on_disk() {
+        Ok(real) => match Stamp::of(&real) {
+            Some(stamp) => Of::Disk(real, stamp),
+            None => return Err("it can't be found again".into()),
+        },
+        Err(_) => match input.at_most(MAX_INPUT)? {
+            Some(bytes) => Of::Bytes(hashed(&bytes), Arc::new(bytes)),
+            None => return Err(format!("it is more than {} MiB to convert", MAX_INPUT >> 20)),
+        },
+    };
+    CACHE.made(Key { converter: at, of: of.clone() }, || ran(converter, &of))
+}
+
+/// What `converter`'s command makes of the file `of`, or why nothing, for the reader.
+fn ran(converter: &Converter, of: &Of) -> Result<Arc<Vec<u8>>, String> {
+    let private = Private::new().map_err(|e| format!("no temporary directory for {} ({e})", converter.program))?;
+    let out = private.path().join("out");
+    let (input, dir, stdin) = match of {
+        Of::Disk(real, _) => {
+            let dir = real.parent().unwrap_or(Path::new("/")).to_path_buf();
+            let stdin = match converter.takes(&Piece::In) {
+                true => Feed::Null,
+                false => Feed::File(std::fs::File::open(real).map_err(|e| format!("it can't be read ({e})"))?),
+            };
+            (real.clone(), dir, stdin)
+        }
+        Of::Bytes(_, bytes) => match converter.takes(&Piece::In) {
+            true => {
+                let extension = converter.format.extensions.first().copied().unwrap_or("in");
+                let file = private.path().join(format!("in.{extension}"));
+                std::fs::write(&file, bytes.as_slice()).map_err(|e| format!("it can't be written for {} ({e})", converter.program))?;
+                (file, private.path().to_path_buf(), Feed::Null)
+            }
+            false => (PathBuf::new(), private.path().to_path_buf(), Feed::Bytes(bytes.clone())),
+        },
+    };
+    let text =
+        |path: &Path| path.to_str().map(str::to_owned).ok_or_else(|| format!("its path isn't UTF-8, so {} can't be given it", converter.program));
+    let (input, dir_text, out_text) = (text(&input)?, text(&dir)?, text(&out)?);
+    let places = Places { input: &input, dir: &dir_text, out: &out_text };
+    let argv: Vec<String> = converter.run.iter().map(|pieces| filled(pieces, &places)).collect();
+    let wants_out = converter.takes(&Piece::Out);
+    let job = Job { argv: &argv, dir: &dir, stdin, out: wants_out.then_some(out.as_path()), time: converter.time, most: MAX_OUTPUT };
+    run(job).map(Arc::new).map_err(|failure| failure.said(converter.program))
+}
+
+/// What `converter` made of the file at `path`, opened by the backend that opens it by its first
+/// bytes, never a converter, under a name that no backend goes by: so a converter's HTML from a
+/// `.md` is HTML.
+fn shown(path: &str, converter: &Converter, made: Arc<Vec<u8>>, options: &Parsed<'_>, how: Open) -> Result<Opened, String> {
+    let head = made.get(..HEAD as usize).unwrap_or(&made).to_vec();
+    let path = format!("{path} (converted)");
+    let others: Vec<&dyn Backend> = BACKENDS.iter().copied().filter(|backend| backend.name() != Converters.name()).collect();
+    let Some(backend) = opener(&others, &path, &head) else {
+        return Err(format!(
+            "{path}: what {} wrote is no format {} shows (the converter {} in [{TABLE}.{}])",
+            converter.program,
+            crate::NAME,
+            converter.name,
+            converter.name
+        ));
+    };
+    let again: Again = Arc::new(move || Ok(made.to_vec()));
+    let input = Input::held(path, head, again);
+    match how {
+        Open::Whole => backend.open(input, options),
+        Open::At(room) => backend.open_at(input, options, room),
+        Open::Tile(room) => backend.open_tile(input, options, room),
+    }
+}
+
+// The config.
+
+/// The converters `table`, the config's `[convert]`, sets: each `[convert.<Name>]`, in the order of
+/// the file; or the line where one is wrong, and why.
+fn read(table: &Table) -> Result<Vec<Converter>, (usize, String)> {
+    if table.0.len() > MAX_CONVERTERS {
+        return Err((table.0.first().map_or(0, |item| item.line), format!("more than {MAX_CONVERTERS} converters")));
+    }
+    let mut read: Vec<Converter> = Vec::new();
+    for item in &table.0 {
+        let name = item.key.as_str();
+        let wrong = |why: String| (item.line, format!("{TABLE}.{name}: {why}"));
+        let Data::Table(keys) = &item.value else {
+            return Err((item.line, format!("{TABLE}.{name}: expected a table, [{TABLE}.{name}], got {}", item.value.got())));
+        };
+        if name.is_empty() || name.len() > MAX_NAME || name.chars().any(char::is_control) {
+            return Err(wrong(format!("a converter's name is 1 to {MAX_NAME} bytes, none of them a control character")));
+        }
+        if read.iter().any(|other| other.name.eq_ignore_ascii_case(name)) {
+            return Err(wrong("another converter has this name".into()));
+        }
+        read.push(converter(name, keys).map_err(|(line, why)| (line.unwrap_or(item.line), format!("{TABLE}.{name}: {why}")))?);
+    }
+    Ok(read)
+}
+
+/// The converter called `name`, from its table's `keys`; or the line where it is wrong (`None`, the
+/// table's own), and why.
+fn converter(name: &str, keys: &Table) -> Result<Converter, (Option<usize>, String)> {
+    let mut extensions = None;
+    let mut starts_with = Vec::new();
+    let mut run = None;
+    let mut fences = Vec::new();
+    let mut time = Duration::from_secs(TIME_DEFAULT);
+    for item in &keys.0 {
+        let wrong = |why: String| (Some(item.line), format!("{}: {why}", item.key));
+        match item.key.as_str() {
+            EXTENSIONS => extensions = Some(names(&item.value, "an extension", true).map_err(wrong)?),
+            FENCES => fences = names(&item.value, "a fence's language", false).map_err(wrong)?,
+            STARTS_WITH => match &item.value {
+                Data::Text(text) if !text.is_empty() && text.len() <= HEAD as usize => starts_with = text.as_bytes().to_vec(),
+                other => return Err(wrong(format!("expected a string of 1 to {HEAD} bytes, got {}", other.got()))),
+            },
+            RUN => run = Some(command(&item.value).map_err(wrong)?),
+            TIME => match &item.value {
+                Data::Integer(seconds @ 1..=MAX_TIME) => time = Duration::from_secs(seconds.unsigned_abs()),
+                other => return Err(wrong(format!("expected the seconds the command may take, 1 to {MAX_TIME}, got {}", other.got()))),
+            },
+            other => return Err((Some(item.line), format!("{other} is no key of a converter's (they are {})", KEYS.join(", ")))),
+        }
+    }
+    let extensions = extensions.ok_or((None, format!("{EXTENSIONS} is missing: the extensions of its files, as [\"dot\"]")))?;
+    let run = run.ok_or((None, format!("{RUN} is missing: the program, then its arguments, as [\"dot\", \"-Tsvg\"]")))?;
+    let program = match run.first().map(Vec::as_slice) {
+        Some([Piece::Text(program)]) => leaked(program),
+        _ => return Err((None, format!("{RUN}: its first is the program, without a placeholder"))),
+    };
+    let extensions = leaked_all(extensions);
+    let format = Format { name: leaked(name), extensions, fences: leaked_all(fences), settings: &[], names: extensions };
+    Ok(Converter { name: format.name, format, starts_with, run, program, time })
+}
+
+/// `value` as a list of extensions or fences (each `what`): an array of words, in lowercase here,
+/// without a dot; at least one where `required`.
+fn names(value: &Data, what: &str, required: bool) -> Result<Vec<String>, String> {
+    let expected = || format!("expected an array of strings, each {what} without a dot, got {}", value.got());
+    let Data::Array(items) = value else { return Err(expected()) };
+    if items.len() > MAX_NAMES || (required && items.is_empty()) {
+        return Err(format!("expected 1 to {MAX_NAMES} of them, got {}", items.len()));
+    }
+    let mut names: Vec<String> = Vec::new();
+    for item in items {
+        let Data::Text(name) = item else { return Err(expected()) };
+        let word = !name.is_empty() && name.len() <= MAX_NAME && name.chars().all(|c| c.is_alphanumeric() || "-_+".contains(c));
+        if !word {
+            return Err(format!(
+                "{:?} is not {what}: a word of letters, digits, -, _ or +, without a dot",
+                name.chars().take(40).collect::<String>()
+            ));
+        }
+        let name = name.to_lowercase();
+        if !names.contains(&name) {
+            names.push(name);
+        }
+    }
+    Ok(names)
+}
+
+/// `value` as a command: an array of strings, the program first, each cut into its placeholders. A
+/// program is a name found on `PATH`, or an absolute path.
+fn command(value: &Data) -> Result<Vec<Vec<Piece>>, String> {
+    let expected = || format!("expected an array of strings, the program then its arguments, got {}", value.got());
+    let Data::Array(items) = value else { return Err(expected()) };
+    if items.is_empty() || items.len() > MAX_ARGS {
+        return Err(format!("expected 1 to {MAX_ARGS} strings, got {}", items.len()));
+    }
+    let mut run = Vec::new();
+    for item in items {
+        let Data::Text(arg) = item else { return Err(expected()) };
+        if arg.len() > MAX_ARG || arg.contains('\0') {
+            return Err(format!("an argument is at most {MAX_ARG} bytes, none of them NUL"));
+        }
+        run.push(pieces(arg)?);
+    }
+    match items.first() {
+        Some(Data::Text(program)) if program.is_empty() => Err("the program is named first".into()),
+        Some(Data::Text(program)) if program.contains('/') && !program.starts_with('/') => {
+            Err(format!("{program}: name a program on PATH, or by its absolute path"))
+        }
+        _ => Ok(run),
+    }
+}
+
+/// `text`, kept for the rest of the run: the converters are read once, and a format's names are
+/// `'static`.
+fn leaked(text: &str) -> &'static str {
+    Box::leak(text.to_owned().into_boxed_str())
+}
+
+/// `names`, kept for the rest of the run.
+fn leaked_all(names: Vec<String>) -> &'static [&'static str] {
+    Box::leak(names.iter().map(|name| leaked(name)).collect::<Vec<_>>().into_boxed_slice())
+}
+
+// What a converter made, kept.
+
+/// What a conversion's input is: a file of its own, by its real path and its stamp, which change
+/// when it is written; or bytes read whole (a pipe, an archive's file, a fenced block), by their
+/// hash, then the bytes.
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum Of {
+    Disk(PathBuf, Stamp),
+    Bytes(u64, Arc<Vec<u8>>),
+}
+
+/// A conversion: the converter, by its place among them, and its input.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct Key {
+    converter: usize,
+    of: Of,
+}
+
+/// The most of what converters made that is kept, in bytes, and in conversions.
+const MAX_CACHED_BYTES: usize = 256 << 20;
+const MAX_CACHED: usize = 1024;
+
+/// What each conversion came to, kept for the run, so that a relayout, a tile wanted again and a
+/// document laid out again run no command: a failure too, which would fail again. A file of its own
+/// changed on disk is another input. Those used longest ago are let go of past [`MAX_CACHED_BYTES`]
+/// or [`MAX_CACHED`]. A conversion under way is waited for, never run twice at once.
+struct Cache {
+    kept: Mutex<Kept>,
+    done: Condvar,
+}
+
+/// What a conversion came to: what the command wrote, or why nothing.
+type Made = Result<Arc<Vec<u8>>, String>;
+
+#[derive(Default)]
+struct Kept {
+    /// Each conversion and what it came to, the most recently used last.
+    entries: Vec<(Key, Made)>,
+    bytes: usize,
+    /// The conversions under way.
+    running: Vec<Key>,
+}
+
+static CACHE: Cache = Cache { kept: Mutex::new(Kept { entries: Vec::new(), bytes: 0, running: Vec::new() }), done: Condvar::new() };
+
+/// The bytes an entry holds.
+fn size(key: &Key, made: &Result<Arc<Vec<u8>>, String>) -> usize {
+    let input = match &key.of {
+        Of::Disk(..) => 0,
+        Of::Bytes(_, bytes) => bytes.len(),
+    };
+    input.saturating_add(made.as_ref().map_or_else(String::len, |made| made.len()))
+}
+
+impl Cache {
+    /// What `key` came to: kept, or `make` run now, and kept.
+    fn made(&self, key: Key, make: impl FnOnce() -> Result<Arc<Vec<u8>>, String>) -> Result<Arc<Vec<u8>>, String> {
+        let mut kept = self.kept.lock().unwrap_or_else(PoisonError::into_inner);
+        loop {
+            if let Some(at) = kept.entries.iter().position(|(k, _)| *k == key) {
+                let entry = kept.entries.remove(at);
+                let made = entry.1.clone();
+                kept.entries.push(entry);
+                return made;
+            }
+            if !kept.running.contains(&key) {
+                break;
+            }
+            kept = self.done.wait(kept).unwrap_or_else(PoisonError::into_inner);
+        }
+        kept.running.push(key.clone());
+        drop(kept);
+        // Let go of as running however `make` ends, a panic too, so that nothing waits on it for ever.
+        let running = Running(self, key.clone());
+        let made = make();
+        drop(running);
+        let mut kept = self.kept.lock().unwrap_or_else(PoisonError::into_inner);
+        let bytes = size(&key, &made);
+        if bytes <= MAX_CACHED_BYTES {
+            while !kept.entries.is_empty() && (kept.entries.len() >= MAX_CACHED || kept.bytes.saturating_add(bytes) > MAX_CACHED_BYTES) {
+                let (old, old_made) = kept.entries.remove(0);
+                kept.bytes = kept.bytes.saturating_sub(size(&old, &old_made));
+            }
+            kept.bytes = kept.bytes.saturating_add(bytes);
+            kept.entries.push((key, made.clone()));
+        }
+        drop(kept);
+        self.done.notify_all();
+        made
+    }
+}
+
+/// A conversion under way, let go of as such when dropped, and those waiting on it woken.
+struct Running<'a>(&'a Cache, Key);
+
+impl Drop for Running<'_> {
+    fn drop(&mut self) {
+        let mut kept = self.0.kept.lock().unwrap_or_else(PoisonError::into_inner);
+        kept.running.retain(|key| *key != self.1);
+        drop(kept);
+        self.0.done.notify_all();
+    }
+}
+
+/// `bytes`' hash, to find an input by.
+fn hashed(bytes: &[u8]) -> u64 {
+    let mut hasher = DefaultHasher::new();
+    bytes.hash(&mut hasher);
+    hasher.finish()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::source::Item;
 
     fn argv(args: &[&str]) -> Vec<String> {
         args.iter().map(|a| (*a).to_owned()).collect()
@@ -659,5 +1148,99 @@ mod tests {
         assert_ne!(Private::new().unwrap().path(), path);
         drop(dir);
         assert!(!path.exists());
+    }
+
+    /// A config's table of `text`, as the viewer hands it on: each key on its line.
+    fn table(items: &[(&str, usize, Data)]) -> Table {
+        Table(items.iter().map(|(key, line, value)| Item { key: (*key).to_owned(), line: *line, value: value.clone() }).collect())
+    }
+
+    fn texts(words: &[&str]) -> Data {
+        Data::Array(words.iter().map(|word| Data::Text((*word).to_owned())).collect())
+    }
+
+    /// A converter's table is read with its keys, its extensions and fences in lowercase; what is
+    /// wrong is said with the line of the key, or of the table where a key is missing.
+    #[test]
+    fn a_converters_table_is_read_and_its_mistakes_said_with_their_lines() {
+        let graph = |keys: Vec<(&str, usize, Data)>| table(&[("Graph", 2, Data::Table(table(&keys)))]);
+        let good = vec![
+            ("extensions", 3, texts(&["dot", "GV"])),
+            ("starts-with", 4, Data::Text("digraph".into())),
+            ("run", 5, texts(&["dot", "-Tsvg", "{in}"])),
+            ("fences", 6, texts(&["Dot"])),
+            ("time", 7, Data::Integer(30)),
+        ];
+        let converters = read(&graph(good.clone())).unwrap();
+        let [converter] = converters.as_slice() else { panic!("{}", converters.len()) };
+        assert_eq!((converter.name, converter.format.extensions, converter.format.fences), ("Graph", &["dot", "gv"][..], &["dot"][..]));
+        assert_eq!((converter.program, converter.time, converter.starts_with.as_slice()), ("dot", Duration::from_secs(30), &b"digraph"[..]));
+        assert!(converter.takes(&Piece::In) && !converter.takes(&Piece::Out));
+        assert!(
+            converter.converts("a/b.GV", b"digraph {}") && !converter.converts("a/b.gv", b"graph {}") && !converter.converts("b.dott", b"digraph")
+        );
+        let wrong = |change: (&str, usize, Data)| {
+            let mut keys: Vec<_> = good.iter().filter(|(key, _, _)| *key != change.0).cloned().collect();
+            keys.push(change);
+            read(&graph(keys)).err()
+        };
+        let said = |line: usize, why: &str| Some((line, format!("convert.Graph: {why}")));
+        assert_eq!(
+            wrong(("extensions", 9, texts(&[".dot"]))),
+            said(9, "extensions: \".dot\" is not an extension: a word of letters, digits, -, _ or +, without a dot")
+        );
+        assert_eq!(wrong(("extensions", 9, texts(&[]))), said(9, "extensions: expected 1 to 64 of them, got 0"));
+        assert_eq!(wrong(("extensions", 9, Data::Text("dot".into()))).map(|(line, _)| line), Some(9));
+        assert_eq!(wrong(("run", 9, texts(&["{in}"]))), said(9, "run: its first is the program, without a placeholder").map(|(_, why)| (2, why)));
+        assert_eq!(wrong(("run", 9, texts(&["bin/dot"]))), said(9, "run: bin/dot: name a program on PATH, or by its absolute path"));
+        assert_eq!(wrong(("run", 9, texts(&["dot", "{input}"]))).map(|(line, _)| line), Some(9));
+        assert_eq!(wrong(("time", 9, Data::Integer(0))), said(9, "time: expected the seconds the command may take, 1 to 3600, got 0"));
+        assert_eq!(wrong(("time", 9, Data::Other("1.5".into()))).map(|(line, _)| line), Some(9));
+        assert_eq!(wrong(("starts-with", 9, Data::Text(String::new()))).map(|(line, _)| line), Some(9));
+        assert_eq!(
+            wrong(("shell", 9, Data::Boolean(true))),
+            Some((9, "convert.Graph: shell is no key of a converter's (they are extensions, starts-with, run, fences, time)".into()))
+        );
+        let missing: Vec<_> = good.iter().filter(|(key, _, _)| *key != "run").cloned().collect();
+        assert!(read(&graph(missing)).is_err_and(|(line, why)| line == 2 && why.starts_with("convert.Graph: run is missing")));
+        // A converter is a table, and a name once, in any case.
+        assert!(read(&table(&[("Graph", 2, Data::Integer(1))])).is_err_and(|(line, _)| line == 2));
+        let twice = table(&[("Graph", 2, Data::Table(table(&good))), ("graph", 8, Data::Table(table(&good)))]);
+        assert_eq!(read(&twice).err(), Some((8, "convert.graph: another converter has this name".into())));
+        assert!(read(&Table::default()).unwrap().is_empty());
+    }
+
+    /// A conversion is run once and kept: asked again, or asked meanwhile from another thread, it
+    /// is what the first run made; a failure too. Those used longest ago go past the most kept.
+    #[test]
+    fn a_conversion_is_kept_and_never_run_twice_at_once() {
+        let cache = Cache { kept: Mutex::new(Kept::default()), done: Condvar::new() };
+        let runs = std::sync::atomic::AtomicUsize::new(0);
+        let key = |n: u8| Key { converter: 0, of: Of::Bytes(hashed(&[n]), Arc::new(vec![n])) };
+        let slow = || {
+            runs.fetch_add(1, Ordering::SeqCst);
+            std::thread::sleep(Duration::from_millis(200));
+            Ok(Arc::new(b"made".to_vec()))
+        };
+        std::thread::scope(|scope| {
+            let first = scope.spawn(|| cache.made(key(1), slow));
+            std::thread::sleep(Duration::from_millis(50));
+            let second = scope.spawn(|| cache.made(key(1), || Ok(Arc::new(b"again".to_vec()))));
+            assert_eq!(first.join().unwrap().unwrap().as_slice(), b"made");
+            assert_eq!(second.join().unwrap().unwrap().as_slice(), b"made", "waited for the first");
+        });
+        assert_eq!(cache.made(key(1), || Err("run".into())).unwrap().as_slice(), b"made");
+        assert_eq!(runs.load(Ordering::SeqCst), 1);
+        assert_eq!(cache.made(key(2), || Err("bad".into())), Err("bad".into()));
+        assert_eq!(cache.made(key(2), || Ok(Arc::new(Vec::new()))), Err("bad".into()), "a failure kept");
+        // Another input, or another converter, is another conversion.
+        let other = Key { converter: 1, ..key(1) };
+        assert_eq!(cache.made(other, || Ok(Arc::new(b"other".to_vec()))).unwrap().as_slice(), b"other");
+        // A panic leaves nothing waiting on it.
+        let panicked = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| cache.made(key(3), || panic!("broken"))));
+        assert!(panicked.is_err());
+        assert_eq!(cache.made(key(3), || Ok(Arc::new(b"after".to_vec()))).unwrap().as_slice(), b"after");
+        let kept = cache.kept.lock().unwrap();
+        assert!(kept.running.is_empty() && kept.entries.len() == 4, "{}", kept.entries.len());
     }
 }

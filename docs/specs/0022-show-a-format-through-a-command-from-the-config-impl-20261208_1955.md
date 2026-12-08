@@ -41,3 +41,50 @@ surprises, and what a later reader would want.
   - no wait for a free place: `at_most_four_commands_run_at_once`;
   - `{{` not read: `a_placeholder_stands_anywhere_in_an_argument_and_two_braces_are_one`;
   - mode 0755: `a_private_directory_is_its_own_and_goes_with_what_is_in_it`.
+
+## Converters from the config
+
+- **The contract.** `Backend` gained `table()` (the table of the config it reads: `convert`),
+  `configure(&Table)` (asked once, before any file opens; an error is a line and a reason) and
+  `notes(&Parsed)` (lines for `--help`). The viewer hands the table over as `source::Table`, a list
+  of `Item { key, line, value: Data }` in the file's order, never the TOML crate's types, which only
+  `view/config.rs` names.
+- **The viewer.** `Catalog` keeps the declared tables (`declare_table`). `Config::read` keeps each
+  declared table it finds, after the check that refuses a table in an imported file, so that check
+  covers it as it covers `[keys]`. Values more than 8 tables deep are handed on as written
+  (`Data::Other`). `view()` configures the backends after it reads the config; a mistake is the
+  config's error, with its file and line. `--print-config` writes the tables after the options.
+- **`--help` reads the config** (the reader's own, `Which::Own`): a wrong config is a warning on
+  stderr and `--help` still prints. The converters' formats are listed with the others, and a
+  "Converted formats" section lists each converter's program, or says that it isn't found.
+- **The output's name.** The output is opened under the input's path plus ` (converted)`, by its
+  first bytes alone, among the backends other than the converters. This is a loop guard, not only
+  a name. Gridcraft, Org, epub and Mermaid hand their output on under the input's own path, and
+  `opener` asks the converters first. Without the rename, a `.csv` converter that writes HTML
+  without a doctype went to gridcraft by name, whose PDF, under `t.csv`, went to the converter
+  again, until the stack overflowed (seen). No converter claims a path that ends in ` (converted)`,
+  since its extension is then no word.
+- **The cache** keys a conversion on the converter and the input: `(real path, Stamp)` for a file
+  on disk, `(hash, bytes)` otherwise. The viewer already opens each file once, and keeps a list's
+  unchanged items by path and stamp: with the cache taken out, the integration tests still pass, a
+  list's tile and the file opened from it included. The cache pays for the documents' blocks and
+  pictures of the next task, handed to the backend again for each layout. Its own unit test
+  (`a_conversion_is_kept_and_never_run_twice_at_once`) is what fails without it. A guard lets go of
+  a conversion under way however its work ends, a panic too.
+- **`r`** reruns the command only once the file changed on disk, since the pager reopens only a
+  changed file (`convert_r_…` in `view_pager.rs`, which the spec's Files list doesn't name).
+- **Seen failing**, each fix reverted and copied back (`cmp`):
+  - the converters last in `BACKENDS`: the integration tests of a failure, a list, the output's name,
+    a converter winning over SVG, and `r` (the SVG backend took the drawings);
+  - no keeping in the cache: `a_conversion_is_kept_and_never_run_twice_at_once`; the drop guard
+    forgotten: the same test hangs on the key left running after the panic;
+  - a table read from an imported file: `convert_a_table_in_an_imported_file_is_refused_with_its_line`;
+  - `--help` not configuring the backends: `convert_help_lists_the_converters_of_the_config`;
+  - `--print-config` without the tables: `convert_print_config_writes_the_converters`;
+  - the output under the input's name: `convert_what_a_converter_writes_is_never_opened_by_the_inputs_name`
+    (the stack overflow above);
+  - the command spawned directly, not through `--run-capped`: `convert_the_command_has_no_terminal`;
+  - extensions kept as written: `a_converters_table_is_read_and_its_mistakes_said_with_their_lines`.
+- **A refusal's list.** The existing test `a_file_no_backend_opens_is_refused_and_a_pdf_is_known_by_its_header`
+  caught "converted formats" in the list of what clv shows, with no converter in the config.
+  `pick` now leaves out a backend that reads a table and lists no format.

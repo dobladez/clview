@@ -65,13 +65,16 @@ pub(crate) use worker::{Worker, serve};
 
 /// The backends this build has, in the order they are asked whether they open a file. The order
 /// settles only claims as sure ([`opener`]): a mark found anywhere, a PDF's header past its first
-/// byte, loses to any of them wherever it is asked. SVG before tar, which would take an svgz,
+/// byte, loses to any of them wherever it is asked. The converters first, so that a format the
+/// reader names in the config wins over a backend built in. SVG before tar, which would take an svgz,
 /// gzipped, as the file it unpacks to; presentations, documents, spreadsheets and books before zip,
 /// since a pptx, a docx, an xlsx and an epub are zips. Presentations before documents, which take a
 /// zip by a name of theirs, so a pptx named `.docx` is still one. Org after the documents' backend, which so names its
 /// formats first where the viewer names those that have a setting (`(Markdown, HTML and others
 /// do)`): a `.md` whose first line says it is Org is Markdown.
 pub(crate) const BACKENDS: &[&dyn Backend] = &[
+    #[cfg(feature = "convert")]
+    &convert::Converters,
     #[cfg(feature = "svg")]
     &svg::Svg,
     #[cfg(feature = "mermaid")]
@@ -178,6 +181,64 @@ pub(crate) trait Backend: Sync {
     /// draw itself.
     fn draws_pictures(&self) -> bool {
         false
+    }
+    /// The name of the table of the config that it reads (`convert`, for `[convert.<Name>]`), if it
+    /// reads one: the viewer reads that table from the reader's config and hands it over
+    /// ([`Backend::configure`]). None by default.
+    fn table(&self) -> Option<&'static str> {
+        None
+    }
+    /// The table of the config that it declares ([`Backend::table`]), as the reader's config has
+    /// it; or the line where something is wrong in it, and what. Asked once, before any file is
+    /// opened; never asked where the config has no such table.
+    fn configure(&self, _table: &Table) -> Result<(), (usize, String)> {
+        Ok(())
+    }
+    /// What `--help` says of it beyond its formats, a line each, with the options `options` that the
+    /// config sets. None by default.
+    fn notes(&self, _options: &Parsed<'_>) -> Vec<String> {
+        Vec::new()
+    }
+}
+
+/// A table of the config, as the viewer hands it to the backend that declares it
+/// ([`Backend::configure`]): each key, in the order of the file, with its line and its value. Never
+/// the TOML parser's own types, which only the viewer names.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct Table(pub(crate) Vec<Item>);
+
+/// A key of a [`Table`]: its name, the line it is on (from 1), and its value.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Item {
+    pub(crate) key: String,
+    pub(crate) line: usize,
+    pub(crate) value: Data,
+}
+
+/// The value of an [`Item`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum Data {
+    Text(String),
+    Integer(i64),
+    Boolean(bool),
+    Array(Vec<Data>),
+    Table(Table),
+    /// A value of another kind (a float, a date), as the config writes it.
+    Other(String),
+}
+
+impl Data {
+    /// What it is, as an error says what it got: a short one as it is.
+    #[cfg_attr(not(any(feature = "convert", test)), expect(dead_code, reason = "only converters read a table"))]
+    pub(crate) fn got(&self) -> String {
+        match self {
+            Self::Text(text) => format!("{text:?}").chars().take(40).collect(),
+            Self::Integer(integer) => integer.to_string(),
+            Self::Boolean(on) => on.to_string(),
+            Self::Array(_) => "an array".into(),
+            Self::Table(_) => "a table".into(),
+            Self::Other(written) => written.chars().take(40).collect(),
+        }
     }
 }
 
@@ -457,8 +518,8 @@ impl Format {
 
     /// Whether `path` ends in one of its [`extensions`](Format::extensions), in any case.
     #[cfg_attr(
-        not(any(feature = "svg", feature = "word", feature = "sheet", feature = "slides", test)),
-        expect(dead_code, reason = "only drawings, documents, spreadsheets and presentations go by a name")
+        not(any(feature = "convert", feature = "svg", feature = "word", feature = "sheet", feature = "slides", test)),
+        expect(dead_code, reason = "only converters, drawings, documents, spreadsheets and presentations go by a name")
     )]
     pub(crate) fn named(&self, path: &str) -> bool {
         let extension = std::path::Path::new(path).extension().and_then(|e| e.to_str());
@@ -535,7 +596,7 @@ impl Input {
     /// The file at `path` in another, which starts with `head` (its first [`HEAD`] bytes, or all
     /// of a shorter file) and which `again` reads whole.
     #[cfg_attr(
-        not(any(feature = "mermaid", feature = "sheet", feature = "epub", feature = "org", test)),
+        not(any(feature = "convert", feature = "mermaid", feature = "sheet", feature = "epub", feature = "org", test)),
         expect(dead_code, reason = "only what a backend hands another is held so")
     )]
     fn held(path: String, head: Vec<u8>, again: Again) -> Self {
@@ -635,8 +696,8 @@ impl Input {
     /// can stop early ([`Bounded`]); otherwise, a file held in another is read within the holder's
     /// limits.
     #[cfg_attr(
-        not(any(feature = "mermaid", feature = "org", feature = "slides", test)),
-        expect(dead_code, reason = "only diagrams, Org documents and presentations are read so")
+        not(any(feature = "convert", feature = "mermaid", feature = "org", feature = "slides", test)),
+        expect(dead_code, reason = "only converters, diagrams, Org documents and presentations are read so")
     )]
     pub(crate) fn at_most(self, most: u64) -> Result<Option<Vec<u8>>, String> {
         let bytes = match self.rest {
@@ -911,7 +972,8 @@ fn pick<'b>(backends: &[&'b dyn Backend], path: &str, head: &[u8]) -> Result<&'b
         return Ok(backend);
     }
     let mut shown: Vec<&str> = Vec::new();
-    for backend in backends {
+    // A backend whose formats the config names (converters) shows nothing where it names none.
+    for backend in backends.iter().filter(|backend| backend.table().is_none() || !backend.formats().is_empty()) {
         if !shown.contains(&backend.shows()) {
             shown.push(backend.shows());
         }
@@ -1599,7 +1661,8 @@ pub(crate) mod tests {
         ];
         for backend in BACKENDS {
             let own = extensions(*backend);
-            assert!(!backend.formats().is_empty(), "{} lists no format", backend.name());
+            // A backend whose formats the config names (converters) may list none without one.
+            assert!(!backend.formats().is_empty() || backend.table().is_some(), "{} lists no format", backend.name());
             let tells = |name: &str| heads.iter().any(|head| backend.opens(&format!("a.{name}"), head) != backend.opens("a", head));
             for name in listed.iter().chain(&others) {
                 assert_eq!(tells(name), own.contains(name), "{}: .{name}", backend.name());

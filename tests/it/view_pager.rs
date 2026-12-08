@@ -6683,3 +6683,47 @@ fn t_is_offered_only_where_contents_are_declared_never_on_a_pdf() {
     view.press("qq");
     assert!(view.finish().success());
 }
+
+/// A converter's command runs once a file, whatever the pager does with it: the file's tile in a
+/// list, the file opened from it, zoomed and turned. `r`, once the file changed on disk, runs it again.
+#[cfg(feature = "convert")]
+#[test]
+fn convert_r_runs_a_converters_command_again_once_its_file_changed() {
+    if !pty_works() {
+        return;
+    }
+    let drawing =
+        |fill: &str| format!(r#"<svg xmlns="http://www.w3.org/2000/svg" width="40" height="20"><rect width="40" height="20" fill="{fill}"/></svg>"#);
+    let file = crate::view::tmp("pager-convert-r", "a.sketch");
+    let other = file.with_file_name("b.sketch");
+    std::fs::write(&file, drawing("red")).unwrap();
+    std::fs::write(&other, drawing("green")).unwrap();
+    let counter = file.with_file_name("counter");
+    let _ = std::fs::remove_file(&counter);
+    let config = format!(
+        "autosave-to = false\n[convert.Sketch]\nextensions = [\"sketch\"]\nrun = [\"sh\", \"-c\", \"echo run >> '{}'; cat\"]\n",
+        counter.display()
+    );
+    let home = crate::bin::config_home("pager-convert-r", &config);
+    let runs = || std::fs::read_to_string(&counter).unwrap_or_default().lines().count();
+    let command = format!("XDG_CONFIG_HOME='{}' exec '{BIN}' '{}' '{}' --pager", home.display(), file.display(), other.display());
+    let mut view = Session::start_command(KITTY, &command, 80, 40);
+    view.wait_until("the list", |t| drawn(t, "1/2 · 2 per row") && transmitted(t) >= 2);
+    view.press("\r");
+    view.wait_until("a opened", |t| drawn(t, "page 1/1"));
+    for keys in ["-", "+", "w"] {
+        let before = view.text().len();
+        view.press(keys);
+        view.wait_until(keys, |t| t.get(before..).is_some_and(|t| transmitted(t) > 0 || t.contains("page 1/1")));
+    }
+    std::thread::sleep(Duration::from_millis(300));
+    assert_eq!(runs(), 2, "a run for each file");
+    std::fs::write(&file, drawing("blue")).unwrap();
+    view.wait_until("the change said", |t| t.contains("changed on disk, r reloads"));
+    let before = view.text().len();
+    view.press("r");
+    view.wait_until("reloaded", |t| t.get(before..).is_some_and(|t| transmitted(t) > 0));
+    assert_eq!(runs(), 3);
+    view.press("q");
+    assert!(view.finish().success());
+}

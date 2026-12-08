@@ -227,7 +227,7 @@ One checkbox each: a session's work, and a commit that builds and passes on its 
   *Files:* `src/source/convert.rs`, `src/source.rs`, `src/main.rs`. *Verify:*
   `cargo test -j 2 --bin clv convert::`, with fake commands: `sleep` killed at its time and no
   `sleep` left in `ps`, `yes` killed past the output limit, a failure's stderr made printable.
-- [ ] **Converters from the config** — the table that a backend declares, read and handed on,
+- [x] **Converters from the config** — the table that a backend declares, read and handed on,
   refused in an imported file; the backend first in `BACKENDS`; the output handed to `opener`; the
   cache; a list's files; `r`; `--help` reading the config, `--print-config`. *Files:*
   `src/source/convert.rs`, `src/source.rs`, `src/view/config.rs`, `src/view/mod.rs`, `Cargo.toml`,

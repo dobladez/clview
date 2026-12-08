@@ -186,12 +186,25 @@ pub(crate) const AUTO: &str = "auto";
 /// its settings', in the backends' order. `--help`, the command line and a config are all read
 /// against it.
 #[derive(Clone, Debug, Default)]
-pub(crate) struct Catalog(Vec<Entry>);
+pub(crate) struct Catalog(Vec<Entry>, Vec<&'static str>);
 
 impl Catalog {
     /// The viewer's options alone.
     pub(crate) fn of(viewer: &[OptionSpec]) -> Self {
-        Self(viewer.iter().map(|spec| Entry { spec: *spec, by: By::Viewer }).collect())
+        Self(viewer.iter().map(|spec| Entry { spec: *spec, by: By::Viewer }).collect(), Vec::new())
+    }
+
+    /// Adds `table`, the name of a table of the config that a backend reads
+    /// ([`crate::source::Backend::table`]): a config may have it, and it is handed to the backend.
+    pub(crate) fn declare_table(&mut self, table: &'static str) {
+        if !self.1.contains(&table) {
+            self.1.push(table);
+        }
+    }
+
+    /// The tables of the config that backends read, by name.
+    pub(crate) fn tables(&self) -> &[&'static str] {
+        &self.1
     }
 
     /// Adds the options of the backend called `backend`: its own, then its settings'.
