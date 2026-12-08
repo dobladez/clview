@@ -1,6 +1,6 @@
 # Spec-0022: Show a format through a command from the config
 
-- **Status:** Ready
+- **Status:** Implementing
 - **Date:** 2026-12-08
 - **Related:** [The config file](../usage.md#the-config-file), [Which files it shows](../usage.md#which-files-it-shows)
   and [Limits](../usage.md#limits) in the manual; [Layers](../architecture.md#layers),
@@ -262,3 +262,4 @@ One checkbox each: a session's work, and a commit that builds and passes on its 
 ## Changelog
 
 - 2026-12-08 — Ready (spec-new).
+- 2026-12-08 — Implementing ([notes](0022-show-a-format-through-a-command-from-the-config-impl-20261208_1955.md)).
