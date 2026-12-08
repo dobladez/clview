@@ -26,6 +26,13 @@ are: each a backend of its own, listing the fences it draws
 ([Spec-0009](specs/0009-draw-fenced-blocks-as-pictures.md)). PlantUML needs Java, which Rust only
 rules out.
 
+Math could come through Typst, once converters run programs that the reader allows
+([Spec-0022](specs/0022-show-a-format-through-a-command-from-the-config.md)). A ` ```math ` or
+` ```typst ` block in Markdown would become a picture of the formula. The block's text alone is no
+Typst document: clv would put a preamble around it, with a page that fits its content
+(`#set page(width: auto, height: auto)`) and the paper's colors. The converter would then need text
+before and after the block, which a converter's `run` has no way to say.
+
 ### More documents
 
 AsciiDoc and reStructuredText, their source blocks (`[source,x]`, `.. code::`) drawn as
@@ -372,3 +379,40 @@ pressed again, so a key goes on only after a pause of 400 ms. The kitty keyboard
 report each key's event: a press, a repeat, or a release. With it, a new press could go on at once,
 and a repeat could stay at the stop. Not every terminal speaks the protocol, so the pause would stay
 for the others. Inside tmux, whether the events reach clv needs a check.
+
+### A converter's output that follows the window and the theme
+
+A converter turns a file into a format that clv shows, through a program of the reader's
+([Spec-0022](specs/0022-show-a-format-through-a-command-from-the-config.md)). Its output stays as
+the program wrote it. An HTML output does not reflow to `width`, and an SVG output stays on white
+when `D` turns the paper dark. Two placeholders could change that. `{width}` would give the room in
+characters or points, and `{dark}` would say the paper's theme. clv would then run the command again
+on a relayout or on `D`, as Mermaid draws a diagram again for each theme, and keep each output in
+its cache. A converter would declare which placeholders its `run` uses, so the viewer offers `D`
+and the width keys only for those.
+
+### Plugins in WebAssembly
+
+A converter runs a program that the reader already has
+([Spec-0022](specs/0022-show-a-format-through-a-command-from-the-config.md)). A format that no
+program converts would need a plugin that draws its pages itself. A plugin compiled to WebAssembly
+would suit clv better than a protocol between processes:
+
+- Wasmtime caps a plugin's memory (`StoreLimits`) and its time (epoch interruption), alike on
+  macOS and Linux. A foreign program's heap has no cap on macOS today.
+- A plugin reaches no file, no terminal and no network unless clv grants it.
+- One `.wasm` file serves every platform, and its interface is typed and versioned in WIT.
+  Zellij and Zed run their extensions this way, and Typst its plugins, under wasmi.
+
+The interface would carry what the contract asks of a source: the page count, each page's size, a
+render at a scale, and a page's text and links for `/` and `f`. Its costs need a measurement
+first. Wasmtime with Cranelift adds megabytes to the binary, and the interpreters render slowly.
+A plugin has no threads and no system fonts. clv forbids `unsafe`, so it can't load a precompiled
+module through `Module::deserialize`.
+
+The same engine could run clv's own workers in its process: orgize, rbook, merman and deckcraft,
+built for `wasm32-wasip2`. Six ADRs chose worker processes on measurements
+([ADR-0026](adr/0026-an-svgs-html-labels-in-a-worker-process-capped-on-cpu-time-and-heap.md) and
+those after it). A spike would compare orgize under wasmtime with its worker process on
+[ADR-0040](adr/0040-org-mode-through-orgize-in-a-worker-process.md)'s corpus: binary size, start,
+time and peak memory.
