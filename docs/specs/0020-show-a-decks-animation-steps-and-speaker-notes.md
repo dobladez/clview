@@ -79,9 +79,11 @@ when either setting turns.
   between pages. The
   column is half as wide as the slide, as tall as the slide, and white. It holds the slide's notes,
   with the presentation's fonts and with the formatting of the notes' own text.
-- The column has a title at its top, `Presentation notes`: small, gray, in the presentation's font,
-  aligned right, on one line. The notes start below it. It is on every page with the column, a slide
-  without notes too, and it is never searched and has no link.
+- The column has a title at its top right, `PRESENTATION NOTES`: small, gray, in the presentation's
+  font, aligned right, on one line, on a white backing four fifths opaque. It takes no room of its
+  own: the notes start at the column's top, and the title is laid over them, theirs showing faintly
+  under its backing. It is on every page with the column, a slide without notes too, and it is never
+  searched and has no link.
 - A slide without notes has an empty column, but for its title, so that every page keeps one size.
 - Notes taller than the column are cut at its bottom, with the page warning `notes cut short`.
 - With `beside`, `/` searches the notes too. On each page, they come after the slide's text. With
@@ -368,3 +370,5 @@ One checkbox each: a session's work, and a commit that builds and passes on its 
   aligned right: the owner asked for it, so that an empty column reads as no notes.
 - 2026-12-07 — The gap narrowed to a 400th of the slide's width, a couple of pixels: the owner
   found a 48th too wide.
+- 2026-12-08 — The notes' title laid over the notes, on a white backing four fifths opaque, in
+  capitals: the owner asked for it, so that the notes keep the column's top.

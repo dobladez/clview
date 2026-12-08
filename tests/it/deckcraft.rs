@@ -1158,12 +1158,13 @@ const GAP: f32 = 1.0 / 400.0;
 const NOTED: f32 = 1.5 + GAP;
 const PAGE: f32 = 960.0 * NOTED;
 
-/// Three slides of 960 × 540 points: the first with notes, `Speak of zebras`; the second without;
-/// the third with notes longer than their column.
+/// Three slides of 960 × 540 points: the first with notes, `Speak of zebras` again and again, whose
+/// first line runs the column's width; the second without; the third with notes longer than their
+/// column.
 fn noted() -> Presentation {
     let mut p = presentation(&["One".into(), "Two".into(), "Three".into()], 960.0, 540.0);
     let long: Vec<String> = (1..=80).map(|n| format!("Line {n} of the notes")).collect();
-    for (slide, notes) in [(0, "Speak of zebras".to_string()), (2, long.join("\n"))] {
+    for (slide, notes) in [(0, "Speak of zebras, ".repeat(12)), (2, long.join("\n"))] {
         let slide = Arc::make_mut(&mut p.slides[slide]);
         slide.notes = TextBody::from_text(&notes);
         slide.has_notes_slide = true;
@@ -1173,9 +1174,10 @@ fn noted() -> Presentation {
 
 /// With `--show-notes beside`, each page is its slide with a column on the right, half as wide,
 /// white, its notes drawn in it, and a clear gap between the two, a 400th of the slide wide. The
-/// column has a small gray title at its top right, `Presentation notes`, on every page, and the
-/// notes start below it: a slide without notes has a column with the title alone, and notes taller
-/// than it are cut at its bottom, said. Without it, the pages are the slides alone.
+/// column has a small gray title at its top right, `PRESENTATION NOTES`, on every page, laid over
+/// the notes, which start at the column's top and show faintly through its backing: a slide without
+/// notes has a column with the title alone, and notes taller than it are cut at its bottom, said.
+/// Without it, the pages are the slides alone.
 #[test]
 fn notes_beside_a_slide_widen_its_page_and_are_drawn_in_their_column() {
     let path = exported("slides-notes", "noted.pptx", &noted());
@@ -1217,10 +1219,24 @@ fn notes_beside_a_slide_widen_its_page_and_are_drawn_in_their_column() {
     let title = [PAGE - 160.0, 0.0, PAGE, 18.0];
     assert!(pages.iter().all(|page| drawn_on(page, title) > 20), "the title on every page");
     assert_eq!(drawn_on(&pages[1], [COLUMN[0], 18.0, PAGE, 540.0]), 0, "nothing under the title of an empty column");
-    // The notes start below the title.
+    // The notes start at the column's top, under the title, not below it.
     let notes = [COLUMN[0], 0.0, PAGE - 160.0, 540.0];
     let top = (0..540).find(|y| ink_on(&pages[0], PAGE, [notes[0], *y as f32, notes[2], *y as f32 + 1.0]) > 0);
-    assert!(top.is_some_and(|top| top >= 18), "the notes' first ink at {top:?} points down");
+    assert!(top.is_some_and(|top| top < 12), "the notes' first ink at {top:?} points down");
+    // Under the title's backing, the notes' first line shows faintly: darker there than in an
+    // empty column, where the title is alone, and lighter than where the line has no backing.
+    let darkness = |page: &::image::RgbImage, [left, top, right, bottom]: [f32; 4]| {
+        let scale = page.width() as f32 / PAGE;
+        page.enumerate_pixels()
+            .filter(|(x, y, _)| (left..right).contains(&(*x as f32 / scale)) && (top..bottom).contains(&(*y as f32 / scale)))
+            .map(|(_, _, pixel)| u64::from(255 - pixel.0.iter().min().copied().unwrap_or(255)))
+            .sum::<u64>()
+    };
+    // Within the title's backing, which reaches some 99 points in, over the end of the notes' first
+    // line, some 57 points in.
+    let (backed, bare) = ([PAGE - 92.0, 2.0, PAGE - 62.0, 12.0], [COLUMN[0] + 60.0, 2.0, COLUMN[0] + 90.0, 12.0]);
+    let (under, alone, open) = (darkness(&pages[0], backed), darkness(&pages[1], backed), darkness(&pages[0], bare));
+    assert!(under > alone + 100 && under - alone < open, "the notes faint under the title: {under}, {alone} with the title alone, {open} unbacked");
     let (pages, said) = printed(&path, &[]);
     let sizes: Vec<(u32, u32)> = pages.iter().map(|page| page.dimensions()).collect();
     assert!(said.is_empty() && shaped(&sizes, 960.0, 540.0), "{said} {sizes:?}");

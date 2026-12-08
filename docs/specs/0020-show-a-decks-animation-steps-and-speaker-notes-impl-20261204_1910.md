@@ -299,3 +299,30 @@ The owner chose to fix two findings and to record two as known limits.
   (which deckcraft covers in part where the slide's height rounds up, before this change too); the
   widths are `NOTED` = 1.5 + 1/400. Seen failing with the gap a 48th wide again: the page's shape,
   and `page_size`'s 180 pixels where 22 are expected.
+
+## The notes' title laid over the notes (the owner, 2026-12-08)
+
+- **No room of its own.** The notes' text box is the whole column again, from its top. The title's box
+  comes after it, so it is drawn over the notes and is the last text placed: the overflow check reads
+  the texts but the last, and `Held::noted` takes the last `Drawn` out of the search.
+- **The backing.** deckcraft fills a text box with a solid fill whose colour keeps its alpha
+  (`paint.rs` paints a solid fill's colour with its own alpha), so the title's box has a white fill
+  at 204 of 255, four fifths opaque, and padding of 3 points all round. Its box is as wide as its
+  line: `titled_width` lays the title out once with `deckcraft_text::layout`, in the font the notes'
+  first slide gives a text box, and takes its spans' extent.
+- **The type.** `PRESENTATION NOTES`, 8 points: the top of the owner's 7 to 8, as a column at a
+  typical zoom (a slide drawn some 1,000 pixels wide, a point a pixel) leaves capitals of 7 points
+  hard to read. Gray, one line, aligned right, as before.
+- **Tests:** `deckcraft::notes_beside_…`: the title's pixels at the top right, the notes' first ink
+  at the column's top (under 12 points), and the notes' first line darker under the title than an
+  empty column's title alone. `notes_show_faintly_under_their_titles_backing`: in the strip of the
+  title's padding, notes in large type show light gray, neither white nor black.
+  `notes_their_title_is_not_searched_and_lies_over_them`: the notes' text is theirs alone, and a
+  word of their first line is at the column's top. Seen failing: with the title of `4a0d668`, the
+  notes' first ink at 27 points and the word at 21.6; with an opaque backing, the notes wiped (both
+  tests); with no backing, black under it; with the title searched, `Short notes\nPRESENTATION NOTES`;
+  with the first text taken as the title, `PRESENTATION NOTES` alone.
+- **On the page's test**, at the small scale of a print, the backing's region had to be inside it
+  (some 99 points in) and over the end of the notes' line (some 57 points in): a region straddling
+  its edge let an opaque backing pass, so the white and the clear backings are checked at scale 3
+  by the unit test.
