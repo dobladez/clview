@@ -141,7 +141,11 @@ png = "0.18"
 toml = { version = "1", default-features = false, features = ["std", "parse"] }
 
 [features]
-default = ["pdf", "image", "svg", "svg-html", "mermaid", "zip", "tar", "word", "sheet", "epub", "org", "slides"]
+default = ["convert", "pdf", "image", "svg", "svg-html", "mermaid", "zip", "tar", "word", "sheet", "epub", "org", "slides"]
+# Converters: a format shown through a program of the reader's, named in the config, whose output
+# another backend shows (`source/convert.rs`). It runs the program through clv itself, as
+# `clv --run-capped`, in a session of its own.
+convert = []
 # PDFs: the PDF backend, `source/pdfcraft.rs`, which renders them through pdfcraft. Without it the
 # viewer builds without pdfcraft at all, and shows no PDFs.
 pdf = ["dep:pdfcraft-render", "dep:pdfcraft-engine", "dep:hayro-syntax"]

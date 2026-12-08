@@ -2,6 +2,8 @@
 //! pager and the printer in `view` see only the traits here; each backend brings its own renderer
 //! and its own threads, so one can cancel or time out work the way it knows how.
 
+#[cfg(feature = "convert")]
+mod convert;
 #[cfg(feature = "slides")]
 mod deckcraft;
 mod dir;
@@ -53,6 +55,8 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use crate::args::{OptionSpec, Parsed};
+#[cfg(feature = "convert")]
+pub(crate) use convert::run_capped;
 pub(crate) use dir::Directory;
 pub(crate) use folder::{Badge, Folder};
 pub(crate) use joined::{Joined, Part};

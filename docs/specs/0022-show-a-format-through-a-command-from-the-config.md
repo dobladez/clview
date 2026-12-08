@@ -221,7 +221,7 @@ config runs without a question.
 
 One checkbox each: a session's work, and a commit that builds and passes on its own.
 
-- [ ] **The capped runner** — `--run-capped` (`setsid`, then `exec`), the command started under the
+- [x] **The capped runner** — `--run-capped` (`setsid`, then `exec`), the command started under the
   time limit, its group killed at the limit and past the output limit, stdin from the input or
   null, stdout or `{out}` read, stderr's first lines kept, the placeholders, at most four at once.
   *Files:* `src/source/convert.rs`, `src/source.rs`, `src/main.rs`. *Verify:*
