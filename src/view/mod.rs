@@ -974,7 +974,10 @@ pub(super) fn run(args: &[String], backends: &'static [&'static dyn Backend]) ->
             note(&format!("{}: {info}", crate::NAME));
         }
     }));
-    view(args, backends).map_err(|e| match e {
+    let viewed = view(args, backends);
+    // Before clv exits: what a backend still runs for a file no one waits on now.
+    backends.iter().for_each(|backend| backend.stop());
+    viewed.map_err(|e| match e {
         CliError::Message(message) => CliError::Message(printable(&message)),
         other => other,
     })
@@ -1066,7 +1069,9 @@ fn usage_with(backends: &[&dyn Backend], options: &Parsed<'_>) -> String {
         out.push_str(&format!("\n{SHOWN}\n"));
         for Listed { shows, credits, formats } in shown(backends) {
             let named = formats.iter().map(listed);
-            wrapped(&mut out, &format!("{}{}:", capitalized(shows), by(&credits)), &named.collect::<Vec<_>>());
+            // A converter's credit and its format come from the reader's config: made printable.
+            let named: Vec<String> = named.map(|listed| printable(&listed)).collect();
+            wrapped(&mut out, &printable(&format!("{}{}:", capitalized(shows), by(&credits))), &named);
         }
     }
     for backend in backends {
@@ -2025,6 +2030,16 @@ impl<'o, 'a> Opener<'o, 'a> {
         })
     }
 
+    /// A file that asked for the reader's consent, now given, opened again by `again` for `room`
+    /// ([`Consent::again`](crate::source::Consent)): one held in another, which has no path.
+    pub(super) fn reopen(&self, again: crate::source::Reopener, room: Room) -> Job {
+        let options = self.alone.owned();
+        Box::new(move || {
+            let open = || again(&options.parsed(), room);
+            std::panic::catch_unwind(std::panic::AssertUnwindSafe(open)).unwrap_or_else(|_| Err("it couldn't be opened again".into()))
+        })
+    }
+
     /// The file `chosen`, with the backend that opens it, as a tile called `name`: opened to all
     /// its pages, or for a file that holds files, to a container of them; or if `defer` and the
     /// backend says what it costs is better spent later, not opened until its tile is wanted. A file
@@ -2044,7 +2059,7 @@ impl<'o, 'a> Opener<'o, 'a> {
                     return Ok(Some((backend, Item::Later { name: name.to_owned(), later: Rc::new(later), on_disk })));
                 }
                 // A pipe, which can't be read twice.
-                Err(input) => input,
+                Err(input) => *input,
             },
             None => input,
         };

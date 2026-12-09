@@ -79,7 +79,7 @@ fn main() -> ExitCode {
         #[cfg(unix)]
         Some("--worker") => source::serve(args.get(1).map_or("", String::as_str), source::WORKERS).map_err(CliError::Message),
         // clv run again to start a converter's program in a session of its own: not in `--help` either.
-        #[cfg(all(unix, feature = "convert"))]
+        #[cfg(unix)]
         Some("--run-capped") => source::run_capped(args.get(1..).unwrap_or_default()).map_err(CliError::Message),
         #[cfg(unix)]
         _ => view::run(&args, source::BACKENDS),

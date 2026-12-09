@@ -200,7 +200,7 @@ slides = ["dep:deckcraft-pptx", "dep:deckcraft-ppt", "dep:deckcraft-render", "de
 # The terminal's size and raw mode (`termios`), and the user and process ids for the temporary
 # files (`process`): safe calls, so no `unsafe` libc.
 # The CPU time a worker process has used (`time`), to cap what it may use next (`process`).
-rustix = { version = "1", features = ["process", "termios", "time"] }
+rustix = { version = "1", features = ["fs", "process", "termios", "time"] }
 # The allocator of the whole process, which counts what it holds: a worker process sets it a
 # limit, past which an allocation fails and the worker aborts (`source/worker.rs`, ADR-0026);
 # the viewer's has none.

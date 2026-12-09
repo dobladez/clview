@@ -6734,6 +6734,39 @@ fn convert_r_runs_a_converters_command_again_once_its_file_changed() {
     assert!(view.finish().success());
 }
 
+/// The pager quit while a list's tiles are converted: the commands, which have sessions of their
+/// own, are killed with their groups, and their temporary directories removed, before clv exits.
+#[cfg(feature = "convert")]
+#[test]
+fn convert_quit_while_converting_leaves_no_command_and_no_directory() {
+    if !pty_works() {
+        return;
+    }
+    let file = crate::view::tmp("pager-convert-quit", "a.sketch");
+    std::fs::write(&file, "a").unwrap();
+    std::fs::write(file.with_file_name("b.sketch"), "b").unwrap();
+    let outs = file.with_file_name("outs");
+    let _ = std::fs::remove_file(&outs);
+    let run = format!(r#"["sh", "-c", "echo \"$1\" >> '{}'; exec sleep 1000041", "sh", "{{out}}"]"#, outs.display());
+    let config = format!("autosave-to = false\n[convert.Sketch]\nextensions = [\"sketch\"]\nrun = {run}\ntime = 300\n");
+    let home = crate::bin::config_home("pager-convert-quit", &config);
+    let command =
+        format!("XDG_CONFIG_HOME='{}' exec '{BIN}' '{}' '{}' --pager", home.display(), file.display(), file.with_file_name("b.sketch").display());
+    let mut view = Session::start_command(KITTY, &command, 80, 40);
+    let started = || std::fs::read_to_string(&outs).unwrap_or_default().lines().map(std::path::PathBuf::from).collect::<Vec<_>>();
+    view.wait_until("both commands running", |_| started().len() == 2);
+    let sleeping = || {
+        let ps = std::process::Command::new("ps").args(["-axo", "command="]).output().unwrap();
+        String::from_utf8_lossy(&ps.stdout).lines().filter(|line| line.trim_start().starts_with("sleep 1000041")).count()
+    };
+    assert_eq!(sleeping(), 2);
+    view.press("q");
+    assert!(view.finish().success());
+    assert_eq!(sleeping(), 0, "no command left");
+    for out in started() {
+        assert!(!out.parent().unwrap().exists(), "{} left", out.display());
+    }
+}
 /// A converter's block and picture in a document are converted once each, however the document is
 /// laid out: to open, for its first render, then a page on, at other widths, and back.
 #[cfg(all(feature = "convert", feature = "svg", feature = "word"))]
@@ -6777,10 +6810,46 @@ pub(crate) fn fake_dot(test: &str) -> &'static str {
     use std::os::unix::fs::PermissionsExt as _;
     let dir = std::env::temp_dir().join(format!("clview-fake-dot-{test}-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
-    let program = dir.join("dot");
-    std::fs::write(&program, "#!/bin/sh\nexec cat\n").unwrap();
-    std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+    // PlantUML's too, which passes its diagram on the same way.
+    for name in ["dot", "plantuml"] {
+        let program = dir.join(name);
+        std::fs::write(&program, "#!/bin/sh\nexec cat\n").unwrap();
+        std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
     Box::leak(format!("{}:/bin:/usr/bin", dir.display()).into_boxed_str())
+}
+
+/// `A` allows a document's refused block only as the status line names it when `A` comes. In a
+/// file opened from a list, whose tiles were refused for PlantUML and Graphviz before, `A` first
+/// says which it would allow, and allows nothing; `A` again allows that one.
+#[cfg(all(feature = "convert", feature = "word"))]
+#[test]
+fn allow_converter_a_allows_what_the_status_line_names() {
+    if !pty_works() {
+        return;
+    }
+    let terminal = Terminal { path: Some(fake_dot("allow-which")), ..KITTY };
+    let first = crate::view::tmp("allow-converter-which", "a.md");
+    let second = first.with_file_name("b.md");
+    std::fs::write(&first, format!("# A sequence\n\n```plantuml\n{}\n```\n", filled("blue"))).unwrap();
+    std::fs::write(&second, format!("# A graph\n\n```dot\n{}\n```\n", filled("red"))).unwrap();
+    let command = format!("exec '{BIN}' '{}' '{}' --pager", first.display(), second.display());
+    let mut view = Session::start_command(terminal, &command, 120, 40);
+    view.wait_until("both refused", |t| t.contains("PlantUML shown as code") && t.contains("Graphviz shown as code"));
+    let press = |view: &mut Session, keys: &str, said: &str| {
+        let before = view.text().len();
+        view.press(keys);
+        view.wait_until(said, |t| t.get(before..).is_some_and(|t| t.contains(said)));
+        view.text().get(before..).unwrap_or_default().to_owned()
+    };
+    press(&mut view, "l\r", "page 1/1");
+    let said = press(&mut view, "A", "shown as code: A allows it");
+    assert!(!said.contains("allowed"), "nothing allowed before it is named: {said:?}");
+    let named = ["PlantUML", "Graphviz"].into_iter().find(|name| said.contains(&format!("{name} shown as code"))).unwrap();
+    let allowed = press(&mut view, "A", "allowed");
+    assert!(allowed.contains(&format!("{named} allowed")), "{named}: {allowed:?}");
+    view.press("q");
+    assert!(view.finish().success());
 }
 
 /// An SVG drawing of one colour, `fill`, which the fake `dot` passes on as it is.
@@ -6812,6 +6881,32 @@ fn allow_converter_a_page_asks_a_allows_it_and_the_autosave_file_keeps_it() {
     assert_eq!(autosaved(&auto), Some(vec![r#"allow-converters = ["graphviz"]"#.to_owned()]));
     let mut view = Session::start_command(terminal, &command, 80, 40);
     assert_eq!(last_corner(&view, 1), [255, 0, 0], "the graph at once");
+    view.press("q");
+    assert!(view.finish().success());
+}
+
+/// A Graphviz file in a zip, gone into from the zip's list, shows the page that asks; `A` allows
+/// it and shows the graph, the file read again from the zip, which has no path of its own.
+#[cfg(all(feature = "convert", feature = "svg", feature = "zip"))]
+#[test]
+fn allow_converter_a_shows_a_file_held_in_a_zip() {
+    if !pty_works() {
+        return;
+    }
+    let terminal = Terminal { path: Some(fake_dot("allow-zip")), ..KITTY };
+    let dir = crate::view::tmp("allow-converter-zip", "unused").with_file_name("");
+    let zip = crate::zip::archive(&dir.join("graphs.zip"), &[("g.dot", filled("red").into_bytes()), ("h.dot", filled("blue").into_bytes())]);
+    let command = format!("exec '{BIN}' '{}' --pager", zip.display());
+    let mut view = Session::start_command(terminal, &command, 120, 40);
+    view.wait_until("the list", |t| drawn(t, "1/2 · 2 per row"));
+    let before = view.text().len();
+    view.press("\r");
+    view.wait_until("the page that asks", |t| t.get(before..).is_some_and(|t| t.contains("page 1/1") && transmitted(t) > 0));
+    let before = view.text().len();
+    view.press("A");
+    view.wait_until("allowed", |t| t.get(before..).is_some_and(|t| t.contains("Graphviz allowed")));
+    view.wait_until("the graph", |t| t.get(before..).is_some_and(|t| corners(t).last() == Some(&[255, 0, 0])));
+    assert!(!view.text().get(before..).unwrap_or_default().contains("open the file again"));
     view.press("q");
     assert!(view.finish().success());
 }

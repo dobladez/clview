@@ -55,8 +55,6 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use crate::args::{OptionSpec, Parsed};
-#[cfg(feature = "convert")]
-pub(crate) use convert::run_capped;
 pub(crate) use dir::Directory;
 pub(crate) use folder::{Badge, Folder};
 pub(crate) use joined::{Joined, Part};
@@ -98,6 +96,20 @@ pub(crate) const BACKENDS: &[&dyn Backend] = &[
     #[cfg(feature = "zip")]
     &zip::Zip,
 ];
+
+/// clv run again as `clv --run-capped <program> <args…>`, to start a converter's program in a
+/// session of its own: the converters' trampoline, where this build has them. Returns only when it
+/// can't run the program.
+#[cfg(unix)]
+pub(crate) fn run_capped(args: &[String]) -> Result<(), String> {
+    #[cfg(feature = "convert")]
+    return convert::run_capped(args);
+    #[cfg(not(feature = "convert"))]
+    {
+        let _ = args;
+        Err("--run-capped: this build runs no converters".into())
+    }
+}
 
 /// The worker processes this build has, by name: the work a backend does in a process of its own
 /// ([`Worker`]), clv run again as `clv --worker <name>`.
@@ -182,6 +194,12 @@ pub(crate) trait Backend: Sync {
     fn draws_pictures(&self) -> bool {
         false
     }
+    /// Whether it runs a program of the machine to show a file. Nothing such a program made runs one
+    /// in turn ([`Input::made`]): no document it wrote has its blocks drawn by such a backend, so
+    /// that a program's output can't come to run it again. Not by default.
+    fn runs_programs(&self) -> bool {
+        false
+    }
     /// The name of the table of the config that it reads (`convert`, for `[convert.<Name>]`), if it
     /// reads one: the viewer reads that table from the reader's config and hands it over
     /// ([`Backend::configure`]). None by default.
@@ -205,6 +223,10 @@ pub(crate) trait Backend: Sync {
     fn refused(&self) -> Vec<Consent> {
         Vec::new()
     }
+    /// What it still runs for the viewer, stopped as clv exits, with what it left on disk: a
+    /// converter's program, which has a session of its own and would outlive clv, and its temporary
+    /// files. Nothing by default.
+    fn stop(&self) {}
     /// What `--help` says of it beyond its formats, a line each, with the options `options` that the
     /// config sets. None by default.
     fn notes(&self, _options: &Parsed<'_>) -> Vec<String> {
@@ -226,7 +248,14 @@ pub(crate) struct Consent {
     pub(crate) allow: Arc<dyn Fn() + Send + Sync>,
     /// Whether it is allowed now.
     pub(crate) given: Arc<dyn Fn() -> bool + Send + Sync>,
+    /// The file that asked, opened again once it is allowed, with the viewer's options and for the
+    /// room given: a file held in another (an archive's), which has no path to be opened by again.
+    /// None where nothing holds it.
+    pub(crate) again: Option<Reopener>,
 }
+
+/// How a file that asked is opened again ([`Consent::again`]).
+pub(crate) type Reopener = Arc<dyn Fn(&Parsed<'_>, Room) -> Result<Box<dyn Source + Send>, String> + Send + Sync>;
 
 /// A table of the config, as the viewer hands it to the backend that declares it
 /// ([`Backend::configure`]): each key, in the order of the file, with its line and its value. Never
@@ -571,6 +600,12 @@ pub(crate) struct Input {
     pub(crate) path: String,
     head: Vec<u8>,
     rest: Rest,
+    /// The language of the fenced block this is, if it is one: the backend that lists it opens the
+    /// block as that language's format, whatever its made-up name says ([`Input::fenced_in`]).
+    fence: Option<Box<str>>,
+    /// Whether a program of the machine made it, or made the file it was made from
+    /// ([`Backend::runs_programs`]).
+    made: bool,
 }
 
 /// The rest of a file being opened.
@@ -617,7 +652,7 @@ impl Input {
         let mut rest = File::open(path).map_err(error)?;
         let mut head = Vec::new();
         Read::by_ref(&mut rest).take(HEAD).read_to_end(&mut head).map_err(error)?;
-        Ok(Self { path: path.to_owned(), head, rest: Rest::File(rest) })
+        Ok(Self { path: path.to_owned(), head, rest: Rest::File(rest), fence: None, made: false })
     }
 
     /// The file at `path` in another, which starts with `head` (its first [`HEAD`] bytes, or all
@@ -627,7 +662,7 @@ impl Input {
         expect(dead_code, reason = "only what a backend hands another is held so")
     )]
     fn held(path: String, head: Vec<u8>, again: Again) -> Self {
-        Self { path, head, rest: Rest::Held { again, bounded: None, start: None, beside: None } }
+        Self { path, head, rest: Rest::Held { again, bounded: None, start: None, beside: None }, fence: None, made: false }
     }
 
     /// [`Input::held`], for a holder that can stop reading the file at a bound ([`Bounded`]).
@@ -636,7 +671,37 @@ impl Input {
         expect(dead_code, reason = "only archives, books and documents' pictures are held so")
     )]
     fn held_bounded(path: String, head: Vec<u8>, again: Again, bounded: Bounded) -> Self {
-        Self { path, head, rest: Rest::Held { again, bounded: Some(bounded), start: None, beside: None } }
+        Self { path, head, rest: Rest::Held { again, bounded: Some(bounded), start: None, beside: None }, fence: None, made: false }
+    }
+
+    /// This file, made by a program of the machine if `made`, or from a file that was
+    /// ([`Backend::runs_programs`]).
+    #[cfg_attr(
+        not(any(feature = "convert", feature = "org", feature = "epub", test)),
+        expect(dead_code, reason = "only what a program made, and what is made from it, is told")
+    )]
+    pub(crate) fn made_by_a_program(self, made: bool) -> Self {
+        Self { made: made || self.made, ..self }
+    }
+
+    /// Whether a program of the machine made this file, or the file it was made from: what it refers
+    /// to is never shown through one.
+    #[cfg_attr(not(any(feature = "word", feature = "org", feature = "epub", test)), expect(dead_code, reason = "only documents draw blocks"))]
+    pub(crate) fn made(&self) -> bool {
+        self.made
+    }
+
+    /// This held file, a document's fenced block in `language` ([`Input::fence`]).
+    #[cfg_attr(not(any(feature = "word", test)), expect(dead_code, reason = "only documents' blocks are fenced"))]
+    pub(crate) fn fenced_in(self, language: &str) -> Self {
+        Self { fence: Some(language.into()), ..self }
+    }
+
+    /// The language of the fenced block this is, if it is one: what a backend that lists several
+    /// formats goes by, before the block's name.
+    #[cfg_attr(not(any(feature = "convert", test)), expect(dead_code, reason = "only converters list a format for each fence"))]
+    pub(crate) fn fence(&self) -> Option<&str> {
+        self.fence.as_deref()
     }
 
     /// This held file, for a holder that can give its first bytes alone ([`Start`]). A file of its
@@ -759,13 +824,13 @@ impl Input {
         expect(dead_code, reason = "only images, drawings, documents and archives read their file again")
     )]
     pub(crate) fn reopenable(self) -> Result<Reopenable, String> {
-        let Self { path, head, rest } = self;
+        let Self { path, head, rest, fence, made } = self;
         match rest {
             Rest::File(mut file) if file.metadata().is_ok_and(|m| m.is_file()) => {
                 file.rewind().map_err(|e| format!("{path}: {e}"))?;
                 Ok(Reopenable::Disk(file))
             }
-            Rest::File(file) => Self { path, head, rest: Rest::File(file) }.bytes().map(Reopenable::Bytes),
+            Rest::File(file) => Self { path, head, rest: Rest::File(file), fence, made }.bytes().map(Reopenable::Bytes),
             Rest::Held { again, .. } => Ok(Reopenable::Again(again)),
         }
     }
@@ -1400,6 +1465,8 @@ pub(crate) mod tests {
             for module in &modules {
                 assert!(!text.contains(&format!("source::{module}")), "{} names source::{module}", path.display());
             }
+            // A backend's feature is the contract's to name: `--run-capped` goes through `source.rs`.
+            assert!(!text.contains("feature = \""), "{} names a cargo feature, which belongs to the backends", path.display());
             if !path.ends_with("main.rs") {
                 assert!(!text.contains("source::BACKENDS"), "{} names the backends built: main's to hand over", path.display());
                 assert!(!text.contains("source::WORKERS"), "{} names the workers built: main's to hand over", path.display());
@@ -1561,7 +1628,7 @@ pub(crate) mod tests {
         let mut head = Vec::new();
         let mut rest = File::from(std::os::fd::OwnedFd::from(stdout));
         Read::by_ref(&mut rest).take(HEAD).read_to_end(&mut head).unwrap();
-        let piped = Input { path: "yes".into(), head, rest: Rest::File(rest) };
+        let piped = Input { path: "yes".into(), head, rest: Rest::File(rest), fence: None, made: false };
         assert_eq!(piped.at_most(1 << 20).unwrap().map(|b| b.len()), None);
         yes.kill().unwrap();
         yes.wait().unwrap();

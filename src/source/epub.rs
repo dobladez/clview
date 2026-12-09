@@ -326,22 +326,24 @@ type Read = fn(u8, Vec<u8>) -> Result<(u8, Vec<u8>), Died>;
 /// (`tile`), only as far as its first page.
 fn opened(input: Input, options: &Parsed<'_>, room: Option<Room>, read: Read, tile: bool) -> Result<Opened, String> {
     let path = input.path.clone();
+    let made = input.made();
     let error = |e: String| format!("{path}: {e}");
     let kept = match input.reopenable()? {
         Reopenable::Disk(file) => Kept::Open(Arc::new(Zipped::on_disk(&path, file).map_err(error)?)),
         Reopenable::Bytes(bytes) => Kept::Open(Arc::new(within(bytes).and_then(Zipped::in_memory).map_err(error)?)),
         Reopenable::Again(again) => Kept::Held(again),
     };
-    let whole = tile.then(|| Whole { kept: kept.clone(), path: path.clone(), options: Arc::new(options.owned()), read });
-    shown(&kept, &path, options, room, read, whole).map(|book| Opened::Pages(Box::new(book)))
+    let whole = tile.then(|| Whole { kept: kept.clone(), path: path.clone(), options: Arc::new(options.owned()), read, made });
+    shown(&kept, &path, options, room, read, whole, made).map(|book| Opened::Pages(Box::new(book)))
 }
 
 /// The book kept at `kept`, at `path`, given `options`, laid out for `room` if one is given: its
 /// package read through `read`, its chapters assembled, and the document they make opened by the
 /// backend that shows it, found as any file's backend is, by how it starts, never by name. For a
 /// list's tile, which `whole` opens whole, only as far as its first page: its cover, or its first
-/// chapter shown, and no table of contents read.
-fn shown(kept: &Kept, path: &str, options: &Parsed<'_>, room: Option<Room>, read: Read, whole: Option<Whole>) -> Result<Book, String> {
+/// chapter shown, and no table of contents read. `made` says a program of the machine made the
+/// book ([`Input::made`]).
+fn shown(kept: &Kept, path: &str, options: &Parsed<'_>, room: Option<Room>, read: Read, whole: Option<Whole>, made: bool) -> Result<Book, String> {
     let error = |e: String| format!("{path}: {e}");
     let tile = whole.is_some();
     let zipped = kept.zipped().map_err(error)?;
@@ -358,7 +360,7 @@ fn shown(kept: &Kept, path: &str, options: &Parsed<'_>, room: Option<Room>, read
         Arc::new(move || Ok(assembled(&plan, &*kept.zipped()?, tile).0.into_bytes()))
     };
     // The book's document is at its top: its pictures' paths are written from there.
-    let document = Input::held(path.to_owned(), head, again).held_near(near(kept, &plan, path), String::new());
+    let document = Input::held(path.to_owned(), head, again).held_near(near(kept, &plan, path), String::new()).made_by_a_program(made);
     // Not this one: what is assembled is never a book.
     let others: Vec<&dyn Backend> = BACKENDS.iter().copied().filter(|b| b.name() != Epub.name()).collect();
     let Some(backend) = opener(&others, &document.path, &document.head) else {
@@ -386,13 +388,15 @@ struct Whole {
     path: String,
     options: Arc<OwnedOptions>,
     read: Read,
+    /// Whether a program of the machine made the book ([`Input::made`]).
+    made: bool,
 }
 
 impl Whole {
     /// The book, whole, laid out for `room` at `values`: opened with the options it was opened with,
     /// then laid out again at `values` where they differ from them.
     fn opened(&self, values: Values, room: Room) -> Result<Box<dyn Source + Send>, String> {
-        let book = shown(&self.kept, &self.path, &self.options.parsed(), Some(room), self.read, None)?;
+        let book = shown(&self.kept, &self.path, &self.options.parsed(), Some(room), self.read, None, self.made)?;
         match book.relayout(values, room) {
             Some(job) => job(),
             None => Ok(Box::new(book)),

@@ -1023,9 +1023,12 @@ extension alone. A command is a list of arguments, each cut into `Piece`s at its
 `filled` puts the paths in.
 
 - **The run.** `run` takes a slot first (`SLOTS`: at most `MAX_RUNNING`, 4, at once, the others
-  waiting on a `Condvar`). `started` runs `clv --run-capped <program> <args>`, and that process
-  (`run_capped`, from `main`) calls rustix's `setsid` and then `exec`s the program through
-  `CommandExt::exec`. So the program leads a session and a process group, with no controlling
+  waiting on a `Condvar`). `resolved` finds the program's file, in `{dir}` only where `run` gives a
+  path with a `/`, otherwise on `PATH` (`on_path`), and `started` runs `clv --run-capped <file>
+  <args>`. Run by name, the program would be looked for again from `{dir}` too, where `PATH` has
+  `.`. That process (`run_capped`, from `main` through `source::run_capped`) calls rustix's
+  `setsid`, sets `RLIMIT_FSIZE` to `MAX_OUTPUT` and a byte (`capped_files`), and then `exec`s the
+  program through `CommandExt::exec`. So the program leads a session and a process group, with no controlling
   terminal. `pre_exec` would need `unsafe`, which the crate forbids. clv doesn't start the
   trampoline with `process_group(0)`, since `setsid` refuses a group's leader: until the
   trampoline's `setsid` is done, a kill reaches its process alone, and `Group` kills the group
@@ -1034,6 +1037,10 @@ extension alone. A command is a list of arguments, each cut into `Piece`s at its
   and one byte more to tell), stderr on another (`read_stderr`, the first `MAX_STDERR`, 1 KiB,
   kept and the rest read), and waits for the exit until the converter's `time`. At the time, or
   past the output, it kills the whole group (`Group`, `kill_process_group`) and reaps the child.
+  When the program exits, `Group::ended` sees it through `waitid` with `NOWAIT`, which leaves it
+  unreaped, so `waited` kills the group before the reap: until then no other process can take its
+  id. So a process the command left in the background ends with it. `read_out` opens `{out}` with
+  `O_NOFOLLOW` and `O_NONBLOCK`, and reads it only if it is a regular file.
   `first_lines` makes stderr printable for the message. There is no CPU or heap limit:
   `RLIMIT_CPU` counts every thread, and a JVM would reach it before its time.
 - **The input.** `made` reads what to convert: the file's own path where it has one
@@ -1046,21 +1053,39 @@ extension alone. A command is a list of arguments, each cut into `Piece`s at its
   bytes' hash and the bytes),
   at most `MAX_CACHED`, 1,024, and `MAX_CACHED_BYTES`, 256 MiB, the oldest let go of first. A
   conversion under way is listed in `running`: another thread that wants it waits for it, and
-  `Running`'s drop takes it off, so a panic can't leave it there. A relayout and a tile wanted
+  `made` takes it off as it keeps the output, under the same lock, so a thread woken from the wait
+  finds it kept; `Running`'s drop takes it off where `make` panicked. A relayout and a tile wanted
   again find the output here; `r` and auto-reload give a new `Stamp` once the file changed.
 - **The output.** `shown` hands it on with `Input::held` to `opener` over the other backends, as
   the spreadsheet backend hands its PDF on, so a converter's output never goes to a converter. It
   is named `<path> (converted)`, which ends in no extension, so no backend takes it by the input's
   name. Under the name `table.csv`, the spreadsheet backend took a `.csv` converter's HTML, and
   handed its PDF on under that name to the converter, again and again until the stack ran out.
+  The input is marked `Input::made_by_a_program`, and the Org and epub backends mark the HTML they
+  make from it the same. The Word backend keeps the mark in its `At`, and its `Pictures`
+  (`running_no_program`) leave out every backend whose `runs_programs` is true. Without that, a
+  document whose block was in its converter's own language converted it until the stack ran out.
+- **A fenced block.** `picture.rs` opens a block under a name of its format (`block.dot`), and
+  gives it the block's language (`Input::fenced_in`). `converted` then takes the first converter
+  whose `fences` list it, as `source::fenced` chose its backend, not the converter of the name.
+- **When clv exits.** `ACTIVE` lists the groups of the commands not yet reaped, and the
+  `Private` directories not yet removed. `view::run` calls each backend's `Backend::stop` once the
+  viewer is done, and `stop_all` kills the groups and removes the directories. A group leaves the
+  list under its lock before it is reaped (`Group::reap`), so `stop_all` never signals an id that
+  another process took. A command started after that is killed at once.
 - **Consent.** A preset runs only once its key is in `ALLOWED`, which `configure` fills from
   `--allow-converters` and `Consent::allow` adds to. Before that, `asked` gives a file or a tile
   one page: `page` writes its lines as an SVG, opened through `opener` as `<path> (asks)`, and
   `Asking` wraps that source with its `consent`. A picture or a block (`Open::Whole`) can't show a
   page, so `asked` records the key in `REFUSED` and fails it, and `Backend::refused` gives the
-  consent to the pager, which says its key once (`Pager::refused_on`). `allow-converter`
-  (`Pager::allow`) calls the consent's `allow`, keeps the value for the autosave file
-  (`Settings::allowed`), and opens the file again; in a list, `asked_again` makes the list
+  consent to the pager, which says its key once (`Pager::refused_on`, `say_refused`) and keeps it
+  with the words it said (`Pager::prompt`). `allow-converter` (`Pager::allow`) allows the consent
+  of the page or the tile, or else the one in `prompt`, only while the status line said its words
+  when the key came (`Nav::was`). Otherwise it says the first one not yet allowed, for the next
+  `A`. It calls the consent's `allow`, keeps the value for the autosave file
+  (`Settings::allowed`), and opens the file again: by its path, or for a file held in another, by
+  the consent's `again` (`reopener`, which reads it again from its holder through `Reopen`, as a
+  list's tile is). In a list, `asked_again` makes the list
   again, with the tiles that asked left out of the old ones, so that they open anew. Through a
   pipe, `view` refuses a source that has a consent, and names the option.
 - **What it says.** `notes` gives `--help`'s lines: each converter's program, whether it is

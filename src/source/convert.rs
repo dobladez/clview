@@ -19,7 +19,10 @@ use std::sync::mpsc::{Receiver, RecvTimeoutError, channel};
 use std::sync::{Arc, Condvar, Mutex, OnceLock, PoisonError};
 use std::time::{Duration, Instant};
 
-use super::{Again, BACKENDS, Backend, Consent, Data, Deferred, Format, HEAD, Input, Item, Opened, Pool, Render, Room, Source, Stamp, Table, opener};
+use super::later::Reopen;
+use super::{
+    Again, BACKENDS, Backend, Consent, Data, Deferred, Format, HEAD, Input, Item, Opened, Pool, Render, Reopener, Room, Source, Stamp, Table, opener,
+};
 use crate::args::{OptionSpec, Parsed, Settable, Shape};
 
 /// The most output a command may write, to its stdout or to `{out}`: past it, its group is killed.
@@ -44,8 +47,20 @@ pub(crate) fn run_capped(args: &[String]) -> Result<(), String> {
     use std::os::unix::process::CommandExt as _;
     let Some((program, rest)) = args.split_first() else { return Err("--run-capped needs a program to run".into()) };
     rustix::process::setsid().map_err(|e| format!("{program}: no session of its own ({e})"))?;
+    capped_files().map_err(|e| format!("{program}: its files can't be capped ({e})"))?;
     let error = Command::new(program).args(rest).exec();
     Err(format!("{program}: {error}"))
+}
+
+/// The most a file the program writes may hold ([`MAX_OUTPUT`] and a byte, so that `{out}` past it
+/// is told), set as its `RLIMIT_FSIZE`: the system stops a write past it, where a poll of `{out}`
+/// would come too late for a fast writer. A lower limit already set stays.
+fn capped_files() -> std::io::Result<()> {
+    use rustix::process::{Resource, Rlimit, getrlimit, setrlimit};
+    let cap = MAX_OUTPUT.saturating_add(1);
+    let now = getrlimit(Resource::Fsize);
+    let lower = |limit: Option<u64>| Some(limit.map_or(cap, |limit| limit.min(cap)));
+    setrlimit(Resource::Fsize, Rlimit { current: lower(now.current), maximum: lower(now.maximum) }).map_err(std::io::Error::from)
 }
 
 /// A piece of an argument of a converter's command: text, or a placeholder.
@@ -221,10 +236,10 @@ pub(super) fn run(job: Job<'_>) -> Result<Vec<u8>, Failure> {
 /// `job` run now.
 fn run_now(job: Job<'_>) -> Result<Vec<u8>, Failure> {
     let Some((program, args)) = job.argv.split_first() else { return Err(Failure::Broken("no program".into())) };
-    if !found(program, job.dir) {
-        return Err(Failure::NotFound(program.clone()));
-    }
-    let mut command = started(program, args);
+    // Run by the path found here, never looked up again by `exec`: a `PATH` with `.` or an empty
+    // entry in it would find a program beside the input, in `{dir}`, where the command runs.
+    let Some(resolved) = resolved(program, job.dir) else { return Err(Failure::NotFound(program.clone())) };
+    let mut command = started(&resolved, args);
     let feed = match job.stdin {
         Feed::Null => {
             command.stdin(Stdio::null());
@@ -245,7 +260,7 @@ fn run_now(job: Job<'_>) -> Result<Vec<u8>, Failure> {
     };
     command.current_dir(job.dir).envs(job.env.iter().map(|(key, value)| (key, value))).stdout(stdout).stderr(Stdio::piped());
     let mut child = command.spawn().map_err(|e| Failure::Broken(e.to_string()))?;
-    let group = Group(rustix::process::Pid::from_child(&child));
+    let group = Group::of(&child);
     if let (Some(bytes), Some(mut stdin)) = (feed, child.stdin.take()) {
         // A program that doesn't read it all ends the write: its pipe closes.
         let _ = std::thread::Builder::new().name("to converter".into()).spawn(move || {
@@ -281,7 +296,7 @@ fn run_now(job: Job<'_>) -> Result<Vec<u8>, Failure> {
 /// The command that starts `program` with `args`: through the trampoline ([`run_capped`]), this
 /// clv run again, so that it has a session of its own.
 #[cfg(not(test))]
-fn started(program: &str, args: &[String]) -> Command {
+fn started(program: &Path, args: &[String]) -> Command {
     let exe = std::env::current_exe().unwrap_or_else(|_| PathBuf::from(crate::NAME));
     let mut command = Command::new(exe);
     command.arg("--run-capped").arg(program).args(args);
@@ -292,17 +307,63 @@ fn started(program: &str, args: &[String]) -> Command {
 /// `clv --run-capped`: in a process group of its own at once, as the trampoline's `setsid` makes one
 /// (its session, which the integration tests see, apart).
 #[cfg(test)]
-fn started(program: &str, args: &[String]) -> Command {
+fn started(program: &Path, args: &[String]) -> Command {
     use std::os::unix::process::CommandExt as _;
     let mut command = Command::new(program);
     command.args(args).process_group(0);
     command
 }
 
+/// What runs for the converters now, for [`Backend::stop`] to stop as clv exits: the groups of the
+/// commands not yet reaped, by their ids, and the private directories not yet removed. A group is
+/// let go of here before its command is reaped, under this lock, so that its id is never another
+/// process's when it is signalled from here.
+struct Active {
+    groups: Vec<rustix::process::Pid>,
+    dirs: Vec<PathBuf>,
+    /// Whether clv is exiting: a command started from now on is killed at once.
+    stopped: bool,
+}
+
+static ACTIVE: Mutex<Active> = Mutex::new(Active { groups: Vec::new(), dirs: Vec::new(), stopped: false });
+
+fn active() -> std::sync::MutexGuard<'static, Active> {
+    ACTIVE.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// Every command still running killed with its group, and every private directory removed.
+fn stop_all() {
+    let mut active = active();
+    active.stopped = true;
+    for group in std::mem::take(&mut active.groups) {
+        Group(group).kill();
+    }
+    for dir in std::mem::take(&mut active.dirs) {
+        let _ = std::fs::remove_dir_all(dir);
+    }
+}
+
 /// A command's process group: its process's id, which the trampoline's `setsid` makes the group's.
 struct Group(rustix::process::Pid);
 
 impl Group {
+    /// The group of the command just started, `child`, listed as running ([`ACTIVE`]).
+    fn of(child: &Child) -> Self {
+        let pid = rustix::process::Pid::from_child(child);
+        let mut active = active();
+        active.groups.push(pid);
+        if active.stopped {
+            Self(pid).kill();
+        }
+        Self(pid)
+    }
+
+    /// `child`, this group's command, reaped, once it is let go of as running.
+    fn reap(&self, child: &mut Child) -> std::io::Result<ExitStatus> {
+        active().groups.retain(|group| *group != self.0);
+        child.wait()
+    }
+
     /// Every process in the group killed, and the command's own if it leads none yet (the
     /// trampoline before its `setsid`). Asked before the command is reaped, so that its id can't be
     /// another process's meanwhile.
@@ -310,6 +371,17 @@ impl Group {
         use rustix::process::{Signal, kill_process, kill_process_group};
         let _ = kill_process_group(self.0, Signal::KILL);
         let _ = kill_process(self.0, Signal::KILL);
+    }
+
+    /// Whether the command has ended, left unreaped (`WNOWAIT`), so that its id stays its own until
+    /// [`Child::wait`] reaps it. Interrupted, it hasn't yet.
+    fn ended(&self) -> std::io::Result<bool> {
+        use rustix::process::{WaitId, WaitIdOptions, waitid};
+        match waitid(WaitId::Pid(self.0), WaitIdOptions::EXITED | WaitIdOptions::NOHANG | WaitIdOptions::NOWAIT) {
+            Ok(status) => Ok(status.is_some()),
+            Err(rustix::io::Errno::INTR) => Ok(false),
+            Err(e) => Err(e.into()),
+        }
     }
 }
 
@@ -329,8 +401,10 @@ enum Output {
 }
 
 /// `child` waited for: until it ends and its `stdout` is read, if it is read; or until `deadline`,
-/// its stdout or its `{out}` past `most`, where its group is killed. It is reaped either way. How it
-/// ended, and what its stdout came to, if it came to anything.
+/// its stdout or its `{out}` past `most`, where its group is killed. Its group is killed when it ends
+/// too, before it is reaped, so that a process it left can't go on writing, and its id, which the
+/// group's is, can't be another process's when the group is signalled. It is reaped either way. How
+/// it ended, and what its stdout came to, if it came to anything.
 fn waited(
     child: &mut Child,
     group: &Group,
@@ -339,23 +413,34 @@ fn waited(
     most: u64,
     deadline: Option<Instant>,
 ) -> (Ended, Option<Output>) {
-    let mut status = None;
+    let mut status: Option<ExitStatus> = None;
     let mut read: Option<Output> = None;
-    let stop = |child: &mut Child, ended: Ended| {
-        group.kill();
-        let _ = child.wait();
+    // Once reaped, its group is signalled no more.
+    let stop = |child: &mut Child, reaped: bool, ended: Ended| {
+        if !reaped {
+            group.kill();
+            let _ = group.reap(child);
+        }
         ended
     };
     loop {
         if status.is_none() {
-            match child.try_wait() {
-                Ok(ended) => status = ended,
-                Err(e) => return (stop(child, Ended::Broken(e.to_string())), read),
+            match group.ended() {
+                Ok(false) => {}
+                Ok(true) => {
+                    group.kill();
+                    match group.reap(child) {
+                        Ok(ended) => status = Some(ended),
+                        Err(e) => return (Ended::Broken(e.to_string()), read),
+                    }
+                }
+                Err(e) => return (stop(child, false, Ended::Broken(e.to_string())), read),
             }
         }
+        let reaped = status.is_some();
         let past = matches!(read, Some(Output::TooMuch)) || out.is_some_and(|out| std::fs::metadata(out).is_ok_and(|m| m.len() > most));
         if past {
-            return (stop(child, Ended::TooMuch), read);
+            return (stop(child, reaped, Ended::TooMuch), read);
         }
         if let Some(status) = status
             && (stdout.is_none() || read.is_some())
@@ -363,7 +448,7 @@ fn waited(
             return (Ended::Status(status), read);
         }
         if deadline.is_some_and(|deadline| Instant::now() >= deadline) {
-            return (stop(child, Ended::Time), read);
+            return (stop(child, reaped, Ended::Time), read);
         }
         let wait = deadline.map_or(POLL, |deadline| POLL.min(deadline.saturating_duration_since(Instant::now())));
         match (&stdout, &read) {
@@ -413,9 +498,21 @@ fn read_stderr(mut stderr: std::process::ChildStderr) -> Receiver<Vec<u8>> {
     take
 }
 
-/// The file `out`, which a command wrote, if it is no more than `most` bytes.
+/// The file `out`, which a command wrote, if it is a regular file of no more than `most` bytes.
+/// Opened without following a link and without waiting, then asked what it is: a FIFO left there
+/// would never end, and a link may lead anywhere.
 fn read_out(out: &Path, most: u64) -> Result<Vec<u8>, Failure> {
-    let file = std::fs::File::open(out).map_err(|_| Failure::Broken("it wrote nothing to {out}".into()))?;
+    use rustix::fs::{Mode, OFlags};
+    let how = OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::NONBLOCK | OFlags::CLOEXEC;
+    let not_a_file = || Failure::Broken("what it left at {out} is no regular file".into());
+    let file = match rustix::fs::open(out, how, Mode::empty()) {
+        Ok(fd) => std::fs::File::from(fd),
+        Err(_) if std::fs::symlink_metadata(out).is_ok() => return Err(not_a_file()),
+        Err(_) => return Err(Failure::Broken("it wrote nothing to {out}".into())),
+    };
+    if !file.metadata().is_ok_and(|m| m.is_file()) {
+        return Err(not_a_file());
+    }
     let mut bytes = Vec::new();
     file.take(most.saturating_add(1)).read_to_end(&mut bytes).map_err(|e| Failure::Broken(e.to_string()))?;
     match u64::try_from(bytes.len()).unwrap_or(u64::MAX) > most {
@@ -455,12 +552,17 @@ pub(super) fn first_lines(stderr: &[u8]) -> String {
     said
 }
 
-/// Whether `program` is there to run from `dir`: a name without a `/` in one of `PATH`'s absolute
-/// directories, as the trampoline's `exec` finds it; a path with one, from `dir`, an executable file.
+/// Whether `program` is there to run from `dir` ([`resolved`]).
 pub(super) fn found(program: &str, dir: &Path) -> bool {
+    resolved(program, dir).is_some()
+}
+
+/// Where `program` is, to run from `dir`: a name without a `/`, in the first of `PATH`'s absolute
+/// directories that has it; a path with one, from `dir`; an executable file either way.
+fn resolved(program: &str, dir: &Path) -> Option<PathBuf> {
     match program.contains('/') {
-        true => executable(&dir.join(program)),
-        false => on_path(program).is_some(),
+        true => Some(dir.join(program)).filter(|path| executable(path)),
+        false => on_path(program),
     }
 }
 
@@ -492,7 +594,10 @@ impl Private {
             let n = MADE.fetch_add(1, Ordering::Relaxed);
             let dir = base.join(format!("clv-convert-{}-{n}", std::process::id()));
             match std::fs::DirBuilder::new().mode(0o700).create(&dir) {
-                Ok(()) => return Ok(Self(dir)),
+                Ok(()) => {
+                    active().dirs.push(dir.clone());
+                    return Ok(Self(dir));
+                }
                 Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists && tries < 100 => tries = tries.saturating_add(1),
                 Err(e) => return Err(e),
             }
@@ -507,6 +612,7 @@ impl Private {
 impl Drop for Private {
     fn drop(&mut self) {
         let _ = std::fs::remove_dir_all(&self.0);
+        active().dirs.retain(|dir| *dir != self.0);
     }
 }
 
@@ -604,8 +710,8 @@ impl Converter {
         !self.preset || allowed(&self.key())
     }
 
-    /// What the reader allows to run it ([`Consent`]).
-    fn consent(&self) -> Consent {
+    /// What the reader allows to run it ([`Consent`]), for a file that `again` opens again.
+    fn consent(&self, again: Option<Reopener>) -> Consent {
         let key = self.key();
         let (allowing, given) = (key.clone(), key.clone());
         Consent {
@@ -614,6 +720,7 @@ impl Converter {
             value: key,
             allow: Arc::new(move || allow(&allowing)),
             given: Arc::new(move || allowed(&given)),
+            again,
         }
     }
 
@@ -759,10 +866,18 @@ impl Backend for Converters {
         notes
     }
 
+    fn stop(&self) {
+        stop_all();
+    }
+
+    fn runs_programs(&self) -> bool {
+        true
+    }
+
     fn refused(&self) -> Vec<Consent> {
         let refused = REFUSED.lock().unwrap_or_else(PoisonError::into_inner).clone();
         let wanted = |converter: &&Converter| refused.contains(&converter.key()) && !converter.allowed();
-        converters().iter().filter(wanted).map(Converter::consent).collect()
+        converters().iter().filter(wanted).map(|converter| converter.consent(None)).collect()
     }
 }
 
@@ -793,25 +908,44 @@ fn chosen(all: &[Converter], matched: impl Fn(&Converter) -> Option<&'static str
     best
 }
 
-/// `input` converted by the converter that converts it (a fenced block, by its name alone), and
-/// what that made opened by the backend that opens it by its first bytes, as `how` says.
+/// `input` converted by the converter that converts it: a fenced block, by the first that lists its
+/// language, as [`super::fenced`] chose it, and its extension by the block's name; and what that made
+/// opened by the backend that opens it by its first bytes, as `how` says.
 fn converted(input: Input, options: &Parsed<'_>, how: Open) -> Result<Opened, String> {
     let all = converters();
-    let (at, converter, extension) = chosen(all, |converter| converter.converts(&input.path, &input.head))
-        .or_else(|| chosen(all, |converter| converter.named(&input.path)))
-        .ok_or_else(|| format!("{}: no converter converts it", input.path))?;
+    let lists = |converter: &Converter, language: &str| converter.format.fences.iter().any(|fence| fence.eq_ignore_ascii_case(language));
+    let by_fence = |language: &str| {
+        let (at, converter) = all.iter().enumerate().find(|(_, converter)| lists(converter, language))?;
+        Some((at, converter, converter.named(&input.path).or_else(|| converter.format.extensions.first().copied())?))
+    };
+    let (at, converter, extension) = match input.fence() {
+        Some(language) => by_fence(language),
+        None => chosen(all, |converter| converter.converts(&input.path, &input.head)),
+    }
+    .ok_or_else(|| format!("{}: no converter converts it", input.path))?;
     let path = input.path.clone();
     if !converter.allowed() {
-        return asked(&path, converter, options, how);
+        return asked(&path, converter, reopener(input), options, how);
     }
     let made = made(at, converter, extension, input).map_err(|why| format!("{path}: {why}"))?;
     shown(&path, converter, made, options, how)
 }
 
+/// How `input`, a file held in another, is opened again once its converter is allowed: from its
+/// holder, as a list's tile is ([`Reopen`]). None for a file on disk, which is opened again by its
+/// path, and for one that can't be come back to, such as a pipe.
+fn reopener(input: Input) -> Option<Reopener> {
+    let held = input.later().ok().filter(|reopen| matches!(reopen, Reopen::Held { .. }))?;
+    Some(Arc::new(move |options: &Parsed<'_>, room: Room| match converted(held.input()?, options, Open::At(room))? {
+        Opened::Pages(pages) => Ok(pages),
+        Opened::Files(_) => Err("it holds files".into()),
+    }))
+}
+
 /// A file of `converter`'s, a preset not yet allowed: a page that asks for it, shown as a file or a
 /// tile is ([`Asking`]). A document's picture can't ask: it is refused, and the reader is told
 /// through [`Backend::refused`].
-fn asked(path: &str, converter: &Converter, options: &Parsed<'_>, how: Open) -> Result<Opened, String> {
+fn asked(path: &str, converter: &Converter, reopen: Option<Reopener>, options: &Parsed<'_>, how: Open) -> Result<Opened, String> {
     let refused = || format!("{path}: {}", converter.asks().join(" "));
     if matches!(how, Open::Whole) {
         let mut refused_now = REFUSED.lock().unwrap_or_else(PoisonError::into_inner);
@@ -832,7 +966,7 @@ fn asked(path: &str, converter: &Converter, options: &Parsed<'_>, how: Open) -> 
         Open::Whole => backend.open(Input::held(asking, head, again), options)?,
     };
     match opened {
-        Opened::Pages(pages) => Ok(Opened::Pages(Box::new(Asking { pages, consent: converter.consent() }))),
+        Opened::Pages(pages) => Ok(Opened::Pages(Box::new(Asking { pages, consent: converter.consent(reopen) }))),
         Opened::Files(_) => Err(refused()),
     }
 }
@@ -950,7 +1084,7 @@ fn shown(path: &str, converter: &Converter, made: Arc<Vec<u8>>, options: &Parsed
         ));
     };
     let again: Again = Arc::new(move || Ok(made.to_vec()));
-    let input = Input::held(path, head, again);
+    let input = Input::held(path, head, again).made_by_a_program(true);
     match how {
         Open::Whole => backend.open(input, options),
         Open::At(room) => backend.open_at(input, options, room),
@@ -1254,8 +1388,9 @@ impl Cache {
         // Let go of as running however `make` ends, a panic too, so that nothing waits on it for ever.
         let running = Running(self, key.clone());
         let made = make();
-        drop(running);
+        // Kept and let go of as running under one lock: one that waits on it, woken, finds it kept.
         let mut kept = self.kept.lock().unwrap_or_else(PoisonError::into_inner);
+        kept.running.retain(|other| *other != key);
         let bytes = size(&key, &made);
         if bytes <= MAX_CACHED_BYTES {
             while !kept.entries.is_empty() && (kept.entries.len() >= MAX_CACHED || kept.bytes.saturating_add(bytes) > MAX_CACHED_BYTES) {
@@ -1266,7 +1401,8 @@ impl Cache {
             kept.entries.push((key, made.clone()));
         }
         drop(kept);
-        self.done.notify_all();
+        // No longer running, so only wakes those waiting.
+        drop(running);
         made
     }
 }
@@ -1374,10 +1510,25 @@ mod tests {
         assert_eq!(failed, Err(Failure::Time(time, "waiting".into())));
         assert!(running("sleep 4712").is_empty() && running("sleep 4713").is_empty(), "{:?}", running("sleep 471"));
         assert_eq!(Failure::Time(time, "waiting".into()).said("sh"), "sh took more than 0.5 s, and was stopped: waiting");
-        // A child that holds its stdout after it has exited holds the run until its time.
-        let failed = ran(&["sh", "-c", "sleep 4714 & echo early"], Feed::Null, time, MAX_OUTPUT);
-        assert_eq!(failed, Err(Failure::Time(time, String::new())));
         assert!(running("sleep 4714").is_empty(), "{:?}", running("sleep 4714"));
+    }
+
+    /// A command that ends is done with: what it left running in its group is killed then, whether
+    /// it holds its stdout or writes to `{out}`, so nothing goes on past it.
+    #[test]
+    fn a_command_that_ends_takes_its_group_with_it() {
+        let time = Duration::from_secs(10);
+        let started = Instant::now();
+        let early = ran(&["sh", "-c", "sleep 4714 & echo early"], Feed::Null, time, MAX_OUTPUT);
+        assert_eq!(early, Ok(b"early\n".to_vec()), "the stdout it left open closes with its group");
+        assert!(started.elapsed() < Duration::from_secs(5), "{:?}", started.elapsed());
+        assert!(running("sleep 4714").is_empty(), "{:?}", running("sleep 4714"));
+        let dir = Private::new().unwrap();
+        let out = dir.path().join("out");
+        let argv = argv(&["sh", "-c", "printf '<svg/>' > \"$1\"; sleep 4715 > /dev/null 2>&1 &", "sh", out.to_str().unwrap()]);
+        let job = Job { env: &[], argv: &argv, dir: dir.path(), stdin: Feed::Null, out: Some(&out), time, most: MAX_OUTPUT };
+        assert_eq!(run(job), Ok(b"<svg/>".to_vec()));
+        assert!(running("sleep 4715").is_empty(), "{:?}", running("sleep 4715"));
     }
 
     /// A command that writes more than it may is killed past it, on its stdout and in its `{out}`.
@@ -1580,6 +1731,58 @@ mod tests {
         assert_eq!(picked("ls.2.gz"), Some((2, "2.gz")));
         assert_eq!(picked("ls.gz"), Some((0, "gz")));
         assert_eq!(picked("ls.txt"), None);
+    }
+
+    /// What a command leaves at `{out}` is read only if it is a regular file: a FIFO, a link to one
+    /// and a link to a file are refused at once, never waited on.
+    #[test]
+    fn out_is_read_only_as_a_regular_file() {
+        let dir = Private::new().unwrap();
+        let out = dir.path().join("out");
+        for script in ["mkfifo \"$1\"", "mkfifo \"$1.fifo\" && ln -s \"$1.fifo\" \"$1\"", "echo '<svg/>' > \"$1.file\" && ln -s \"$1.file\" \"$1\""] {
+            let _ = std::fs::remove_file(&out);
+            let (argv, out_path) = (argv(&["sh", "-c", script, "sh", out.to_str().unwrap()]), out.clone());
+            let (dir_path, (give, take)) = (dir.path().to_path_buf(), std::sync::mpsc::channel());
+            std::thread::spawn(move || {
+                let job = Job {
+                    env: &[],
+                    argv: &argv,
+                    dir: &dir_path,
+                    stdin: Feed::Null,
+                    out: Some(&out_path),
+                    time: Duration::from_secs(10),
+                    most: MAX_OUTPUT,
+                };
+                let _ = give.send(run(job));
+            });
+            let ran = take.recv_timeout(Duration::from_secs(5)).expect("never waits on what is at {out}");
+            assert_eq!(ran, Err(Failure::Broken("what it left at {out} is no regular file".into())), "{script}");
+            for left in ["", ".fifo", ".file"] {
+                let _ = std::fs::remove_file(format!("{}{left}", out.display()));
+            }
+        }
+    }
+
+    /// Those waiting on a conversion find it kept once they wake: it is kept and let go of as running
+    /// under one lock, so none of them runs it again. Many waiters, many times, for the race.
+    #[test]
+    fn those_waiting_on_a_conversion_find_it_kept() {
+        let cache = Cache { kept: Mutex::new(Kept::default()), done: Condvar::new() };
+        let runs = std::sync::atomic::AtomicUsize::new(0);
+        for n in 0..200u8 {
+            let key = || Key { converter: 0, extension: "sk", of: Of::Bytes(hashed(&[n]), Arc::new(vec![n])) };
+            let make = || {
+                runs.fetch_add(1, Ordering::SeqCst);
+                std::thread::sleep(Duration::from_millis(2));
+                Ok(Arc::new(vec![n]))
+            };
+            std::thread::scope(|scope| {
+                for _ in 0..8 {
+                    scope.spawn(|| cache.made(key(), make));
+                }
+            });
+        }
+        assert_eq!(runs.load(Ordering::SeqCst), 200);
     }
 
     /// The presets each read as a converter would from the config, each run only once allowed; and

@@ -163,6 +163,44 @@ fn convert_a_failure_is_said_with_its_stderr() {
     assert!(unknown.contains("what echo wrote is no format clv shows (the converter Sketch in [convert.Sketch])"), "{unknown}");
 }
 
+/// A program named without a `/` is run from where clv found it on `PATH`'s absolute directories,
+/// never looked up again: with `.` first in `PATH`, a program of that name beside the input, in the
+/// directory the command runs in, is never run.
+#[test]
+fn convert_a_program_beside_the_input_is_never_run() {
+    use std::os::unix::fs::PermissionsExt as _;
+    let script = |dir: &Path, fill: &str| {
+        std::fs::create_dir_all(dir).unwrap();
+        let drawing = written("convert-beside", &format!("{fill}.out"), drawing(fill));
+        let program = dir.join("clv-sketch-program");
+        std::fs::write(&program, format!("#!/bin/sh\ncat '{}'\n", drawing.display())).unwrap();
+        std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+    };
+    let (input, found) = (tmp("convert-beside", "input"), tmp("convert-beside", "bin"));
+    script(&input, "blue");
+    script(&found, "red");
+    let file = input.join("a.sketch");
+    std::fs::write(&file, "anything").unwrap();
+    let home = home("convert-beside", &sketch(r#"["clv-sketch-program"]"#));
+    let path = format!(".:{}:{}", found.display(), crate::bin::SYSTEM_PATH);
+    let out = view_with(&file, &["--protocol", "kitty"], &[("XDG_CONFIG_HOME", home.to_str().unwrap()), ("PATH", &path)]);
+    assert_eq!(colours(&out), [RED]);
+}
+
+/// The files the command writes are capped by the system at 128 MiB and a byte (`RLIMIT_FSIZE`),
+/// so a fast writer can't fill the disk between two looks at `{out}`: `ulimit -f` says so, in blocks
+/// of 512 bytes or of 1024, as the shell counts them (macOS's `sh` the second).
+#[test]
+fn convert_the_files_a_command_writes_are_capped() {
+    let said = tmp("convert-fsize", "ulimit.log");
+    let _ = std::fs::remove_file(&said);
+    let red = written("convert-fsize", "red.out", drawing("red"));
+    let run = format!(r#"["sh", "-c", "ulimit -f > '{}'; cat '{}'"]"#, said.display(), red.display());
+    assert_eq!(colours(&shown(&home("convert-fsize", &sketch(&run)), &written("convert-fsize", "a.sketch", "x"), &[])), [RED]);
+    let blocks = std::fs::read_to_string(&said).unwrap();
+    assert!([(128u64 << 20) / 512, (128u64 << 20) / 1024].map(|n| n.to_string()).contains(&blocks.trim().to_owned()), "{blocks}");
+}
+
 /// The command runs without a terminal: it can't open `/dev/tty`, even with clv on one.
 #[test]
 fn convert_the_command_has_no_terminal() {
@@ -237,6 +275,9 @@ fn convert_help_lists_the_converters_of_the_config() {
     let (out, err) = help(&home("convert-help-wrong", "[convert.Sketch]\nrun = [\"cat\"]\n"));
     assert!(out.contains("General Options:") && !out.contains("Sketch"), "{out}");
     assert!(err.contains("warning: ") && err.contains("config.toml:2: convert.Sketch: extensions is missing"), "{err}");
+    // A program's name is the config's, and reaches the terminal made printable, as its credit too.
+    let (out, _) = help(&home("convert-help-raw", &sketch(r#"["clv-\u001b]0;owned\u0007"]"#)));
+    assert!(out.contains("Converted formats, by clv-") && !out.contains('\u{1b}') && !out.contains('\u{7}'), "{out:?}");
 }
 
 /// `--print-config` writes the converters as the config has them, and what it writes reads back.
@@ -349,6 +390,52 @@ fn convert_fence_a_block_is_drawn_through_a_pipe_and_in_a_zip() {
         let counts: Vec<_> = tiles.iter().map(|tile| (count(tile, RED), count(tile, BLUE))).collect();
         assert!(matches!(counts.as_slice(), [(0, 1000..), (100.., 100..)]), "in a zip: {counts:?}");
     }
+}
+
+/// What a converter wrote runs no converter in turn: a document it made, HTML or Org, whose block
+/// is in its own language shows that block as code, and the command runs once, for the file alone.
+#[cfg(all(feature = "word", feature = "org"))]
+#[test]
+fn convert_fence_what_a_converter_wrote_runs_no_converter() {
+    let html = "<!DOCTYPE html><html><body><p>Made.</p><pre><code class=\"language-loop\">again</code></pre></body></html>";
+    let org = "# -*- mode: org -*-\nMade.\n\n#+begin_src loop\nagain\n#+end_src\n";
+    for (name, made) in [("made.html", html), ("made.org", org)] {
+        let made = written("convert-fence-loop", name, made);
+        let counter = made.with_file_name("counter");
+        let _ = std::fs::remove_file(&counter);
+        let config = format!(
+            "[convert.Loop]\nextensions = [\"loop\"]\nfences = [\"loop\"]\nrun = [\"sh\", \"-c\", \"echo run >> '{}'; cat '{}'\"]\n",
+            counter.display(),
+            made.display()
+        );
+        let file = written("convert-fence-loop", "a.loop", "anything");
+        let out = shown(&home("convert-fence-loop", &config), &file, &[]);
+        assert!(out.status.success(), "{name}: {}", text(&out.stderr));
+        assert_eq!(images(&out.stdout).len(), 1, "{name}: the document's page");
+        assert_eq!(std::fs::read_to_string(&counter).unwrap().lines().count(), 1, "{name}: one run");
+    }
+}
+
+/// A block is converted by the converter that lists its language, even where another one, first
+/// in the config, has the same extension: a ` ```blue ` block is blue, never what ` ```red `'s
+/// converter makes of it.
+#[cfg(feature = "word")]
+#[test]
+fn convert_fence_a_block_goes_to_the_converter_of_its_language() {
+    let cat = |fill: &str| format!(r#"["cat", "{}"]"#, written("convert-fence-which", &format!("{fill}.out"), drawing(fill)).display());
+    let config = format!(
+        "[convert.Red]\nextensions = [\"sketch\"]\nfences = [\"red\"]\nrun = {}\n[convert.Blue]\nextensions = [\"sketch\"]\nfences = [\"blue\"]\nrun = {}\n",
+        cat("red"),
+        cat("blue")
+    );
+    let file = written("convert-fence-which", "a.md", "# Two\n\n```blue\nanything\n```\n");
+    let (drawn, said) = pages(&home("convert-fence-which", &config), &file);
+    assert!(said.is_empty(), "{said}");
+    assert!(
+        drawn.len() == 1 && count(&drawn[0], BLUE) > 100 && count(&drawn[0], RED) == 0,
+        "{:?}",
+        drawn.iter().map(|page| (count(page, RED), count(page, BLUE))).collect::<Vec<_>>()
+    );
 }
 
 /// A block whose command fails is the code block it would have been, and the first page says so,

@@ -231,6 +231,7 @@ pub(super) fn run(
         labels: None,
         arriving: None,
         reloading: None,
+        prompt: None,
         disk_seen: None,
         unreloaded: None,
         settle: None,
@@ -588,6 +589,9 @@ struct Nav {
     /// Where what is shown lists its contents, if it says ([`Source::contents`]): where the
     /// `contents` command goes, offered only with one.
     contents: Option<Landmark>,
+    /// What the status line said when the last key came, which that key cleared: what `A` goes by
+    /// for a refusal ([`Pager::allow`]).
+    was: Option<String>,
     /// Whether something here asks the reader to allow it ([`Source::consent`], [`Opener::refused`]):
     /// `?` lists `allow-converter` only then.
     asks: bool,
@@ -1094,6 +1098,7 @@ impl Nav {
             message: None,
             notice: None,
             contents: None,
+            was: None,
             asks: false,
             hint: true,
             help: false,
@@ -1245,7 +1250,7 @@ impl Nav {
     }
 
     fn key(&mut self, key: Key) -> Step {
-        self.message = None;
+        self.was = self.message.take();
         self.notice = None;
         self.hint = false;
         if let Some(search) = self.search.as_mut() {
@@ -2533,6 +2538,9 @@ struct Pager<'a> {
     /// The file on screen being opened again (`r`, [`Pager::reload`]): the level it is for, the job,
     /// and the file's stamp taken before the job read it.
     reloading: Option<(u64, Handle, Option<Stamp>)>,
+    /// The refusal the status line said last ([`Pager::refused_on`]), as it said it: what `A`
+    /// allows while that is on screen.
+    prompt: Option<(String, Consent)>,
     /// When the file on screen was last looked at on disk ([`Pager::watch_disk`]).
     disk_seen: Option<Instant>,
     /// The stamp of the file whose reload failed last: a relayout reloads that file no more
@@ -4193,8 +4201,15 @@ impl Pager<'_> {
             None if !self.level.nav.list => self.level.source.consent(),
             None => None,
         };
-        let Some(consent) = own.or_else(|| opener.refused().into_iter().next()) else {
-            self.level.nav.message = Some(NOTHING_TO_ALLOW.into());
+        // A refusal only as the status line said it when `A` came, so that `A` allows what the
+        // reader saw named; where none was, the first not yet allowed is said, for `A` again.
+        let was = self.level.nav.was.take();
+        let prompted = self.prompt.as_ref().filter(|(said, _)| was.as_ref() == Some(said)).map(|(_, consent)| consent.clone());
+        let Some(consent) = own.or(prompted).filter(|consent| !(consent.given)()) else {
+            match opener.refused().into_iter().find(|consent| !(consent.given)()) {
+                Some(consent) => self.say_refused(consent),
+                None => self.level.nav.message = Some(NOTHING_TO_ALLOW.into()),
+            }
             return;
         };
         (consent.allow)();
@@ -4235,6 +4250,12 @@ impl Pager<'_> {
             return;
         }
         let Some((_, path, stamp)) = self.on_disk_now() else {
+            // A file held in another, opened again from it.
+            if let Some(again) = self.level.source.consent().and_then(|consent| consent.again) {
+                let job = opener.reopen(again, self.room_for());
+                self.reloading = Some((self.level.id, self.openers.run(job), None));
+                return;
+            }
             let said = self.level.nav.message.take().unwrap_or_default();
             self.level.nav.message = Some(format!("{said}: open the file again to see it"));
             return;
@@ -4249,14 +4270,22 @@ impl Pager<'_> {
     fn refused_on(&mut self, opener: &Opener<'_, '_>) -> bool {
         let refused = opener.refused();
         let mut said = self.settings.refused.borrow_mut();
-        let Some(consent) = refused.iter().find(|consent| !said.contains(&consent.name)) else { return false };
+        let Some(consent) = refused.into_iter().find(|consent| !said.contains(&consent.name)) else { return false };
         said.push(consent.name.clone());
         drop(said);
+        self.say_refused(consent);
+        true
+    }
+
+    /// `consent`'s refusal said on the status line, with the key that allows it: what `A` allows
+    /// while it is there.
+    fn say_refused(&mut self, consent: Consent) {
         self.level.nav.asks = true;
         let key = self.level.nav.keymap().first(Command::Allow);
         let allows = if key.is_empty() { String::new() } else { format!(": {key} allows it") };
-        self.level.nav.message = Some(format!("{} shown as code{allows}", printable(&consent.name)));
-        true
+        let said = format!("{} shown as code{allows}", printable(&consent.name));
+        self.level.nav.message = Some(said.clone());
+        self.prompt = Some((said, consent));
     }
 
     /// `r` in a list: the list made again from its recipe ([`Opener::make`]) if a directory it was

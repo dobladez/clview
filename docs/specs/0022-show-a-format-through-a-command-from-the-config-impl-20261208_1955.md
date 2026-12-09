@@ -210,3 +210,56 @@ written to task 2's Verify, then moved to task 5's.
   - a converter's first matching extension, not its longest: the same test, and the unit test;
   - a dot at a name's start taken: `the_longest_extension_matched_wins`;
   - dotted names given to the desktop: `the_longest_extension_matched_wins`.
+
+## Codex review, round 1
+
+Twelve findings, fixed in one commit. Codex's thirteenth, the fallback of `execvp` to `/bin/sh` on
+`ENOEXEC`, was dismissed by the owner.
+
+- **1. The program found.** `resolved` gives the file that `found` checked, and `started` runs
+  that file. Before, the trampoline ran the program by name, and `exec` looked for it again from
+  `{dir}`, where a `PATH` with `.` found a program beside the file.
+- **2. At exit.** `Backend::stop` is new in the contract, a no-op by default. `view::run` calls
+  it on each backend, whether the viewer ended well or not. `ACTIVE` lists the groups not yet
+  reaped and the private directories not yet removed. A group leaves the list before its reap,
+  under the lock, so `stop_all` never signals a reused id. A command started after `stop_all` is
+  killed at once.
+- **3. The group at exit.** `Group::ended` uses `waitid` with `NOWAIT`, so the leader stays
+  unreaped while `waited` kills its group. rustix has it safely, so no `unsafe` was needed.
+- **4. `{out}`.** `read_out` opens it with `O_NOFOLLOW`, `O_NONBLOCK` and `O_CLOEXEC`, and reads
+  it only as a regular file. rustix's `fs` feature was already built for another crate.
+- **5. `RLIMIT_FSIZE`.** `capped_files` sets it in the trampoline after `setsid`, to the lower of
+  the inherited limit and `MAX_OUTPUT` and a byte, through rustix.
+- **6. `--help`.** The formats' heading and its items go through `printable`.
+- **7. No chains.** `Input` carries `made`, set by `shown` and passed on by the Org and epub
+  backends to the HTML they write. The Word backend keeps it in `At`, and its `Pictures` leave out
+  the backends whose `runs_programs` is true. A document's pictures by path were already
+  unreachable, since the output is held with nothing beside it. Still open: a zip or tar that a
+  converter writes lists its files, and a converter can open them. That was asked of the owner.
+- **8. `A` and the prompt.** `REFUSED` stays global. The pager keeps the refusal it said, with
+  its words (`prompt`). `A` allows it only while those words were on the status line when `A`
+  came (`Nav::was`). Otherwise `A` says the first refusal not yet allowed, for the next `A`.
+- **9. `A` in an archive.** `Consent::again` (a `Reopener`) opens a held file again from its
+  holder through `Reopen`, as a list's tile is. The pager runs it as a reload job
+  (`Opener::reopen`).
+- **10. The cache.** `made` keeps the output and takes the key out of `running` under one lock.
+- **11. A block's converter.** `Input::fenced_in` carries the block's language, and `converted`
+  takes the first converter whose `fences` list it.
+- **12. The core names no feature.** `main.rs` calls `source::run_capped`, which is under
+  `cfg(unix)` alone. `the_viewer_names_no_backend` now fails on a `feature = "` in the core.
+- **Covered by task 5, checked:** `{in}` keeps the longest extension that matched, `starts-with` is
+  a list, and the pandoc example has `--sandbox`.
+- **Seen failing**, each fix reverted and copied back (`cmp`):
+  - 1: `convert_a_program_beside_the_input_is_never_run`;
+  - 2: `convert_quit_while_converting_leaves_no_command_and_no_directory`, two `sleep`s left;
+  - 3: `a_command_that_ends_takes_its_group_with_it`, held to its 10 s, and a `sleep` left;
+  - 4: `out_is_read_only_as_a_regular_file`;
+  - 5: `convert_the_files_a_command_writes_are_capped`;
+  - 6: `convert_help_lists_the_converters_of_the_config`;
+  - 7: `convert_fence_what_a_converter_wrote_runs_no_converter`, a stack overflow for HTML, and
+    with the Org backend's mark reverted, for Org;
+  - 8: `allow_converter_a_allows_what_the_status_line_names`, allowed before it was named;
+  - 9: `allow_converter_a_shows_a_file_held_in_a_zip`, allowed and no graph;
+  - 10: `those_waiting_on_a_conversion_find_it_kept`, 219 to 230 runs for 200, three times;
+  - 11: `convert_fence_a_block_goes_to_the_converter_of_its_language`, red for blue;
+  - 12: `the_viewer_names_no_backend`.

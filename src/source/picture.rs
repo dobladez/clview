@@ -132,6 +132,8 @@ pub(super) struct Pictures<'a> {
     undrawn: Cell<usize>,
     /// Whether no fenced block is drawn: each stays the code it is ([`Pictures::blocks_as_code`]).
     as_code: bool,
+    /// Whether a backend that runs a program may draw a block ([`Pictures::running_no_program`]).
+    programs: bool,
     /// How many blocks a backend lists are shown as code, each with a marker of its own
     /// ([`Pictures::coded`]).
     coded: Cell<usize>,
@@ -161,6 +163,7 @@ impl<'a> Pictures<'a> {
             fences: Cell::new(0),
             undrawn: Cell::new(0),
             as_code: false,
+            programs: true,
             coded: Cell::new(0),
             promises: RefCell::default(),
             left_out: Cell::new(0),
@@ -172,10 +175,25 @@ impl<'a> Pictures<'a> {
         Self { as_code: true, ..self }
     }
 
+    /// These pictures, for a document a program made: no backend that runs a program draws a block
+    /// ([`Backend::runs_programs`]), which might make the document again.
+    pub(super) fn running_no_program(self) -> Self {
+        Self { programs: false, ..self }
+    }
+
     /// Whether a backend lists `language` for a fenced block, drawn here or not: a block a document
     /// shows as a picture in one layout and as its code in another.
     pub(super) fn lists(&self, language: &str) -> bool {
-        super::fenced(language, self.backends).is_some()
+        self.fenced_by(language).is_some()
+    }
+
+    /// The backend that draws a block in `language`, and its format, among those that may.
+    fn fenced_by(&self, language: &str) -> Option<(&'static dyn Backend, super::Format)> {
+        if self.programs {
+            return super::fenced(language, self.backends);
+        }
+        let backends: Vec<&'static dyn Backend> = self.backends.iter().copied().filter(|backend| !backend.runs_programs()).collect();
+        super::fenced(language, &backends)
     }
 
     /// The marker of a block a backend lists that is shown as its code: a name for the invisible
@@ -204,12 +222,12 @@ impl<'a> Pictures<'a> {
         if self.as_code {
             return None;
         }
-        let (backend, format) = super::fenced(language, self.backends)?;
+        let (backend, format) = self.fenced_by(language)?;
         let within = self.asked() < MAX_PICTURES;
         self.fences.set(self.fences.get().saturating_add(1));
         let measured = || {
             let name = format.extensions.first().map_or_else(|| "block".to_owned(), |extension| format!("block.{extension}"));
-            self.promised(Origin::Block { backend, name, text: Arc::new(text.as_bytes().to_vec()) }, fit)
+            self.promised(Origin::Block { backend, name, language: language.to_owned(), text: Arc::new(text.as_bytes().to_vec()) }, fit)
         };
         let Some(stand_in) = within.then(measured).flatten() else {
             self.undrawn.set(self.undrawn.get().saturating_add(1));
@@ -299,24 +317,24 @@ enum Origin {
     /// and how it is read from there.
     Near { near: Near, path: String },
     /// A fenced block of the document: its text, for the backend that lists its language to open
-    /// under `name`.
-    Block { backend: &'static dyn Backend, name: String, text: Arc<Vec<u8>> },
+    /// under `name`, told its `language` ([`Input::fenced_in`]).
+    Block { backend: &'static dyn Backend, name: String, language: String, text: Arc<Vec<u8>> },
 }
 
 impl Origin {
     /// The picture opened, by the backend that draws it.
     fn opened(&self) -> Result<Box<dyn Source>, String> {
-        let (backend, name, text) = match self {
+        let (backend, name, language, text) = match self {
             Self::Path(path) => return opened(path),
             Self::Near { near, path } => return drawn_by(near(path)?),
-            Self::Block { backend, name, text } => (backend, name, text),
+            Self::Block { backend, name, language, text } => (backend, name, language, text),
         };
         let head = text.get(..HEAD as usize).unwrap_or(text.as_slice()).to_vec();
         let (whole, within) = (text.clone(), text.clone());
         let again: Again = Arc::new(move || Ok(whole.to_vec()));
         // A backend that reads only so much of a file is given no copy of a longer text.
         let bounded: Bounded = Arc::new(move |most| Ok((u64::try_from(within.len()).unwrap_or(u64::MAX) <= most).then(|| within.to_vec())));
-        match backend.open(Input::held_bounded(name.clone(), head, again, bounded), &Parsed::default())? {
+        match backend.open(Input::held_bounded(name.clone(), head, again, bounded).fenced_in(language), &Parsed::default())? {
             Opened::Pages(source) => Ok(source),
             Opened::Files(_) => Err("it holds files".into()),
         }

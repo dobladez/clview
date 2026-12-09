@@ -1727,7 +1727,7 @@ A placeholder stands anywhere in an argument of `run`, or in a value of `env`
 - `{in}`: the file's absolute path.
 - `{dir}`: the directory of `{in}`.
 - `{out}`: a path in a private temporary directory. clv reads the output there after the command
-  exits.
+  exits, but only from a regular file: never through a link, or from a FIFO.
 
 Without `{in}`, clv writes the file to the command's stdin. Otherwise stdin is empty. A file can
 have no path of its own: from a pipe, in an archive, or a fenced block. Then clv writes it to a
@@ -1745,17 +1745,21 @@ run = ["sh", "-c", "gunzip -c \"$1\" | dot -Tsvg", "sh", "{in}"]
 Never write `{in}` in the script's text. A file's name can hold a quote or a `;`, and the shell
 would run what follows it.
 
-**How the command runs.** clv runs it in `{dir}`, with clv's environment and the table's `env`. The
-command has a session of its own and no terminal, so it can't read your keys or write on the
-screen. At most four commands run at once, and the others wait. clv converts a file once in a run:
+**How the command runs.** clv finds the program on `PATH`, or by its path when `run` gives one, and
+runs that file. A program beside the file is never run in its place. The command runs in `{dir}`,
+with clv's environment and the table's `env`. It has a session of its own and no terminal, so it
+can't read your keys or write on the screen. It can't write a file larger than 128 MiB. When it
+exits, clv stops what it left running. When clv quits, it stops the commands that still run, and
+deletes their temporary files. At most four commands run at once, and the others wait. clv converts a file once in a run:
 a relayout, a tile wanted again and a document laid out again run no command. `r` and auto-reload
 run it again once the file changed on disk.
 
 **Which converter.** clv asks the converters before its own backends, so a converter wins over a
 backend for the same extension. A name matches an extension when it ends with a dot and then the
 extension. When two converters match a file, the one whose extension matches more of the name wins:
-`1.gz` before `gz`. Of two that match as much, the first table in the config wins. A converter's
-output never goes to another converter. When no
+`1.gz` before `gz`. Of two that match as much, the first table in the config wins. A fenced block
+goes to the first converter whose `fences` name its language. A converter's output never goes to a
+converter, and nothing in it does: a block in a document that a converter wrote stays code. When no
 backend opens the output, clv says so and names the converter.
 
 **When it fails.** A command fails the file when it exits with an error, takes longer than its
@@ -1791,8 +1795,9 @@ clv runs one only once you allow it, because its program can read more than the 
 - When clv prints without the pager, into a pipe too, it refuses the file and names the option.
 
 `A` (`allow-converter`) allows the converter that the page or the tile asks for, and shows the file.
-In a list, it shows each tile that asked for that converter. Where no page asks, `A` allows the
-converter of a block that stayed code, one converter each time. The [autosave file](#the-config-file) keeps the choice,
+A file in an archive is read again from the archive. In a list, `A` shows each tile that asked for
+that converter. Where no page asks, `A` allows the converter that the status line names for a block
+that stayed code. Where the status line names none, `A` names one, and `A` again allows it. The [autosave file](#the-config-file) keeps the choice,
 as `allow-converters`. With `autosave-to = false`, `A` allows it for this run only, and the status
 line says so. `allow-converters = ["graphviz", "typst"]` in the config, or `--allow-converters
 graphviz,typst`, allows them too.
@@ -1975,7 +1980,7 @@ limit, it does as the last column says. How large a page is drawn is under
 | Mermaid's workers killed in a row | 3 | no diagram is drawn for 60 s: each fails, saying so |
 | The SVG a diagram is drawn to | 24 MiB, merman's own; then an SVG's, above: a diagram near 500 edges with arrowheads (32 nodes each linked to every other) comes to more than an SVG's 128 MiB once its arrowheads are repeated | the diagram fails, with why |
 | Diagrams kept, drawn or failed, while clv runs | 4,096, and 64 MiB of them and their SVG | those used longest ago are let go of, and drawn again if opened again |
-| A converter's command | its `time`, 10 s by default, on the clock; 128 MiB of output. No limit on its CPU time or its memory | the command is killed, with every process that it started, and the file fails, saying why |
+| A converter's command | its `time`, 10 s by default, on the clock; 128 MiB of output; no file that it writes larger than 128 MiB. No limit on its CPU time or its memory | the command is killed, with every process that it started, and the file fails, saying why |
 | Converters' commands that run at once | 4 | the others wait |
 | A file that a converter reads whole: from a pipe, in an archive, or a block | 128 MiB | refused |
 | A converter's stderr, in its message | 1 KiB, made printable | the rest is left out |

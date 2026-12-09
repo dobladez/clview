@@ -495,7 +495,7 @@ fn opened(input: Input, options: &Parsed<'_>, room: Room) -> Result<Paged, Strin
     let margin = margin_given(options.value(MARGIN.option.name));
     // The viewer refuses any other value before a file opens: anything but `code` is drawn.
     let fences = options.value(FENCES.option.name) != Some(CODE);
-    let at = At { width, font, margin, fences };
+    let at = At { width, font, margin, fences, made: input.made() };
     let read_as = |bytes: &[u8], beside: Where<'_>| {
         let laid = caught(|| laid_out(bytes, kind, password.as_deref(), &path, beside, at, &room))?;
         let fingerprint = fingerprint_of(bytes, &laid);
@@ -694,13 +694,16 @@ struct At {
     font: u32,
     margin: u32,
     fences: bool,
+    /// Whether a program of the machine made the document ([`Input::made`]): no backend that runs
+    /// one draws its blocks.
+    made: bool,
 }
 
 impl At {
-    /// What `values` ask for.
-    fn wanted(values: &Values) -> Self {
+    /// What `values` ask for, for a document made by a program if `made`.
+    fn wanted(values: &Values, made: bool) -> Self {
         let fences = values.get(FENCES.name) != Some(Value::Named(CODE));
-        Self { width: Width::wanted(values), font: font_wanted(values), margin: margin_wanted(values), fences }
+        Self { width: Width::wanted(values), font: font_wanted(values), margin: margin_wanted(values), fences, made }
     }
 }
 
@@ -1000,7 +1003,7 @@ impl Source for Paged {
     /// Markdown and HTML at another width, font size or margin, or for another room: read again from
     /// where their bytes are, and laid out at it.
     fn relayout(&self, values: Values, room: Room) -> Option<Job> {
-        let at = At::wanted(&values);
+        let at = At::wanted(&values, self.0.at.made);
         if !self.reflows() || (at == self.0.at && room.same(&self.0.room)) {
             return None;
         }
@@ -1028,7 +1031,7 @@ impl Source for Paged {
         }
         // In order, each from the values as asked: the page's cells, the font's most there whatever the
         // margin, the margin's most at the font laid out at.
-        let At { font, margin, .. } = At::wanted(&values);
+        let At { font, margin, .. } = At::wanted(&values, self.0.at.made);
         let font_most = font_most(&room);
         if setting == FONT.name {
             return Some(Bounds { named_at: None, most: Some(font_most) });
@@ -1670,6 +1673,7 @@ fn laid_out(bytes: &[u8], kind: Kind, password: Option<&str>, path: &str, beside
         true => Pictures::beside(beside),
         false => Pictures::beside(beside).blocks_as_code(),
     };
+    let pictures = if at.made { pictures.running_no_program() } else { pictures };
     let read = match kind {
         Kind::Package => wordcraft_docx::read_with_password(bytes, password).map_err(|e| e.to_string()),
         Kind::Compound if wordcraft_docx::is_encrypted(bytes) => wordcraft_docx::read_with_password(bytes, password).map_err(|e| e.to_string()),
@@ -3120,7 +3124,7 @@ mod tests {
                 None,
                 "a",
                 Where::Nowhere,
-                At { width: Width::Window, font: 100, margin: MARGIN_DEFAULT, fences: true },
+                At { width: Width::Window, font: 100, margin: MARGIN_DEFAULT, fences: true, made: false },
                 &ROOMLESS,
             )
             .unwrap();
@@ -3267,7 +3271,7 @@ mod tests {
             None,
             "a",
             Where::Nowhere,
-            At { width: Width::Window, font: 100, margin: MARGIN_DEFAULT, fences: true },
+            At { width: Width::Window, font: 100, margin: MARGIN_DEFAULT, fences: true, made: false },
             &ROOMLESS,
         )
         .unwrap();

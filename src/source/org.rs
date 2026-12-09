@@ -375,6 +375,7 @@ impl Kept {
 /// any file's backend is, by how it starts, never by name.
 fn opened(input: Input, options: &Parsed<'_>, room: Option<Room>, convert: Convert) -> Result<Opened, String> {
     let path = input.path.clone();
+    let made = input.made();
     let error = |e: String| format!("{path}: {e}");
     // What is beside it: in the file holding it, if it is held in one that says; else on disk.
     let beside = input.near().map(|beside| (beside.0.clone(), beside.1.clone())).or_else(|| on_disk(&input));
@@ -391,7 +392,7 @@ fn opened(input: Input, options: &Parsed<'_>, room: Option<Room>, convert: Conve
     let html = kept.html(convert).map_err(error)?;
     let head = html.get(..HEAD as usize).unwrap_or(&html).to_vec();
     let again: Again = Arc::new(move || kept.html(convert).map(|html| html.to_vec()));
-    let mut document = Input::held(path.clone(), head, again);
+    let mut document = Input::held(path.clone(), head, again).made_by_a_program(made);
     if let Some((near, from_top)) = beside {
         document = document.held_near(near, from_top);
     }
