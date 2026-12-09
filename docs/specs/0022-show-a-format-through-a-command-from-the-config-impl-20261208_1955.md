@@ -569,3 +569,17 @@ Two more owner changes, in one commit.
   the status line and the cards, among them the new `approve_tool_the_status_line_names_the_key_bound`
   (the key `z` bound, and a cut at 64 columns). The new unit test
   `the_cards_quote_the_program_and_the_key` failed with the name in backticks.
+
+### A lone card opens the pager
+
+The owner found it in kitty: `clv tools/graphviz/cluster.gv`, without `--pager`, printed nothing
+but the one-line refusal. The card is one page, so `Paging::Auto` printed it, and `view` then
+refused it, as it refuses any file whose source stands in for it. Only a list's tiles showed a
+card, since a list opens the pager. The card tests all gave `--pager`, so none saw it.
+
+- **The fix.** `Paging::pages` takes whether the file stands in for itself
+  (`Source::stands_in`, the contract's method, so the core names no tool). In the automatic mode,
+  on a terminal, such a file opens the pager even with one page. `--no-pager`, `pager = false` in
+  the config, and a stdout that isn't a terminal still print, and so still refuse in one line.
+- **Seen failing**, with `src/view/mod.rs` as it was: `approve_tool_a_lone_card_opens_the_pager`
+  (no `--pager`) never saw the card; it got the one-line refusal.

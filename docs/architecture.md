@@ -1128,8 +1128,10 @@ case. A command is a list of arguments, each cut into `Piece`s at its placeholde
   `Consent::subject` holds it for the pager: `Nav::allows` says `Press "A" to allow clv to use
   "dot"` with the bound key when a level of a page that asks is made, and `say_refused` says
   `Graphviz not run: press "A" to allow "dot"`. `opener` opens the SVG as `<path> (card)`, and `Carded` wraps that
-  source with its `consent` and its one line (`Source::stands_in`). Without the pager, `view`
-  refuses a file whose source stands in for it with that line. `r` on such a page opens the file
+  source with its `consent` and its one line (`Source::stands_in`). Such a file opens the pager
+  even with one page, unless `--no-pager` or a stdout that isn't a terminal forbids it
+  (`Paging::pages`). Without the pager, `view` refuses a file whose source stands in for it with
+  that line. `r` on such a page opens the file
   again, changed on disk or not. The card says `A`, the default key: the backend can't see the
   keymap. A picture or a block (`Open::Whole`) can't show a
   page, so `asked` records the key in `REFUSED` and fails it, and `Backend::refused` gives the

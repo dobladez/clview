@@ -342,8 +342,9 @@ impl Output {
 /// Whether pages are paged through or printed.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Paging {
-    /// The pager when there is more than a page to show, on a terminal it can read keys from;
-    /// otherwise printed, as `less -F` does when the text fits.
+    /// The pager when there is more than a page to show, or a page that stands in for its file
+    /// ([`Source::stands_in`]) and asks for a key, on a terminal it can read keys from; otherwise
+    /// printed, as `less -F` does when the text fits.
     Auto,
     /// `--pager`: always the pager, even for one page.
     Always,
@@ -361,13 +362,14 @@ impl Paging {
         }
     }
 
-    /// Whether `pages` pages are paged through, `interactive` being whether stdout is a terminal
-    /// and keys can be read from one.
-    fn pages(self, pages: usize, interactive: bool) -> bool {
+    /// Whether `pages` pages are paged through, `stands_in` being whether they are a page shown in
+    /// place of a file, whose keys only the pager reads, and `interactive` whether stdout is a
+    /// terminal and keys can be read from one.
+    fn pages(self, pages: usize, stands_in: bool, interactive: bool) -> bool {
         match self {
             Self::Always => true,
             Self::Never => false,
-            Self::Auto => interactive && pages > 1,
+            Self::Auto => interactive && (pages > 1 || stands_in),
         }
     }
 }
@@ -1338,7 +1340,8 @@ fn view(args: &[String], backends: &'static [&'static dyn Backend]) -> Result<()
     };
     // A terminal that takes no escape codes gets no pager, unless told it takes images all the same.
     let plain = protocol != Protocol::Kitty && !inside_tmux && term_says_plain();
-    let paging = paging.pages(shown.pages.pages.len(), std::io::stdout().is_terminal() && tty.is_some() && !plain);
+    let stands_in = !shown.is_list() && shown.pages.source.stands_in().is_some();
+    let paging = paging.pages(shown.pages.pages.len(), stands_in, std::io::stdout().is_terminal() && tty.is_some() && !plain);
     // Paging, the terminal stays in raw mode from the first question on (outside tmux, which is
     // asked instead), never back in canonical mode between a question and the pager. On FreeBSD a
     // read begun in canonical mode stays a line read after raw mode returns: the reader thread,

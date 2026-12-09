@@ -9,7 +9,8 @@ of the build you have. How it works inside is in [`docs/architecture.md`](archit
 On a terminal, more than one page opens the pager: one page at a time, two side by side when the
 window is wide enough, or zoomed out, rows of them. A single page (a one-page document, or
 `--pages 3`) is printed at the cursor instead, and `clv` exits, the way `less -F` prints text that
-fits.
+fits. A file that shows a notice card in place of its pages opens the pager even with one page, so
+that the card's keys work ([External tools](#external-tools)).
 
 Printed pages are drawn in rows one under another and stay in the terminal's scrollback, the same
 as text that `cat` prints.
@@ -1806,7 +1807,8 @@ clv runs one only once you approve it, because its program can read more than th
 `!include`, and Typst's files under its root. Until you approve it:
 
 - A file shows a notice card in place of the file, whether you open it alone or from a list's
-  tile. The card has a blue-gray band at the top, with a blue `!` sign and the title `"dot" is not
+  tile. On a terminal, the card opens the pager though it is one page, so that `A` works on it;
+  `--no-pager` refuses the file in one line, as a pipe does (below). The card has a blue-gray band at the top, with a blue `!` sign and the title `"dot" is not
   approved yet`. Under the band, a gray card says:
 
   ```

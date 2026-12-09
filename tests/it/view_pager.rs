@@ -6935,6 +6935,35 @@ fn approve_tool_the_page_that_asks_is_a_notice_card() {
     assert!(view.finish().success());
 }
 
+/// Whether `card` has a notice card's gray body below its band, which a tile's card has not.
+#[cfg(feature = "convert")]
+fn has_a_body(card: &::image::RgbImage) -> bool {
+    let (width, height) = card.dimensions();
+    let gray = (height / 2..height).flat_map(|y| (0..width).map(move |x| (x, y))).filter(|&(x, y)| card.get_pixel(x, y).0 == [237; 3]);
+    gray.count() * 4 > (width * (height / 2)) as usize
+}
+
+/// A lone Graphviz file, without `--pager`, is one page, but its card asks for a key: the pager
+/// shows it, and `A` approves the tool and shows the graph.
+#[cfg(all(feature = "convert", feature = "svg"))]
+#[test]
+fn approve_tool_a_lone_card_opens_the_pager() {
+    if !pty_works() {
+        return;
+    }
+    let terminal = Terminal { path: Some(fake_dot("lone")), ..KITTY };
+    let graph = crate::view::tmp("approve-tool-lone", "g.dot");
+    std::fs::write(&graph, dot_text("red")).unwrap();
+    let mut view = Session::start_command(terminal, &format!("exec '{BIN}' '{}' --no-config", graph.display()), 120, 40);
+    view.wait_until("the full card", |t| pages_sent(t).iter().any(has_a_body));
+    view.wait_until("what A does", |t| t.contains("Press \"A\" to allow clv to use \"dot\""));
+    view.press("A");
+    view.wait_until("allowed", |t| t.contains("Graphviz approved"));
+    assert_eq!(last_corner(&view, 2), [255, 0, 0], "the graph");
+    view.press("q");
+    assert!(view.finish().success());
+}
+
 /// The status line on a page that asks names the key bound to `approve-tool`, and the program in
 /// what survives the cut of a narrow line; `A` unbound, it says nothing of it.
 #[cfg(all(feature = "convert", feature = "svg"))]
