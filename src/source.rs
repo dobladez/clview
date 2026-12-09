@@ -230,7 +230,7 @@ pub(crate) trait Backend: Sync {
         Vec::new()
     }
     /// What it couldn't run for a document's pictures for want of a program, each said once in a
-    /// whole message (`Graphviz not run: dot is not installed`). None by default.
+    /// whole message (``Graphviz not run: `dot` is not installed``). None by default.
     fn not_run(&self) -> Vec<String> {
         Vec::new()
     }

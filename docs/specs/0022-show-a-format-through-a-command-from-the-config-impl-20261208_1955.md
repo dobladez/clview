@@ -519,3 +519,28 @@ didn't find. The owner settled the design: an amber title band. These two commit
   - `not_installed_a_card_then_r_once_the_program_is_there`: "not a file clv shows". With only the
     reopen of a card on `r` taken out, the graph never came;
   - `not_installed_a_block_stays_code_and_the_status_line_says_so_once`: nothing said.
+
+### Notice cards, calm and with code names
+
+Two more owner changes, in one commit. The amber band and its triangle looked too alarming: to
+approve a tool that you installed is normally safe.
+
+- **The style.** The band is blue-gray (`#dde6f0`), its text dark (`#1f2a36`). The sign is a blue
+  circle (`#3b6ea5`) with a white `!`, drawn as shapes. The gray body stays (`#ededed`). Both cards
+  and the tiles have it. The code, the tests and the docs say "notice", never "amber" or
+  "warning": `approve_tool_a_tile_that_asks_is_a_notice_card`,
+  `approve_tool_the_page_that_asks_is_a_notice_card`, `NOTICE` for the band's color.
+- **Code in a monospace font.** A card's text is runs of words and code (`card::Run`, `words`,
+  `code`). A program's name, a path from the reader's table, and `approve-tools = ["graphviz"]` are
+  code: a `tspan` in `Menlo, DejaVu Sans Mono, monospace`, with no backticks. `wrapped` and `cut`
+  measure each character at its font's width: 0.5 of the size for words, 0.65 for the bold title,
+  0.6 for code. Rendered through the SVG backend, Menlo draws the code well, in the band, the body
+  and the tile, so the cards need no backticks.
+- **The one-line messages** put the program's name in backticks: ``g.dot: `dot` is not approved
+  yet. …``, ``a.typ: `typst` is not installed. clv shows Typst files by running `typst`, …``, and
+  ``Graphviz not run: `dot` is not installed``. A backtick is printable, so `printable` keeps it.
+  The pager's test of that status line, at 80 columns, finds it whole.
+- **Seen failing**, on the code before (the source stashed): the two notice-card tests (no
+  blue-gray), the two pager tests of a missing tool, and the four tests of the one-line messages
+  (no backticks). `code_is_a_monospace_span`, a new unit test, failed with code written in
+  backticks instead of a `tspan`.

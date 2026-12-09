@@ -23,6 +23,8 @@ use std::time::{Duration, Instant};
 
 mod card;
 
+use card::{Run, code, words};
+
 use super::later::Reopen;
 use super::{
     Again, BACKENDS, Backend, Consent, Data, Deferred, Format, HEAD, Input, Item, Opened, Pool, Render, Reopener, Room, Source, Stamp, Table, Tabled,
@@ -943,25 +945,34 @@ impl Converter {
         self.program.rsplit('/').next().unwrap_or(self.program)
     }
 
-    /// What it shows, as a card says it: "a Graphviz file".
-    fn a_file(&self) -> String {
+    /// What it shows, as a card says it: "a Graphviz file", and the program that shows it.
+    fn a_file(&self) -> Vec<Run> {
         let article = if self.name.starts_with(['A', 'E', 'I', 'O', 'U', 'a', 'e', 'i', 'o', 'u']) { "an" } else { "a" };
-        format!("This is {article} {} file. {} can show it by running {}, an external program.", self.name, crate::NAME, self.short())
+        vec![
+            words(format!("This is {article} {} file. {} can show it by running ", self.name, crate::NAME)),
+            code(self.short()),
+            words(", an external program."),
+        ]
     }
 
-    /// The card that asks for it ([`Notice`]).
+    /// The card that asks for it ([`Notice`]). A program's name is code on the card, and in
+    /// backticks in its one line.
     fn unapproved(&self) -> Notice {
         let program = self.short();
         Notice {
-            title: format!("{program} is not approved yet"),
+            title: vec![code(program), words(" is not approved yet")],
             paragraphs: vec![
                 self.a_file(),
                 // The key bound by default: a backend can't see the keymap.
-                format!("Press A to approve {} as an external tool.", self.name),
-                format!("{} remembers it as {} = [\"{}\"].", crate::NAME, ALLOW.trim_start_matches('-'), self.key()),
+                vec![words(format!("Press A to approve {} as an external tool.", self.name))],
+                vec![
+                    words(format!("{} remembers it as ", crate::NAME)),
+                    code(format!("{} = [\"{}\"]", ALLOW.trim_start_matches('-'), self.key())),
+                    words("."),
+                ],
             ],
-            tile: format!("{program} not approved"),
-            line: format!("{program} is not approved yet. It shows {} files: give {ALLOW} {}, or press A in the pager.", self.name, self.key()),
+            tile: vec![code(program), words(" not approved")],
+            line: format!("`{program}` is not approved yet. It shows {} files: give {ALLOW} {}, or press A in the pager.", self.name, self.key()),
         }
     }
 
@@ -975,16 +986,16 @@ impl Converter {
     fn uninstalled(&self) -> Notice {
         let program = self.short();
         let (where_not, on_path) = match self.program.contains('/') {
-            true => (format!("{} can't find {}.", crate::NAME, self.program), String::new()),
-            false => (format!("{} can't find {program} on your PATH.", crate::NAME), " on your PATH".to_owned()),
+            true => (vec![words(format!("{} can't find ", crate::NAME)), code(self.program), words(".")], ""),
+            false => (vec![words(format!("{} can't find ", crate::NAME)), code(program), words(" on your PATH.")], " on your PATH"),
         };
         Notice {
-            title: format!("{program} is not installed"),
+            title: vec![code(program), words(" is not installed")],
             // The key bound by default, as for `A`.
-            paragraphs: vec![self.a_file(), where_not, "Install it, then press r to open the file again.".into()],
-            tile: format!("{program} not installed"),
+            paragraphs: vec![self.a_file(), where_not, vec![words("Install it, then press r to open the file again.")]],
+            tile: vec![code(program), words(" not installed")],
             line: format!(
-                "{program} is not installed. {} shows {} files by running {}, and can't find it{on_path}.",
+                "`{program}` is not installed. {} shows {} files by running `{}`, and can't find it{on_path}.",
                 crate::NAME,
                 self.name,
                 self.program
@@ -994,16 +1005,17 @@ impl Converter {
 
     /// What is said of a document's block or picture that it didn't draw, its program missing.
     fn not_run(&self) -> String {
-        format!("{} not run: {} is not installed", self.name, self.short())
+        format!("{} not run: `{}` is not installed", self.name, self.short())
     }
 }
 
 /// A card shown in place of a file: what its band says, its paragraphs, what a list's tile says,
-/// and the one line that says it where no card is drawn.
+/// each in runs of words and code ([`card::Run`]), and the one line that says it where no card is
+/// drawn.
 struct Notice {
-    title: String,
-    paragraphs: Vec<String>,
-    tile: String,
+    title: Vec<Run>,
+    paragraphs: Vec<Vec<Run>>,
+    tile: Vec<Run>,
     line: String,
 }
 

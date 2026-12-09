@@ -70,7 +70,7 @@ the per-backend tests (`tests/it/pdfcraft.rs`, `resvg.rs`, `tar.rs`, `wordcraft.
 | `src/source/svg/html.rs` | An SVG's HTML labels, laid out, recorded and painted by Blitz for `svg.rs`, in a worker process: the one file that names Blitz, both sides of that worker |
 | `src/source/worker.rs` | A worker process of clv's own for any backend (`clv --worker <name>`): frames over its pipes, one request at a time under a deadline, its CPU time and its heap capped by itself (`Worker::takes`, `Worker::heap`), killed past them, or from another thread while its answer is awaited (`Kill`); a payload its own or shared (`Link::request_shared`, a file's bytes written from where the viewer holds them); at most six alive, of every kind ([ADR-0026](adr/0026-an-svgs-html-labels-in-a-worker-process-capped-on-cpu-time-and-heap.md), [ADR-0027](adr/0027-a-pdfs-text-read-in-a-worker-process-for-its-heap-cap.md)) |
 | `src/source/convert.rs` | The external tools' backend: a format shown through a program of the reader's, named in the config or shipped as a preset; the program run capped through `clv --run-capped`, and its output handed to the other backends ([External tools](#external-tools-convertrs)) |
-| `src/source/convert/card.rs` | The cards that the external tools show in place of a file, as SVG: an amber band with a sign and a title, over a gray card |
+| `src/source/convert/card.rs` | The notice cards that the external tools show in place of a file, as SVG: a blue-gray band with a sign and a title, over a gray card, a program's name in a monospace font |
 | `src/source/threads.rs` | Render threads for a backend with nothing better |
 | `src/source/texts.rs` | The queue a backend's `Texts` keeps: a thread that answers what is wanted of its text with the backend's `Answer`, the answers held for the viewer while still listed ([Searching a file's text](#searching-a-files-text-searchrs-pagerrs)) |
 | `src/source/picture.rs` | The pictures a document refers to, and the fenced blocks it shows as pictures, drawn by the backends that show them |
@@ -1022,7 +1022,7 @@ program found or not. `converted` asks whether the program is there as each file
 (`Converter::installed`, through `found`, from the file's directory), so that a program installed
 meanwhile is found. Where it isn't, `missing` shows the card of `Converter::uninstalled`, which
 asks for nothing; a block or a picture (`Open::Whole`) records the key in `MISSING`, and
-`Backend::not_run` gives `Graphviz not run: dot is not installed`, which the pager says once
+`Backend::not_run` gives ``Graphviz not run: `dot` is not installed``, which the pager says once
 (`Pager::refused_on`) and `view` warns of after the pages. They are kept in `CONVERTERS`, a `OnceLock`, set once.
 `Converter::converts` gives the extension by which an external tool takes a file: the longest of its
 own that the name ends with, after a dot and at least a character, if the file starts with one of
@@ -1119,9 +1119,12 @@ case. A command is a list of arguments, each cut into `Piece`s at its placeholde
 - **Consent.** A preset runs only once its key is in `ALLOWED`, which `configure` fills from
   `--approve-tools` and `Consent::allow` adds to. Before that, `asked` gives a file or a tile
   a card in its place (`carded`), from what `Converter::unapproved` says (a `Notice`).
-  `convert/card.rs` draws it as SVG: `card::page` for a file, an amber band with a sign drawn as
-  a path and a bold title over a gray card of wrapped paragraphs, and `card::tile` for a tile, the
-  band alone, its title larger. `opener` opens the SVG as `<path> (card)`, and `Carded` wraps that
+  `convert/card.rs` draws it as SVG: `card::page` for a file, a blue-gray band with a sign (a blue
+  circle with a white `!`, drawn as shapes) and a bold title over a gray card of wrapped
+  paragraphs, and `card::tile` for a tile, the band alone, its title larger. The text is runs of
+  words and code (`card::Run`): code is a `tspan` of a monospace font, and `wrapped` measures each
+  character at its font's width, 0.5 of its size for words and 0.6 for code. The one-line messages
+  put a program's name in backticks instead. `opener` opens the SVG as `<path> (card)`, and `Carded` wraps that
   source with its `consent` and its one line (`Source::stands_in`). Without the pager, `view`
   refuses a file whose source stands in for it with that line. `r` on such a page opens the file
   again, changed on disk or not. The card says `A`, the default key: the backend can't see the

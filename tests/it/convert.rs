@@ -53,6 +53,8 @@ fn sketch(run: &str) -> String {
 }
 
 const RED: [u8; 4] = [255, 0, 0, 255];
+/// The color of a notice card's band.
+const NOTICE: [u8; 4] = [221, 230, 240, 255];
 const BLUE: [u8; 4] = [0, 0, 255, 255];
 
 /// A file of a converter's is shown as what its command writes, by the backend that opens that by
@@ -161,8 +163,7 @@ fn convert_a_failure_is_said_with_its_stderr() {
     let killed = said(r#"["sh", "-c", "echo 'terminated' >&2; kill -TERM $$"]"#);
     assert!(killed.contains("a.sketch: sh failed (killed by signal 15): terminated"), "{killed}");
     let missing = said(r#"["clv-no-such-converter", "{in}"]"#);
-    let line =
-        "a.sketch: clv-no-such-converter is not installed. clv shows Sketch files by running clv-no-such-converter, and can't find it on your PATH.";
+    let line = "a.sketch: `clv-no-such-converter` is not installed. clv shows Sketch files by running `clv-no-such-converter`, and can't find it on your PATH.";
     assert!(missing.contains(line), "{missing}");
     let unknown = said(r#"["echo", "hello"]"#);
     assert!(unknown.contains("what echo wrote is no format clv shows (the external tool Sketch in [tool.Sketch])"), "{unknown}");
@@ -728,7 +729,7 @@ fn with_dot(home: &Path, path: &Path, args: &[&str]) -> Output {
 fn approve_tool_through_a_pipe_a_preset_is_refused_until_it_is_allowed() {
     let graph = written("allow-piped", "g.dot", crate::view_pager::dot_text("red"));
     let said = refused(&with_dot(&home("allow-piped", ""), &graph, &[]));
-    let refusal = "g.dot: dot is not approved yet. It shows Graphviz files: give --approve-tools graphviz, or press A in the pager.";
+    let refusal = "g.dot: `dot` is not approved yet. It shows Graphviz files: give --approve-tools graphviz, or press A in the pager.";
     assert_eq!(said, format!("clv: {refusal}\n"));
     assert_eq!(colours(&with_dot(&home("allow-piped", ""), &graph, &["--approve-tools", "Graphviz"])), [RED]);
     assert_eq!(colours(&with_dot(&home("allow-config", "approve-tools = [\"plantuml\", \"graphviz\"]\n"), &graph, &[])), [RED]);
@@ -738,14 +739,14 @@ fn approve_tool_through_a_pipe_a_preset_is_refused_until_it_is_allowed() {
     // Without its program on `PATH`, the preset still claims the file, and says what is missing.
     let plain = written("allow-piped", "t.dot", "digraph { a -> b }\n");
     let none = view_with(&plain, &["--protocol", "kitty"], &[("XDG_CONFIG_HOME", home("allow-none", "").to_str().unwrap()), ("PATH", "/nowhere")]);
-    let line = "t.dot: dot is not installed. clv shows Graphviz files by running dot, and can't find it on your PATH.";
+    let line = "t.dot: `dot` is not installed. clv shows Graphviz files by running `dot`, and can't find it on your PATH.";
     assert!(refused(&none).contains(line), "{}", text(&none.stderr));
 }
 
-/// A list's tile for a Graphviz file not yet approved is a card's band alone, larger: amber, with the
-/// dark sign and words on it, printed through a pipe beside the list's drawing.
+/// A list's tile for a Graphviz file not yet approved is a notice card's band alone, larger: blue-gray,
+/// with the sign and dark words on it, printed through a pipe beside the list's drawing.
 #[test]
-fn approve_tool_a_tile_that_asks_is_an_amber_card() {
+fn approve_tool_a_tile_that_asks_is_a_notice_card() {
     let list = tmp("approve-tile", "list");
     std::fs::create_dir_all(&list).unwrap();
     std::fs::write(list.join("a.dot"), crate::view_pager::dot_text("red")).unwrap();
@@ -755,9 +756,9 @@ fn approve_tool_a_tile_that_asks_is_an_amber_card() {
     let tiles: Vec<image::RgbaImage> = images(&out.stdout).iter().map(|drawn| image::load_from_memory(&drawn.png).unwrap().into_rgba8()).collect();
     let [card, _] = tiles.as_slice() else { panic!("{} tiles", tiles.len()) };
     let all = card.pixels().count();
-    let amber = card.pixels().filter(|pixel| pixel.0 == [242, 169, 0, 255]).count();
+    let band = card.pixels().filter(|pixel| pixel.0 == NOTICE).count();
     let dark = card.pixels().filter(|pixel| pixel.0.iter().take(3).all(|c| *c < 80)).count();
-    assert!(amber * 10 > all * 6, "amber: {amber} of {all}");
+    assert!(band * 10 > all * 6, "the band's color: {band} of {all}");
     assert!(dark * 100 > all, "the sign and the words: {dark} of {all}");
 }
 
@@ -918,19 +919,19 @@ fn nothing_installed(test: &str) -> String {
 
 /// A preset whose program isn't installed still claims its files. Through a pipe, its file is
 /// refused in one line that names the program and `PATH`; a reader's own table whose program is a
-/// path names that path. In a list, the file's tile is an amber card.
+/// path names that path. In a list, the file's tile is a notice card.
 #[test]
 fn convert_missing_a_tools_file_says_its_program_is_not_installed() {
     let path = nothing_installed("convert-missing");
     let none = home("convert-missing", "");
     let typ = written("convert-missing", "a.typ", "= A heading\n");
     let out = view_with(&typ, &["--protocol", "kitty"], &[("XDG_CONFIG_HOME", none.to_str().unwrap()), ("PATH", &path)]);
-    let line = "a.typ: typst is not installed. clv shows Typst files by running typst, and can't find it on your PATH.";
+    let line = "a.typ: `typst` is not installed. clv shows Typst files by running `typst`, and can't find it on your PATH.";
     assert!(refused(&out).contains(line), "{}", text(&out.stderr));
     let own = home("convert-missing-own", "[tool.Sketch]\nextensions = [\"sketch\"]\nrun = [\"/nowhere/sketcher\"]\n");
     let sketch = written("convert-missing", "a.sketch", drawing("red"));
     let out = view_with(&sketch, &["--protocol", "kitty"], &[("XDG_CONFIG_HOME", own.to_str().unwrap()), ("PATH", &path)]);
-    let line = "a.sketch: sketcher is not installed. clv shows Sketch files by running /nowhere/sketcher, and can't find it.";
+    let line = "a.sketch: `sketcher` is not installed. clv shows Sketch files by running `/nowhere/sketcher`, and can't find it.";
     assert!(refused(&out).contains(line), "{}", text(&out.stderr));
     let list = tmp("convert-missing", "list");
     std::fs::create_dir_all(&list).unwrap();
@@ -940,8 +941,8 @@ fn convert_missing_a_tools_file_says_its_program_is_not_installed() {
     assert!(out.status.success(), "{}", text(&out.stderr));
     let tiles: Vec<image::RgbaImage> = images(&out.stdout).iter().map(|drawn| image::load_from_memory(&drawn.png).unwrap().into_rgba8()).collect();
     let [card, _] = tiles.as_slice() else { panic!("{} tiles", tiles.len()) };
-    let amber = card.pixels().filter(|pixel| pixel.0 == [242, 169, 0, 255]).count();
-    assert!(amber * 10 > card.pixels().count() * 6, "an amber card: {amber}");
+    let band = card.pixels().filter(|pixel| pixel.0 == NOTICE).count();
+    assert!(band * 10 > card.pixels().count() * 6, "a notice card: {band}");
 }
 
 /// A block whose tool isn't installed stays code, and a warning says which program is missing, once,
@@ -955,5 +956,5 @@ fn convert_missing_a_block_stays_code_and_names_its_program() {
     assert!(out.status.success(), "{}", text(&out.stderr));
     let said = text(&out.stderr);
     assert!(said.contains("page 1: 2 of its blocks could not be drawn"), "{said}");
-    assert_eq!(said.matches("warning: Graphviz not run: dot is not installed\n").count(), 1, "{said}");
+    assert_eq!(said.matches("warning: Graphviz not run: `dot` is not installed\n").count(), 1, "{said}");
 }

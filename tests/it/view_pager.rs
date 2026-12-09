@@ -6888,7 +6888,7 @@ fn approve_tool_a_page_asks_a_allows_it_and_the_autosave_file_keeps_it() {
     std::fs::write(&graph, dot_text("red")).unwrap();
     let command = format!("exec '{BIN}' '{}' --pager --config '{config}'", graph.display());
     let mut view = Session::start_command(terminal, &command, 80, 40);
-    assert_eq!(last_corner(&view, 1), AMBER, "the card that asks");
+    assert_eq!(last_corner(&view, 1), NOTICE, "the card that asks");
     view.press("A");
     view.wait_until("allowed", |t| t.contains("Graphviz approved"));
     assert_eq!(last_corner(&view, 2), [255, 0, 0], "the graph");
@@ -6901,15 +6901,15 @@ fn approve_tool_a_page_asks_a_allows_it_and_the_autosave_file_keeps_it() {
     assert!(view.finish().success());
 }
 
-/// The amber of a card's band ([`approve_tool_the_page_that_asks_is_a_card`]).
+/// The blue-gray of a notice card's band ([`approve_tool_the_page_that_asks_is_a_notice_card`]).
 #[cfg(feature = "convert")]
-const AMBER: [u8; 3] = [242, 169, 0];
+const NOTICE: [u8; 3] = [221, 230, 240];
 
-/// The page that asks before `dot` runs is a card, never like a document: an amber band at the top,
-/// over a light gray card, with dark text on both. `r` on it opens the file again.
+/// The page that asks before `dot` runs is a notice card, never like a document: a blue-gray band
+/// at the top, over a light gray card, with dark text on both.
 #[cfg(all(feature = "convert", feature = "svg"))]
 #[test]
-fn approve_tool_the_page_that_asks_is_a_card() {
+fn approve_tool_the_page_that_asks_is_a_notice_card() {
     if !pty_works() {
         return;
     }
@@ -6924,12 +6924,12 @@ fn approve_tool_the_page_that_asks_is_a_card() {
         rows.flat_map(|y| (0..width).map(move |x| (x, y))).filter(|&(x, y)| card.get_pixel(x, y).0 == colour).count()
     };
     let (band, below) = (height / 5, height / 5 * 2..height);
-    assert!(count(AMBER, 0..band) * 2 > (width * band) as usize, "the band amber");
+    assert!(count(NOTICE, 0..band) * 2 > (width * band) as usize, "the band blue-gray");
     assert!(count([237; 3], below.clone()) * 2 > (width * (height - below.start)) as usize, "the card gray below");
     let dark = |rows: std::ops::Range<u32>| {
         rows.flat_map(|y| (0..width).map(move |x| (x, y))).filter(|&(x, y)| card.get_pixel(x, y).0.iter().all(|c| *c < 80)).count()
     };
-    assert!(dark(0..band) > 200 && dark(below) > 500, "the sign and title, and the text");
+    assert!(dark(0..band) > 200 && dark(below) > 500, "the title, and the text");
     view.press("q");
     assert!(view.finish().success());
 }
@@ -7005,7 +7005,7 @@ fn approve_tool_without_an_autosave_file_holds_for_the_run() {
     let graph = crate::view::tmp("approve-tool-run", "g.dot");
     std::fs::write(&graph, dot_text("red")).unwrap();
     let mut view = Session::start_command(terminal, &format!("exec '{BIN}' '{}' --pager", graph.display()), 80, 40);
-    assert_eq!(last_corner(&view, 1), AMBER, "the card");
+    assert_eq!(last_corner(&view, 1), NOTICE, "the card");
     view.press("A");
     view.wait_until("said", |t| t.contains("Graphviz approved, not saved"));
     assert_eq!(last_corner(&view, 2), [255, 0, 0]);
@@ -7029,7 +7029,7 @@ fn approve_tool_on_a_tile_shows_each_tile_that_asked() {
     let command = format!("exec '{BIN}' '{}' '{}' --pager", red.display(), blue.display());
     let mut view = Session::start_command(terminal, &command, 80, 40);
     view.wait_until("the list", |t| drawn(t, "1/2 · 2 per row") && transmitted(t) >= 2);
-    assert_eq!(corners(&view.text()), [AMBER, AMBER], "two tiles that ask");
+    assert_eq!(corners(&view.text()), [NOTICE, NOTICE], "two tiles that ask");
     view.press("A");
     view.wait_until("both drawn", |t| corners(t).len() >= 4);
     let mut drawn: Vec<[u8; 3]> = corners(&view.text()).split_off(2);
@@ -7091,7 +7091,7 @@ fn approve_tool_a_block_stays_code_until_a() {
     assert!(view.finish().success());
 }
 
-/// A Graphviz file whose `dot` isn't installed shows the card that says so, an amber band, and `A`
+/// A Graphviz file whose `dot` isn't installed shows the notice card that says so, and `A`
 /// approves nothing on it. Once `dot` is installed, `r` opens the file again and shows the graph,
 /// though the file didn't change.
 #[cfg(all(feature = "convert", feature = "svg"))]
@@ -7110,7 +7110,7 @@ fn not_installed_a_card_then_r_once_the_program_is_there() {
     std::fs::write(&graph, dot_text("red")).unwrap();
     let command = format!("exec '{BIN}' '{}' --pager --no-config --approve-tools graphviz", graph.display());
     let mut view = Session::start_command(terminal, &command, 80, 40);
-    assert_eq!(last_corner(&view, 1), AMBER, "the card");
+    assert_eq!(last_corner(&view, 1), NOTICE, "the card");
     let before = view.text().len();
     view.press("A");
     view.wait_until("nothing", |t| t.get(before..).is_some_and(|t| t.contains("nothing here asks to be approved")));
@@ -7139,7 +7139,7 @@ fn not_installed_a_block_stays_code_and_the_status_line_says_so_once() {
     std::fs::write(&md, format!("# A graph\n\n```dot\n{}\n```\n", filled("red"))).unwrap();
     let command = format!("exec '{BIN}' '{}' --pager --no-config --approve-tools graphviz", md.display());
     let mut view = Session::start_command(terminal, &command, 80, 40);
-    let said = "Graphviz not run: dot is not installed";
+    let said = "Graphviz not run: `dot` is not installed";
     view.wait_until("said", |t| t.contains(said));
     let red = |text: &str| pages_sent(text).last().map_or(0, |page| page.pixels().filter(|pixel| pixel.0 == [255, 0, 0]).count());
     assert_eq!(red(&view.text()), 0, "code");
