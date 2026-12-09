@@ -6849,11 +6849,11 @@ fn approve_tool_a_allows_what_the_status_line_names() {
     // Two at once: the first names one, which is not yet drawn when the second comes.
     let before = view.text().len();
     view.press("AA");
-    view.wait_until("named", |t| t.get(before..).is_some_and(|t| t.contains("not run: A approves it")));
+    view.wait_until("named", |t| t.get(before..).is_some_and(|t| t.contains("A to approve it")));
     std::thread::sleep(Duration::from_millis(500));
     let said = view.text().get(before..).unwrap_or_default().to_owned();
     assert!(!said.contains("approved"), "nothing approved before it is named: {said:?}");
-    let named = ["PlantUML", "Graphviz"].into_iter().find(|name| said.contains(&format!("{name} not run"))).unwrap();
+    let named = ["PlantUML", "Graphviz"].into_iter().find(|name| said.contains(&format!("{name} not ru"))).unwrap();
     let approved = press(&mut view, "A", "approved");
     assert!(approved.contains(&format!("{named} approved")), "{named}: {approved:?}");
     view.press("q");
@@ -6888,7 +6888,7 @@ fn approve_tool_a_page_asks_a_allows_it_and_the_autosave_file_keeps_it() {
     std::fs::write(&graph, dot_text("red")).unwrap();
     let command = format!("exec '{BIN}' '{}' --pager --config '{config}'", graph.display());
     let mut view = Session::start_command(terminal, &command, 80, 40);
-    assert_eq!(last_corner(&view, 1), [255; 3], "the page that asks");
+    assert_eq!(last_corner(&view, 1), AMBER, "the card that asks");
     view.press("A");
     view.wait_until("allowed", |t| t.contains("Graphviz approved"));
     assert_eq!(last_corner(&view, 2), [255, 0, 0], "the graph");
@@ -6897,6 +6897,39 @@ fn approve_tool_a_page_asks_a_allows_it_and_the_autosave_file_keeps_it() {
     assert_eq!(autosaved(&auto), Some(vec![r#"approve-tools = ["graphviz"]"#.to_owned()]));
     let mut view = Session::start_command(terminal, &command, 80, 40);
     assert_eq!(last_corner(&view, 1), [255, 0, 0], "the graph at once");
+    view.press("q");
+    assert!(view.finish().success());
+}
+
+/// The amber of a card's band ([`approve_tool_the_page_that_asks_is_a_card`]).
+#[cfg(feature = "convert")]
+const AMBER: [u8; 3] = [242, 169, 0];
+
+/// The page that asks before `dot` runs is a card, never like a document: an amber band at the top,
+/// over a light gray card, with dark text on both. `r` on it opens the file again.
+#[cfg(all(feature = "convert", feature = "svg"))]
+#[test]
+fn approve_tool_the_page_that_asks_is_a_card() {
+    if !pty_works() {
+        return;
+    }
+    let terminal = Terminal { path: Some(fake_dot("card")), ..KITTY };
+    let graph = crate::view::tmp("approve-tool-card", "g.dot");
+    std::fs::write(&graph, dot_text("red")).unwrap();
+    let mut view = Session::start_command(terminal, &format!("exec '{BIN}' '{}' --pager --no-config", graph.display()), 80, 40);
+    view.wait_until("the card", |t| !pages_sent(t).is_empty());
+    let card = pages_sent(&view.text()).pop().unwrap();
+    let (width, height) = card.dimensions();
+    let count = |colour: [u8; 3], rows: std::ops::Range<u32>| {
+        rows.flat_map(|y| (0..width).map(move |x| (x, y))).filter(|&(x, y)| card.get_pixel(x, y).0 == colour).count()
+    };
+    let (band, below) = (height / 5, height / 5 * 2..height);
+    assert!(count(AMBER, 0..band) * 2 > (width * band) as usize, "the band amber");
+    assert!(count([237; 3], below.clone()) * 2 > (width * (height - below.start)) as usize, "the card gray below");
+    let dark = |rows: std::ops::Range<u32>| {
+        rows.flat_map(|y| (0..width).map(move |x| (x, y))).filter(|&(x, y)| card.get_pixel(x, y).0.iter().all(|c| *c < 80)).count()
+    };
+    assert!(dark(0..band) > 200 && dark(below) > 500, "the sign and title, and the text");
     view.press("q");
     assert!(view.finish().success());
 }
@@ -6950,7 +6983,8 @@ fn approve_tool_a_draws_a_block_of_a_document_held_in_a_zip() {
     // Said on the list, so named here first.
     let before = view.text().len();
     view.press("A");
-    view.wait_until("named", |t| t.get(before..).is_some_and(|t| t.contains("Graphviz not run")));
+    // At 80 columns the line cuts the words in their middle, its name kept.
+    view.wait_until("named", |t| t.get(before..).is_some_and(|t| t.contains("Graphviz not ru")));
     let before = view.text().len();
     view.press("A");
     view.wait_until("allowed", |t| t.get(before..).is_some_and(|t| t.contains("Graphviz approved")));
@@ -6971,7 +7005,7 @@ fn approve_tool_without_an_autosave_file_holds_for_the_run() {
     let graph = crate::view::tmp("approve-tool-run", "g.dot");
     std::fs::write(&graph, dot_text("red")).unwrap();
     let mut view = Session::start_command(terminal, &format!("exec '{BIN}' '{}' --pager", graph.display()), 80, 40);
-    assert_eq!(last_corner(&view, 1), [255; 3]);
+    assert_eq!(last_corner(&view, 1), AMBER, "the card");
     view.press("A");
     view.wait_until("said", |t| t.contains("Graphviz approved, not saved"));
     assert_eq!(last_corner(&view, 2), [255, 0, 0]);
@@ -6995,7 +7029,7 @@ fn approve_tool_on_a_tile_shows_each_tile_that_asked() {
     let command = format!("exec '{BIN}' '{}' '{}' --pager", red.display(), blue.display());
     let mut view = Session::start_command(terminal, &command, 80, 40);
     view.wait_until("the list", |t| drawn(t, "1/2 · 2 per row") && transmitted(t) >= 2);
-    assert_eq!(corners(&view.text()), [[255; 3], [255; 3]], "two tiles that ask");
+    assert_eq!(corners(&view.text()), [AMBER, AMBER], "two tiles that ask");
     view.press("A");
     view.wait_until("both drawn", |t| corners(t).len() >= 4);
     let mut drawn: Vec<[u8; 3]> = corners(&view.text()).split_off(2);
@@ -7047,7 +7081,7 @@ fn approve_tool_a_block_stays_code_until_a() {
     let md = crate::view::tmp("approve-tool-block", "a.md");
     std::fs::write(&md, format!("# A graph\n\n```dot\n{}\n```\n", filled("red"))).unwrap();
     let mut view = Session::start_command(terminal, &format!("exec '{BIN}' '{}' --pager", md.display()), 80, 40);
-    view.wait_until("said", |t| t.contains("Graphviz not run: A approves it"));
+    view.wait_until("said", |t| t.contains("Graphviz not run: press A to approve it"));
     let red = |text: &str| pages_sent(text).last().map_or(0, |page| page.pixels().filter(|pixel| pixel.0 == [255, 0, 0]).count());
     assert_eq!(red(&view.text()), 0, "code");
     let before = transmitted(&view.text());

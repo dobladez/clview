@@ -1184,6 +1184,24 @@ const TABLE_WIDTH: usize = 80;
 /// The least a table's last column is given, however wide the others.
 const LAST_COLUMN: usize = 20;
 
+/// `text` cut at its spaces into lines of at most `room` characters; a word longer than that on a
+/// line of its own. One line at least.
+fn words_within(text: &str, room: usize) -> Vec<String> {
+    let mut lines = Vec::new();
+    let mut piece = String::new();
+    for word in text.split(' ').filter(|word| !word.is_empty()) {
+        if !piece.is_empty() && chars(&piece).saturating_add(1).saturating_add(chars(word)) > room {
+            lines.push(std::mem::take(&mut piece));
+        }
+        if !piece.is_empty() {
+            piece.push(' ');
+        }
+        piece.push_str(word);
+    }
+    lines.push(piece);
+    lines
+}
+
 /// The narrowest a column before the last is cut to ([`laid_out`]).
 const NARROWEST: usize = 6;
 
@@ -1193,7 +1211,8 @@ const NARROWEST: usize = 6;
 /// the widest of them is narrowed, one at a time, to [`NARROWEST`] at least, and a cell wider than
 /// its column is cut: its end kept, after a `…`, as a path's program is. The last column's cells
 /// are wrapped at their spaces within what is left of [`TABLE_WIDTH`], and a word longer than that
-/// stands on a line of its own.
+/// stands on a line of its own. A heading wider than the table is wrapped into lines of a like
+/// length, the fewest that fit.
 fn laid_out(table: &crate::source::Tabled) -> String {
     let titles: Vec<String> = table.columns.iter().map(|title| printable(title)).collect();
     let rows: Vec<Vec<String>> =
@@ -1209,7 +1228,10 @@ fn laid_out(table: &crate::source::Tabled) -> String {
     }
     let start = starting(&widths);
     let room = TABLE_WIDTH.saturating_sub(start).max(LAST_COLUMN);
-    let mut out = format!("{}\n", printable(&table.heading));
+    let heading = printable(&table.heading);
+    let lines = chars(&heading).div_ceil(TABLE_WIDTH).max(1);
+    let even = chars(&heading).div_ceil(lines).saturating_add(8).min(TABLE_WIDTH);
+    let mut out: String = words_within(&heading, even).iter().map(|line| format!("{line}\n")).collect();
     for row in &rows {
         let mut line = String::from("  ");
         for (column, width) in widths.iter().enumerate() {
@@ -1220,18 +1242,7 @@ fn laid_out(table: &crate::source::Tabled) -> String {
             };
             line.push_str(&format!("{cell:<width$}  "));
         }
-        let mut last = Vec::new();
-        let mut piece = String::new();
-        for word in row.get(count.saturating_sub(1)).map_or("", String::as_str).split(' ').filter(|word| !word.is_empty()) {
-            if !piece.is_empty() && piece.chars().count().saturating_add(1).saturating_add(word.chars().count()) > room {
-                last.push(std::mem::take(&mut piece));
-            }
-            if !piece.is_empty() {
-                piece.push(' ');
-            }
-            piece.push_str(word);
-        }
-        last.push(piece);
+        let last = words_within(row.get(count.saturating_sub(1)).map_or("", String::as_str), room);
         for (at, piece) in last.iter().enumerate() {
             let lead = if at == 0 { std::mem::take(&mut line) } else { " ".repeat(start) };
             out.push_str(format!("{lead}{piece}").trim_end());
@@ -1416,14 +1427,10 @@ fn view(args: &[String], backends: &'static [&'static dyn Backend]) -> Result<()
     if let Some(why) = instead {
         note(&format!("warning: {why}; {TEXT_INSTEAD}"));
     }
-    // A file shown as a page that asks the reader to approve something: a key can't answer it here.
-    if let Some(consent) = shown.pages.source.consent().filter(|_| !shown.is_list()) {
-        let option = consent.option.trim_start_matches('-');
-        return Err(format!(
-            "{}: {} is not yet approved: give {} {}, or set {option} in the config",
-            shown.pages.name, consent.name, consent.option, consent.value
-        )
-        .into());
+    // A file shown as a page in its place, which may ask the reader for what a key can't answer
+    // here: the page's line says why.
+    if let Some(why) = shown.pages.source.stands_in().filter(|_| !shown.is_list()) {
+        return Err(format!("{}: {why}", shown.pages.name).into());
     }
     let size = tty.as_ref().and_then(Tty::size).unwrap_or(FALLBACK_SIZE);
     let names: Option<Vec<String>> = shown.is_list().then(|| shown.items.iter().map(|item| item.name().to_owned()).collect());

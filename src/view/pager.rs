@@ -4216,6 +4216,8 @@ impl Pager<'_> {
         let Some((disk, path, stamp)) = self.on_disk_now() else { return };
         self.level.nav.disk = self.said(disk);
         match disk {
+            // A page in place of the file says to install a program, then `r`: it is opened again.
+            Disk::Same if !self.level.nav.list && self.level.source.stands_in().is_some() => self.reopen(opener),
             Disk::Same | Disk::Gone => {}
             Disk::Changed => {
                 let Some(path) = path.to_str().map(str::to_owned) else {
@@ -4304,8 +4306,9 @@ impl Pager<'_> {
                 self.reloading = Some((self.level.id, self.openers.run(job), None));
                 return;
             }
-            let said = self.level.nav.message.take().unwrap_or_default();
-            self.level.nav.message = Some(format!("{said}: open the file again to see it"));
+            let said = self.level.nav.message.take().filter(|said| !said.is_empty());
+            self.level.nav.message =
+                Some(said.map_or_else(|| "open the file again to see it".to_owned(), |said| format!("{said}: open the file again to see it")));
             return;
         };
         let Some(path) = path.to_str().map(str::to_owned) else { return };
@@ -4330,7 +4333,7 @@ impl Pager<'_> {
     fn say_refused(&mut self, consent: Consent) {
         self.level.nav.asks = true;
         let key = self.level.nav.keymap().first(Command::Allow);
-        let allows = if key.is_empty() { String::new() } else { format!(": {key} approves it") };
+        let allows = if key.is_empty() { String::new() } else { format!(": press {key} to approve it") };
         // Its name first, which a narrow status line keeps.
         let said = format!("{} not run{allows}", printable(&consent.name));
         self.level.nav.message = Some(said.clone());

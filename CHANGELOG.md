@@ -12,7 +12,8 @@ works today. A version's section becomes the notes of its
   config names the program and the extensions, and clv shows what the program writes: an SVG, a PDF,
   HTML or a picture. An external tool's `fences` draw a document's fenced blocks too. clv ships
   external tools for Graphviz, PlantUML and Typst, active where their programs are installed. Each
-  runs once you approve it: `A` on the page that asks, or `--approve-tools graphviz,typst`.
+  runs once you approve it: `A` on the card that asks, or `--approve-tools graphviz,typst`. The
+  card has an amber band, so that it never looks like the file.
 
 - `L` and `H` in a file opened from a list show the list's next file and its previous one, from
   any page. They pass over folders, and over files that did not open, and say so. Esc goes back to

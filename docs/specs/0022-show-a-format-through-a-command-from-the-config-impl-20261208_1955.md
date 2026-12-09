@@ -459,3 +459,37 @@ it says which page, and the viewer does not know that. A list of two such docume
 - **Seen failing**, with the warnings left out:
   `convert_fence_a_block_not_run_through_a_pipe_names_its_tool`, a ` ```dot ` block and a
   ` ```plantuml ` block, each tool named once, and neither named once both are approved.
+
+## Owner change after review round 3: notice cards
+
+The owner saw two problems. The page that asked for a tool was three lines of black text on white,
+which read like the file, and its words "A approves Graphviz," confused. With Typst not installed,
+a `.typ` file said "not a file clv shows", because `configure` dropped a preset whose program it
+didn't find. The owner settled the design: an amber title band. These two commits make it.
+
+### The card for a tool not approved
+
+- `convert/card.rs` draws a card as SVG: an amber band (`#f2a900`) with a warning sign drawn as a
+  path and a bold title, over a gray card (`#ededed`) of wrapped paragraphs. A list's tile shows
+  the band alone, its sign over its title, the title's size fitted to the tile.
+- `Converter::unapproved` gives the words (`Notice`): `dot is not approved yet`, then the format
+  and the program, `Press A to approve Graphviz as an external tool.`, and what the config keeps.
+  The tile says `dot not approved`. `carded` opens the card as `Carded`, which holds the consent
+  and one line for where no page is drawn.
+- **The key, decided here.** The card says `A`, the default key. A backend sees no keymap, and the
+  card is drawn before the pager has one to give. Passing the key through the contract would need
+  a new argument to every open. The status line names the key bound, as before.
+- The contract has `Source::stands_in`: the one line of a page shown in place of the file. `view`
+  refuses such a file without the pager with that line, so the core says nothing of approvals:
+  `g.dot: dot is not approved yet. It shows Graphviz files: give --approve-tools graphviz, or
+  press A in the pager.` `r` on such a page opens the file again, changed on disk or not.
+- The wording: the status line says `Graphviz not run: press A to approve it`. At 80 columns, in a
+  file opened from a list, the line cuts it to `Graphviz not ru…A to approve it`: the name stays,
+  so `A` approves it. The option's help says `press A in the pager to approve one`. The `--help`
+  heading is the owner's, 84 characters: `laid_out` now wraps a heading wider than the table into
+  lines of like length, so the table still fits 80 columns.
+- **Seen failing**, on the code before (the source stashed):
+  - `approve_tool_the_page_that_asks_is_a_card`: the page white, no amber band;
+  - `approve_tool_a_tile_that_asks_is_an_amber_card`: no amber in the tile.
+  - `a_paragraph_wraps_within_its_columns` and `a_cards_text_is_escaped_and_its_title_cut` are new
+    unit tests of the card.

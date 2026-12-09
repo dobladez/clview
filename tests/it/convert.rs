@@ -354,7 +354,8 @@ fn convert_help_tables_the_external_tools_in_80_columns() {
     let table = out.get(out.find("External tools (").unwrap()..).unwrap();
     let table = table.get(..table.find("\n\n").unwrap()).unwrap();
     let wanted = "\
-External tools (A in the pager, or --approve-tools NAME, approves one):
+External tools (press A in the pager, or give
+--approve-tools NAME, to approve one):
   Format    Program   Installed  Approved     Files
   man       /bin/cat  yes        your config  .1 .2 .3 .4 .5 .6 .7 .8 .9 .1.gz
                                               .2.gz .3.gz .4.gz .5.gz .6.gz
@@ -725,7 +726,7 @@ fn with_dot(home: &Path, path: &Path, args: &[&str]) -> Output {
 fn approve_tool_through_a_pipe_a_preset_is_refused_until_it_is_allowed() {
     let graph = written("allow-piped", "g.dot", crate::view_pager::dot_text("red"));
     let said = refused(&with_dot(&home("allow-piped", ""), &graph, &[]));
-    let refusal = "g.dot: Graphviz is not yet approved: give --approve-tools graphviz, or set approve-tools in the config";
+    let refusal = "g.dot: dot is not approved yet. It shows Graphviz files: give --approve-tools graphviz, or press A in the pager.";
     assert_eq!(said, format!("clv: {refusal}\n"));
     assert_eq!(colours(&with_dot(&home("allow-piped", ""), &graph, &["--approve-tools", "Graphviz"])), [RED]);
     assert_eq!(colours(&with_dot(&home("allow-config", "approve-tools = [\"plantuml\", \"graphviz\"]\n"), &graph, &[])), [RED]);
@@ -737,6 +738,25 @@ fn approve_tool_through_a_pipe_a_preset_is_refused_until_it_is_allowed() {
     let none =
         view_with(&text, &["--protocol", "kitty"], &[("XDG_CONFIG_HOME", home("allow-none", "").to_str().unwrap()), ("PATH", "/bin:/usr/bin")]);
     assert!(refused(&none).contains("t.dot: not a file clv shows"));
+}
+
+/// A list's tile for a Graphviz file not yet approved is a card's band alone, larger: amber, with the
+/// dark sign and words on it, printed through a pipe beside the list's drawing.
+#[test]
+fn approve_tool_a_tile_that_asks_is_an_amber_card() {
+    let list = tmp("approve-tile", "list");
+    std::fs::create_dir_all(&list).unwrap();
+    std::fs::write(list.join("a.dot"), crate::view_pager::dot_text("red")).unwrap();
+    std::fs::write(list.join("b.svg"), drawing("blue")).unwrap();
+    let out = with_dot(&home("approve-tile", ""), &list, &[]);
+    assert!(out.status.success(), "{}", text(&out.stderr));
+    let tiles: Vec<image::RgbaImage> = images(&out.stdout).iter().map(|drawn| image::load_from_memory(&drawn.png).unwrap().into_rgba8()).collect();
+    let [card, _] = tiles.as_slice() else { panic!("{} tiles", tiles.len()) };
+    let all = card.pixels().count();
+    let amber = card.pixels().filter(|pixel| pixel.0 == [242, 169, 0, 255]).count();
+    let dark = card.pixels().filter(|pixel| pixel.0.iter().take(3).all(|c| *c < 80)).count();
+    assert!(amber * 10 > all * 6, "amber: {amber} of {all}");
+    assert!(dark * 100 > all, "the sign and the words: {dark} of {all}");
 }
 
 /// A preset yields a file that another backend is sure of by its name and its bytes: a compound

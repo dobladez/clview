@@ -1794,15 +1794,19 @@ code.
 clv runs one only once you approve it, because its program can read more than the file: PlantUML's
 `!include`, and Typst's files under its root. Until you approve it:
 
-- A file shows one page that names the program and says that `A` approves it. A list's tile shows
-  the same page.
+- A file shows a card in place of the file. The card has an amber band at the top, with a warning
+  sign and the title `dot is not approved yet`. Under the band, a gray card says which format the
+  file is and which program shows it, that `A` approves it, and what the config keeps. The card
+  always says `A`, the key bound by default, even if you bound `approve-tool` to another key.
+- A list's tile shows the band alone, larger: the sign, then `dot not approved`.
 - A fenced block stays code. The status line says once which key approves its external tool:
-  `Graphviz not run: A approves it`.
-- When clv prints without the pager, into a pipe too, it refuses the file and names the option.
-  A block stays code, and a warning names each external tool that did not run, with the option:
-  `Graphviz not run: give --approve-tools graphviz, or set approve-tools in the config`.
+  `Graphviz not run: press A to approve it`.
+- When clv prints without the pager, into a pipe too, it refuses the file in one line: `g.dot: dot
+  is not approved yet. It shows Graphviz files: give --approve-tools graphviz, or press A in the
+  pager.` A block stays code, and a warning names each external tool that did not run, with the
+  option: `Graphviz not run: give --approve-tools graphviz, or set approve-tools in the config`.
 
-`A` (`approve-tool`) approves the external tool that the page or the tile asks for, and shows the
+`A` (`approve-tool`) approves the external tool that the card or the tile asks for, and shows the
 file. A file in an archive is read again from the archive. In a list, `A` shows each tile that
 asked for that external tool. Where no page asks, `A` approves the external tool that the status
 line names for a block that stayed code. Where the status line names none, `A` names one, and `A`
@@ -1816,7 +1820,7 @@ A table of yours with a preset's name, in any case, takes its place and runs wit
 the external tools last, in a table: for each, its format, its program, whether clv found the
 program on `PATH` (`Installed`), whether you approved it (`yes`, `not yet`, or `your config` for a
 table of yours), and its files, the extensions then the fences. A long program's path is cut, its
-end kept after a `…`, so that the table fits 80 columns. `--help` reads the config as a
+end kept after a `…`, and the heading is wrapped, so that the table fits 80 columns. `--help` reads the config as a
 run does: `clv --help --config FILE` lists that file's tools, and `clv --help --no-config` lists
 none of yours.
 

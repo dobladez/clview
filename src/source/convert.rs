@@ -21,6 +21,8 @@ use std::sync::mpsc::{Receiver, RecvTimeoutError, channel};
 use std::sync::{Arc, Condvar, Mutex, OnceLock, PoisonError};
 use std::time::{Duration, Instant};
 
+mod card;
+
 use super::later::Reopen;
 use super::{
     Again, BACKENDS, Backend, Consent, Data, Deferred, Format, HEAD, Input, Item, Opened, Pool, Render, Reopener, Room, Source, Stamp, Table, Tabled,
@@ -936,14 +938,41 @@ impl Converter {
         }
     }
 
-    /// What a page that asks for it says, a line each.
-    fn asks(&self) -> [String; 3] {
-        [
-            format!("{} files are shown through {}, an external tool.", self.name, self.program),
-            format!("{} is not yet approved. A approves {},", self.program, self.name),
-            format!("or set {} = [\"{}\"] in the config.", ALLOW.trim_start_matches('-'), self.key()),
-        ]
+    /// Its program as a card names it: the file's name alone, of a path.
+    fn short(&self) -> &'static str {
+        self.program.rsplit('/').next().unwrap_or(self.program)
     }
+
+    /// What it shows, as a card says it: "a Graphviz file".
+    fn a_file(&self) -> String {
+        let article = if self.name.starts_with(['A', 'E', 'I', 'O', 'U', 'a', 'e', 'i', 'o', 'u']) { "an" } else { "a" };
+        format!("This is {article} {} file. {} can show it by running {}, an external program.", self.name, crate::NAME, self.short())
+    }
+
+    /// The card that asks for it ([`Notice`]).
+    fn unapproved(&self) -> Notice {
+        let program = self.short();
+        Notice {
+            title: format!("{program} is not approved yet"),
+            paragraphs: vec![
+                self.a_file(),
+                // The key bound by default: a backend can't see the keymap.
+                format!("Press A to approve {} as an external tool.", self.name),
+                format!("{} remembers it as {} = [\"{}\"].", crate::NAME, ALLOW.trim_start_matches('-'), self.key()),
+            ],
+            tile: format!("{program} not approved"),
+            line: format!("{program} is not approved yet. It shows {} files: give {ALLOW} {}, or press A in the pager.", self.name, self.key()),
+        }
+    }
+}
+
+/// A card shown in place of a file: what its band says, its paragraphs, what a list's tile says,
+/// and the one line that says it where no card is drawn.
+struct Notice {
+    title: String,
+    paragraphs: Vec<String>,
+    tile: String,
+    line: String,
 }
 
 /// The presets the reader allowed, by their names in lowercase: the option's, then each allowed in
@@ -1004,7 +1033,7 @@ impl Backend for Converters {
             name: ALLOW,
             short: None,
             value: Some("NAMES"),
-            help: "the external tools clv ships that may run, as graphviz,typst (A in the pager approves one)",
+            help: "the external tools clv ships that may run, as graphviz,typst (press A in the pager to approve one)",
             alias: None,
             shape: Shape::Names,
             config: Settable::Yes,
@@ -1084,7 +1113,7 @@ impl Backend for Converters {
         let mut rows: Vec<Vec<String>> = active.iter().map(row).collect();
         rows.extend(missing.map(|preset| row(&preset)));
         Some(Tabled {
-            heading: format!("External tools (A in the pager, or {ALLOW} NAME, approves one):"),
+            heading: format!("External tools (press A in the pager, or give {ALLOW} NAME, to approve one):"),
             columns: vec!["Format", "Program", "Installed", "Approved", "Files"],
             rows,
         })
@@ -1166,57 +1195,54 @@ fn reopener(input: Input) -> Option<Reopener> {
     }))
 }
 
-/// A file of `converter`'s, a preset not yet allowed: a page that asks for it, shown as a file or a
-/// tile is ([`Asking`]). A document's picture can't ask: it is refused, and the reader is told
+/// A file of `converter`'s, a preset not yet allowed: a card that asks for it, shown as a file or a
+/// tile is ([`carded`]). A document's picture can't ask: it is refused, and the reader is told
 /// through [`Backend::refused`].
 fn asked(path: &str, converter: &Converter, reopen: Option<Reopener>, options: &Parsed<'_>, how: Open) -> Result<Opened, String> {
-    let refused = || format!("{path}: {}", converter.asks().join(" "));
+    let notice = converter.unapproved();
     if matches!(how, Open::Whole) {
         let mut refused_now = REFUSED.lock().unwrap_or_else(PoisonError::into_inner);
         if !refused_now.contains(&converter.key()) {
             refused_now.push(converter.key());
         }
-        return Err(refused());
+        return Err(format!("{path}: {}", notice.line));
     }
-    let page = page(&converter.asks());
+    carded(path, notice, Some(converter.consent(reopen)), options, how)
+}
+
+/// `notice` drawn as a card ([`card`]) in place of the file at `path`, as a page or a list's tile, by
+/// the backend that shows drawings; with `consent`, what it asks for, if anything ([`Carded`]).
+fn carded(path: &str, notice: Notice, consent: Option<Consent>, options: &Parsed<'_>, how: Open) -> Result<Opened, String> {
+    let refused = format!("{path}: {}", notice.line);
+    let page = match how {
+        Open::Tile(_) => card::tile(&notice.tile),
+        Open::At(_) | Open::Whole => card::page(&notice.title, &notice.paragraphs),
+    };
     let head = page.get(..HEAD as usize).unwrap_or(&page).to_vec();
     let others: Vec<&dyn Backend> = BACKENDS.iter().copied().filter(|backend| backend.name() != Converters.name()).collect();
-    let asking = format!("{path} (asks)");
-    let Some(backend) = opener(&others, &asking, &head) else { return Err(refused()) };
+    let name = format!("{path} (card)");
+    let Some(backend) = opener(&others, &name, &head) else { return Err(refused) };
     let again: Again = Arc::new(move || Ok(page.clone()));
     let opened = match how {
-        Open::Tile(room) => backend.open_tile(Input::held(asking, head, again), options, room)?,
-        Open::At(room) => backend.open_at(Input::held(asking, head, again), options, room)?,
-        Open::Whole => backend.open(Input::held(asking, head, again), options)?,
+        Open::Tile(room) => backend.open_tile(Input::held(name, head, again), options, room)?,
+        Open::At(room) => backend.open_at(Input::held(name, head, again), options, room)?,
+        Open::Whole => backend.open(Input::held(name, head, again), options)?,
     };
     match opened {
-        Opened::Pages(pages) => Ok(Opened::Pages(Box::new(Asking { pages, consent: converter.consent(reopen) }))),
-        Opened::Files(_) => Err(refused()),
+        Opened::Pages(pages) => Ok(Opened::Pages(Box::new(Carded { pages, consent, line: notice.line }))),
+        Opened::Files(_) => Err(refused),
     }
 }
 
-/// A page of `lines` of text, as an SVG drawing, for the backend that shows drawings.
-fn page(lines: &[String]) -> Vec<u8> {
-    let escaped = |text: &str| text.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;").replace('"', "&quot;");
-    let texts: String = lines
-        .iter()
-        .enumerate()
-        .map(|(at, line)| format!("<text x=\"32\" y=\"{}\">{}</text>", 56usize.saturating_add(at.saturating_mul(36)), escaped(line)))
-        .collect();
-    format!(
-        "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"720\" height=\"180\"><rect width=\"720\" height=\"180\" fill=\"#ffffff\"/>\
-         <g font-family=\"sans-serif\" font-size=\"20\" fill=\"#000000\">{texts}</g></svg>"
-    )
-    .into_bytes()
-}
-
-/// A page that asks the reader to allow a converter: its pages, and the [`Consent`].
-struct Asking {
+/// A card in place of a file: its pages, the [`Consent`] it asks for, if any, and the line that
+/// says it where no page is drawn ([`Source::stands_in`]).
+struct Carded {
     pages: Box<dyn Source + Send>,
-    consent: Consent,
+    consent: Option<Consent>,
+    line: String,
 }
 
-impl Source for Asking {
+impl Source for Carded {
     fn pages(&self) -> usize {
         self.pages.pages()
     }
@@ -1238,7 +1264,11 @@ impl Source for Asking {
     }
 
     fn consent(&self) -> Option<Consent> {
-        Some(self.consent.clone())
+        self.consent.clone()
+    }
+
+    fn stands_in(&self) -> Option<String> {
+        Some(self.line.clone())
     }
 }
 

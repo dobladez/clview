@@ -1258,6 +1258,12 @@ pub(crate) trait Source {
     fn consent(&self) -> Option<Consent> {
         None
     }
+    /// Why it shows a page in place of the file, where it does (a card that asks for a consent, or
+    /// says that a program is missing): in one line, for the reader told where no page is drawn.
+    /// `r` opens the file again, changed on disk or not. None by default.
+    fn stands_in(&self) -> Option<String> {
+        None
+    }
     fn texts(&self) -> Option<Box<dyn Texts>> {
         None
     }
