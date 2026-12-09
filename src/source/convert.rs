@@ -259,8 +259,7 @@ fn run_now(job: Job<'_>) -> Result<Vec<u8>, Failure> {
         None => Stdio::piped(),
     };
     command.current_dir(job.dir).envs(job.env.iter().map(|(key, value)| (key, value))).stdout(stdout).stderr(Stdio::piped());
-    let mut child = command.spawn().map_err(|e| Failure::Broken(e.to_string()))?;
-    let group = Group::of(&child);
+    let (mut child, group) = Group::spawned(&mut command, &ACTIVE)?;
     if let (Some(bytes), Some(mut stdin)) = (feed, child.stdin.take()) {
         // A program that doesn't read it all ends the write: its pipe closes.
         let _ = std::thread::Builder::new().name("to converter".into()).spawn(move || {
@@ -315,62 +314,68 @@ fn started(program: &Path, args: &[String]) -> Command {
 }
 
 /// What runs for the converters now, for [`Backend::stop`] to stop as clv exits: the groups of the
-/// commands not yet reaped, by their ids, and the private directories not yet removed. A group is
-/// let go of here before its command is reaped, under this lock, so that its id is never another
-/// process's when it is signalled from here.
+/// commands not yet reaped, by their ids, and the private directories not yet removed. A command is
+/// started and a directory made under this lock, and listed before it is let go of, so that clv
+/// can't exit between the two with one unlisted. A group is let go of here before its command is
+/// reaped, under the lock too, so that its id is never another process's when it is signalled from
+/// here.
 struct Active {
     groups: Vec<rustix::process::Pid>,
     dirs: Vec<PathBuf>,
-    /// Whether clv is exiting: a command started from now on is killed at once.
+    /// Whether clv is exiting: no command is started from now on, and no directory made.
     stopped: bool,
 }
 
 static ACTIVE: Mutex<Active> = Mutex::new(Active { groups: Vec::new(), dirs: Vec::new(), stopped: false });
 
-fn active() -> std::sync::MutexGuard<'static, Active> {
-    ACTIVE.lock().unwrap_or_else(PoisonError::into_inner)
+/// The list `active`, locked.
+fn locked(active: &Mutex<Active>) -> std::sync::MutexGuard<'_, Active> {
+    active.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-/// Every command still running killed with its group, and every private directory removed.
-fn stop_all() {
-    let mut active = active();
+/// What clv says of a command or a directory refused as it exits.
+const STOPPED: &str = "clv is exiting";
+
+/// Every command still running in `active` killed with its group, and every private directory
+/// removed; and none started or made from now on.
+fn stop_all(active: &Mutex<Active>) {
+    let mut active = locked(active);
     active.stopped = true;
     for group in std::mem::take(&mut active.groups) {
-        Group(group).kill();
+        kill(group);
     }
     for dir in std::mem::take(&mut active.dirs) {
         let _ = std::fs::remove_dir_all(dir);
     }
 }
 
-/// A command's process group: its process's id, which the trampoline's `setsid` makes the group's.
-struct Group(rustix::process::Pid);
+/// A command's process group: its process's id, which the trampoline's `setsid` makes the group's,
+/// and the list it is in.
+struct Group(rustix::process::Pid, &'static Mutex<Active>);
 
 impl Group {
-    /// The group of the command just started, `child`, listed as running ([`ACTIVE`]).
-    fn of(child: &Child) -> Self {
-        let pid = rustix::process::Pid::from_child(child);
-        let mut active = active();
-        active.groups.push(pid);
-        if active.stopped {
-            Self(pid).kill();
+    /// `command` started, and its group listed in `active` under the same lock; or refused, once clv
+    /// is exiting.
+    fn spawned(command: &mut Command, active: &'static Mutex<Active>) -> Result<(Child, Self), Failure> {
+        let mut list = locked(active);
+        if list.stopped {
+            return Err(Failure::Broken(STOPPED.into()));
         }
-        Self(pid)
+        let child = command.spawn().map_err(|e| Failure::Broken(e.to_string()))?;
+        let pid = rustix::process::Pid::from_child(&child);
+        list.groups.push(pid);
+        Ok((child, Self(pid, active)))
     }
 
     /// `child`, this group's command, reaped, once it is let go of as running.
     fn reap(&self, child: &mut Child) -> std::io::Result<ExitStatus> {
-        active().groups.retain(|group| *group != self.0);
+        locked(self.1).groups.retain(|group| *group != self.0);
         child.wait()
     }
 
-    /// Every process in the group killed, and the command's own if it leads none yet (the
-    /// trampoline before its `setsid`). Asked before the command is reaped, so that its id can't be
-    /// another process's meanwhile.
+    /// Every process in the group killed ([`kill`]).
     fn kill(&self) {
-        use rustix::process::{Signal, kill_process, kill_process_group};
-        let _ = kill_process_group(self.0, Signal::KILL);
-        let _ = kill_process(self.0, Signal::KILL);
+        kill(self.0);
     }
 
     /// Whether the command has ended, left unreaped (`WNOWAIT`), so that its id stays its own until
@@ -383,6 +388,16 @@ impl Group {
             Err(e) => Err(e.into()),
         }
     }
+}
+
+/// The command whose process is `pid` killed, then every process in its group. Its own process
+/// first: before the trampoline's `setsid` it leads no group, and killed by its id, it can't go on to
+/// `exec` and start another. Asked before the command is reaped, so that its id can't be another
+/// process's meanwhile.
+fn kill(pid: rustix::process::Pid) {
+    use rustix::process::{Signal, kill_process, kill_process_group};
+    let _ = kill_process(pid, Signal::KILL);
+    let _ = kill_process_group(pid, Signal::KILL);
 }
 
 /// How a command's run ended.
@@ -582,11 +597,20 @@ fn executable(path: &Path) -> bool {
 /// A private temporary directory, its own and no one else's (mode 0700), removed with what is in it
 /// when dropped: where a command's `{out}` is, and where a file with no path of its own is written
 /// for `{in}`.
-pub(super) struct Private(PathBuf);
+pub(super) struct Private(PathBuf, &'static Mutex<Active>);
 
 impl Private {
     pub(super) fn new() -> std::io::Result<Self> {
+        Self::listed_in(&ACTIVE)
+    }
+
+    /// A directory made and listed in `active` under the same lock; or refused, once clv is exiting.
+    fn listed_in(active: &'static Mutex<Active>) -> std::io::Result<Self> {
         use std::os::unix::fs::DirBuilderExt as _;
+        let mut list = locked(active);
+        if list.stopped {
+            return Err(std::io::Error::other(STOPPED));
+        }
         static MADE: AtomicU64 = AtomicU64::new(0);
         let base = std::env::temp_dir();
         let mut tries = 0u32;
@@ -595,8 +619,8 @@ impl Private {
             let dir = base.join(format!("clv-convert-{}-{n}", std::process::id()));
             match std::fs::DirBuilder::new().mode(0o700).create(&dir) {
                 Ok(()) => {
-                    active().dirs.push(dir.clone());
-                    return Ok(Self(dir));
+                    list.dirs.push(dir.clone());
+                    return Ok(Self(dir, active));
                 }
                 Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists && tries < 100 => tries = tries.saturating_add(1),
                 Err(e) => return Err(e),
@@ -612,7 +636,7 @@ impl Private {
 impl Drop for Private {
     fn drop(&mut self) {
         let _ = std::fs::remove_dir_all(&self.0);
-        active().dirs.retain(|dir| *dir != self.0);
+        locked(self.1).dirs.retain(|dir| *dir != self.0);
     }
 }
 
@@ -867,7 +891,7 @@ impl Backend for Converters {
     }
 
     fn stop(&self) {
-        stop_all();
+        stop_all(&ACTIVE);
     }
 
     fn runs_programs(&self) -> bool {
@@ -1161,12 +1185,13 @@ fn converter(name: &str, keys: &Table) -> Result<Converter, (Option<usize>, Stri
 }
 
 /// `value` as a list of extensions or fences (each `what`): an array of words, in lowercase here;
+/// ASCII alone, since names are matched in ASCII's case, as every backend's are;
 /// at least one where `required`. Where `dotted`, a name may be words between dots (`1.gz`), but
 /// never starts or ends with one.
 fn names(value: &Data, what: &str, required: bool, dotted: bool) -> Result<Vec<String>, String> {
     let shape = match dotted {
-        true => "words of letters, digits, -, _ or + between dots, without a leading dot",
-        false => "a word of letters, digits, -, _ or +, without a dot",
+        true => "words of ASCII letters, digits, -, _ or + between dots, without a leading dot",
+        false => "a word of ASCII letters, digits, -, _ or +, without a dot",
     };
     let expected = || format!("expected an array of strings, each {what}: {shape}, got {}", value.got());
     let Data::Array(items) = value else { return Err(expected()) };
@@ -1176,7 +1201,7 @@ fn names(value: &Data, what: &str, required: bool, dotted: bool) -> Result<Vec<S
     let mut names: Vec<String> = Vec::new();
     for item in items {
         let Data::Text(name) = item else { return Err(expected()) };
-        let word = |part: &str| !part.is_empty() && part.chars().all(|c| c.is_alphanumeric() || "-_+".contains(c));
+        let word = |part: &str| !part.is_empty() && part.chars().all(|c| c.is_ascii_alphanumeric() || "-_+".contains(c));
         let parts = match dotted {
             true => name.split('.').all(word),
             false => word(name),
@@ -1184,7 +1209,7 @@ fn names(value: &Data, what: &str, required: bool, dotted: bool) -> Result<Vec<S
         if !parts || name.len() > MAX_NAME {
             return Err(format!("{:?} is not {what}: {shape}", name.chars().take(40).collect::<String>()));
         }
-        let name = name.to_lowercase();
+        let name = name.to_ascii_lowercase();
         if !names.contains(&name) {
             names.push(name);
         }
@@ -1386,7 +1411,7 @@ impl Cache {
         kept.running.push(key.clone());
         drop(kept);
         // Let go of as running however `make` ends, a panic too, so that nothing waits on it for ever.
-        let running = Running(self, key.clone());
+        let mut running = Running { cache: self, key: key.clone(), armed: true };
         let made = make();
         // Kept and let go of as running under one lock: one that waits on it, woken, finds it kept.
         let mut kept = self.kept.lock().unwrap_or_else(PoisonError::into_inner);
@@ -1400,22 +1425,30 @@ impl Cache {
             kept.bytes = kept.bytes.saturating_add(bytes);
             kept.entries.push((key, made.clone()));
         }
+        // Let go of here, so the guard must not: by its drop, another thread's run of the same
+        // conversion, begun since, could be listed, and taken off in its place.
+        running.armed = false;
         drop(kept);
-        // No longer running, so only wakes those waiting.
         drop(running);
         made
     }
 }
 
-/// A conversion under way, let go of as such when dropped, and those waiting on it woken.
-struct Running<'a>(&'a Cache, Key);
+/// A conversion under way, let go of as such when dropped while `armed` (where `make` panicked),
+/// and those waiting on it woken however it ends.
+struct Running<'a> {
+    cache: &'a Cache,
+    key: Key,
+    armed: bool,
+}
 
 impl Drop for Running<'_> {
     fn drop(&mut self) {
-        let mut kept = self.0.kept.lock().unwrap_or_else(PoisonError::into_inner);
-        kept.running.retain(|key| *key != self.1);
-        drop(kept);
-        self.0.done.notify_all();
+        if self.armed {
+            let mut kept = self.cache.kept.lock().unwrap_or_else(PoisonError::into_inner);
+            kept.running.retain(|key| *key != self.key);
+        }
+        self.cache.done.notify_all();
     }
 }
 
@@ -1636,15 +1669,17 @@ mod tests {
         let said = |line: usize, why: &str| Some((line, format!("convert.Graph: {why}")));
         assert_eq!(
             wrong(("extensions", 9, texts(&[".dot"]))),
-            said(9, "extensions: \".dot\" is not an extension: words of letters, digits, -, _ or + between dots, without a leading dot")
+            said(9, "extensions: \".dot\" is not an extension: words of ASCII letters, digits, -, _ or + between dots, without a leading dot")
         );
-        for not in ["1..gz", "gz.", "1/gz", "."] {
+        // Past ASCII, matched in no case: `é.gz` would miss `page.É.gz`.
+        for not in ["1..gz", "gz.", "1/gz", ".", "é.gz", "Ω"] {
             assert_eq!(wrong(("extensions", 9, texts(&[not]))).map(|(line, _)| line), Some(9), "{not}");
         }
         assert_eq!(
             wrong(("fences", 9, texts(&["a.b"]))),
-            said(9, "fences: \"a.b\" is not a fence's language: a word of letters, digits, -, _ or +, without a dot")
+            said(9, "fences: \"a.b\" is not a fence's language: a word of ASCII letters, digits, -, _ or +, without a dot")
         );
+        assert_eq!(wrong(("fences", 9, texts(&["grafo-é"]))).map(|(line, _)| line), Some(9));
         assert_eq!(wrong(("extensions", 9, texts(&[]))), said(9, "extensions: expected 1 to 64 of them, got 0"));
         assert_eq!(wrong(("extensions", 9, Data::Text("dot".into()))).map(|(line, _)| line), Some(9));
         assert_eq!(wrong(("run", 9, texts(&["{in}"]))), said(9, "run: its first is the program, without a placeholder").map(|(_, why)| (2, why)));
@@ -1783,6 +1818,53 @@ mod tests {
             });
         }
         assert_eq!(runs.load(Ordering::SeqCst), 200);
+    }
+
+    /// A conversion runs once at a time, even when its output is too large to keep: the run that
+    /// ends lets go of its mark only once, so it never takes off the mark of a run begun since.
+    #[test]
+    fn a_conversion_too_large_to_keep_still_runs_once_at_a_time() {
+        let cache = Cache { kept: Mutex::new(Kept::default()), done: Condvar::new() };
+        // Too large to keep, its pages never touched: each call runs it again.
+        let input = Arc::new(vec![0u8; MAX_CACHED_BYTES + 1]);
+        let key = || Key { converter: 0, extension: "sk", of: Of::Bytes(7, input.clone()) };
+        let (now, most) = (std::sync::atomic::AtomicUsize::new(0), std::sync::atomic::AtomicUsize::new(0));
+        let make = || {
+            most.fetch_max(now.fetch_add(1, Ordering::SeqCst) + 1, Ordering::SeqCst);
+            std::thread::sleep(Duration::from_micros(50));
+            now.fetch_sub(1, Ordering::SeqCst);
+            Ok(Arc::new(Vec::new()))
+        };
+        std::thread::scope(|scope| {
+            for _ in 0..8 {
+                scope.spawn(|| (0..400).for_each(|_| drop(cache.made(key(), make))));
+            }
+        });
+        assert_eq!(most.load(Ordering::SeqCst), 1, "runs of one conversion at once");
+    }
+
+    /// As clv exits, what a list holds is stopped: its commands killed, its directories removed.
+    /// From then on it starts no command and makes no directory, which nothing would stop.
+    #[test]
+    fn once_stopped_nothing_is_started_or_made() {
+        let active: &'static Mutex<Active> = Box::leak(Box::new(Mutex::new(Active { groups: Vec::new(), dirs: Vec::new(), stopped: false })));
+        let dir = Private::listed_in(active).unwrap();
+        let (mut child, _group) = Group::spawned(Command::new("sleep").arg("1000044"), active).unwrap();
+        stop_all(active);
+        assert!(!dir.path().exists());
+        assert!(!child.wait().unwrap().success(), "killed");
+        let sleeping = || {
+            let ps = Command::new("ps").args(["-axo", "command="]).output().unwrap();
+            String::from_utf8_lossy(&ps.stdout).lines().filter(|line| line.starts_with("sleep 1000045")).count()
+        };
+        assert!(Private::listed_in(active).is_err(), "no directory made");
+        // Killed if it started, so that it can't hold the tests' output open.
+        if let Ok((mut started, _)) = Group::spawned(Command::new("sleep").arg("1000045"), active) {
+            let _ = started.kill();
+            let _ = started.wait();
+            panic!("no command started");
+        }
+        assert_eq!(sleeping(), 0);
     }
 
     /// The presets each read as a converter would from the config, each run only once allowed; and

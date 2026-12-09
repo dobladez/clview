@@ -2367,7 +2367,7 @@ fn tmux_colour(protocol: Protocol, client: &Result<tmux::Client, String>) -> Res
 /// OSC introducers that start escape sequences (a clipboard write, a title change, a graphics
 /// command). Line breaks and tabs become spaces, the others U+FFFD. Everything a document or a
 /// file name can shape goes through this on its way to the terminal.
-fn printable(text: &str) -> String {
+pub(crate) fn printable(text: &str) -> String {
     text.chars()
         .map(|c| match c {
             '\n' | '\r' | '\t' => ' ',

@@ -1019,7 +1019,8 @@ that the name ends with, after a dot and at least a character, if the file start
 `starts-with`. `chosen` picks, of all, the one whose extension is longest, the first of those that
 match as much, so `1.gz` wins over `gz` whichever table is first. A format's `names`, which the
 desktop goes by ([`named_as`](#opening-in-another-app-launchrs)), keep the last part of each
-extension alone. A command is a list of arguments, each cut into `Piece`s at its placeholders (`pieces`), and
+extension alone. Extensions and fences are ASCII alone, since every backend matches names in
+ASCII's case. A command is a list of arguments, each cut into `Piece`s at its placeholders (`pieces`), and
 `filled` puts the paths in.
 
 - **The run.** `run` takes a slot first (`SLOTS`: at most `MAX_RUNNING`, 4, at once, the others
@@ -1036,7 +1037,9 @@ extension alone. A command is a list of arguments, each cut into `Piece`s at its
 - **Its limits.** `waited` reads stdout on a thread (`read_stdout`, at most `MAX_OUTPUT`, 128 MiB,
   and one byte more to tell), stderr on another (`read_stderr`, the first `MAX_STDERR`, 1 KiB,
   kept and the rest read), and waits for the exit until the converter's `time`. At the time, or
-  past the output, it kills the whole group (`Group`, `kill_process_group`) and reaps the child.
+  past the output, it kills the command (`kill`): its process by its id first, then its group. A
+  trampoline not yet past `setsid` leads no group, and killed by its id, it can't go on to `exec`.
+  Then `waited` reaps the child.
   When the program exits, `Group::ended` sees it through `waitid` with `NOWAIT`, which leaves it
   unreaped, so `waited` kills the group before the reap: until then no other process can take its
   id. So a process the command left in the background ends with it. `read_out` opens `{out}` with
@@ -1054,7 +1057,9 @@ extension alone. A command is a list of arguments, each cut into `Piece`s at its
   at most `MAX_CACHED`, 1,024, and `MAX_CACHED_BYTES`, 256 MiB, the oldest let go of first. A
   conversion under way is listed in `running`: another thread that wants it waits for it, and
   `made` takes it off as it keeps the output, under the same lock, so a thread woken from the wait
-  finds it kept; `Running`'s drop takes it off where `make` panicked. A relayout and a tile wanted
+  finds it kept. Then it disarms its `Running` guard, whose drop only wakes the waiters: taking the
+  key off again could take off the mark of another thread's run, begun since. Armed, where `make`
+  panicked, the drop takes the key off. A relayout and a tile wanted
   again find the output here; `r` and auto-reload give a new `Stamp` once the file changed.
 - **The output.** `shown` hands it on with `Input::held` to `opener` over the other backends, as
   the spreadsheet backend hands its PDF on, so a converter's output never goes to a converter. It
@@ -1063,29 +1068,36 @@ extension alone. A command is a list of arguments, each cut into `Piece`s at its
   handed its PDF on under that name to the converter, again and again until the stack ran out.
   The input is marked `Input::made_by_a_program`, and the Org and epub backends mark the HTML they
   make from it the same. The Word backend keeps the mark in its `At`, and its `Pictures`
-  (`running_no_program`) leave out every backend whose `runs_programs` is true. Without that, a
-  document whose block was in its converter's own language converted it until the stack ran out.
+  (`running_no_program`) leave out every backend whose `runs_programs` is true, for its blocks and
+  for its pictures by path (`Origin::Path` and `Origin::Near` carry `programs`), whatever reads
+  them: a directory, or the book that holds the document. Without that, a document whose block was
+  in its converter's own language converted it until the stack ran out.
 - **A fenced block.** `picture.rs` opens a block under a name of its format (`block.dot`), and
   gives it the block's language (`Input::fenced_in`). `converted` then takes the first converter
   whose `fences` list it, as `source::fenced` chose its backend, not the converter of the name.
 - **When clv exits.** `ACTIVE` lists the groups of the commands not yet reaped, and the
-  `Private` directories not yet removed. `view::run` calls each backend's `Backend::stop` once the
-  viewer is done, and `stop_all` kills the groups and removes the directories. A group leaves the
-  list under its lock before it is reaped (`Group::reap`), so `stop_all` never signals an id that
-  another process took. A command started after that is killed at once.
+  `Private` directories not yet removed. `Group::spawned` starts a command, and `Private::new`
+  makes a directory, under its lock, and lists it before the lock goes, so that clv can't exit
+  between the two. `view::run` calls each backend's `Backend::stop` once the viewer is done, and
+  `stop_all` kills the groups, removes the directories and sets `stopped`. From then on, a command
+  or a directory is refused. A group leaves the list under its lock before it is reaped
+  (`Group::reap`), so `stop_all` never signals an id that another process took.
 - **Consent.** A preset runs only once its key is in `ALLOWED`, which `configure` fills from
   `--allow-converters` and `Consent::allow` adds to. Before that, `asked` gives a file or a tile
   one page: `page` writes its lines as an SVG, opened through `opener` as `<path> (asks)`, and
   `Asking` wraps that source with its `consent`. A picture or a block (`Open::Whole`) can't show a
   page, so `asked` records the key in `REFUSED` and fails it, and `Backend::refused` gives the
   consent to the pager, which says its key once (`Pager::refused_on`, `say_refused`) and keeps it
-  with the words it said (`Pager::prompt`). `allow-converter` (`Pager::allow`) allows the consent
-  of the page or the tile, or else the one in `prompt`, only while the status line said its words
-  when the key came (`Nav::was`). Otherwise it says the first one not yet allowed, for the next
-  `A`. It calls the consent's `allow`, keeps the value for the autosave file
+  with the words it said (`Pager::prompt`). `Nav::painted` records the message that it draws
+  (`Nav::drawn`), and a key takes that record into `Nav::was`. `allow-converter` (`Pager::allow`)
+  allows the consent of the page or the tile, or else the one in `prompt`, only where `was` holds
+  its words: drawn, and no key since. Two `A`s in one read find none drawn. Otherwise it says the
+  first one not yet allowed, for the next `A`. The words name the converter first (`Graphviz not
+  run: A allows it`), so a status line cut at 80 columns keeps the name. It calls the consent's `allow`, keeps the value for the autosave file
   (`Settings::allowed`), and opens the file again: by its path, or for a file held in another, by
   the consent's `again` (`reopener`, which reads it again from its holder through `Reopen`, as a
-  list's tile is). In a list, `asked_again` makes the list
+  list's tile is), or by the list's tile it was opened from (`Level::later`, `Later::again`), for a
+  document whose block was refused. In a list, `asked_again` makes the list
   again, with the tiles that asked left out of the old ones, so that they open anew. Through a
   pipe, `view` refuses a source that has a consent, and names the option.
 - **What it says.** `notes` gives `--help`'s lines: each converter's program, whether it is

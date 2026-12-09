@@ -1714,10 +1714,10 @@ run = ["mandoc", "-T", "html", "{in}"]
 
 | Key | What it says |
 |---|---|
-| `extensions` | Required. The extensions of its files, without the leading dot, in any case: 64 at most. An extension can have more than one part: `1.gz` matches `ls.1.gz` |
+| `extensions` | Required. The extensions of its files, without the leading dot, in any case: 64 at most. Each is ASCII letters, digits, `-`, `_` and `+`. An extension can have more than one part: `1.gz` matches `ls.1.gz` |
 | `starts-with` | The strings that its files start with, an array. A file must then have the extension and start with one of them |
 | `run` | Required. The program, then its arguments. clv runs no shell |
-| `fences` | The languages of a document's fenced blocks that it draws (` ```dot `), in any case |
+| `fences` | The languages of a document's fenced blocks that it draws (` ```dot `), in any case. Each is ASCII letters, digits, `-`, `_` and `+` |
 | `time` | The seconds that the command may take, on the clock, 1 to 3600: 10 by default |
 | `env` | A table of variables that the command gets on top of clv's environment |
 
@@ -1793,7 +1793,7 @@ clv runs one only once you allow it, because its program can read more than the 
 - A file shows one page that names the program and says that `A` allows it. A list's tile shows
   the same page.
 - A fenced block stays code. The status line says once which key allows its converter:
-  `Graphviz shown as code: A allows it`.
+  `Graphviz not run: A allows it`.
 - When clv prints without the pager, into a pipe too, it refuses the file and names the option.
 
 `A` (`allow-converter`) allows the converter that the page or the tile asks for, and shows the file.
@@ -1801,7 +1801,7 @@ A file in an archive is read again from the archive. In a list, `A` shows each t
 that converter. Where no page asks, `A` allows the converter that the status line names for a block
 that stayed code. Where the status line names none, `A` names one, and `A` again allows it. The [autosave file](#the-config-file) keeps the choice,
 as `allow-converters`. With `autosave-to = false`, `A` allows it for this run only, and the status
-line says so. `allow-converters = ["graphviz", "typst"]` in the config, or `--allow-converters
+line says that it is not saved. `allow-converters = ["graphviz", "typst"]` in the config, or `--allow-converters
 graphviz,typst`, allows them too.
 
 A table of yours with a preset's name, in any case, takes its place and runs without a question.

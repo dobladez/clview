@@ -6834,8 +6834,8 @@ fn allow_converter_a_allows_what_the_status_line_names() {
     std::fs::write(&first, format!("# A sequence\n\n```plantuml\n{}\n```\n", filled("blue"))).unwrap();
     std::fs::write(&second, format!("# A graph\n\n```dot\n{}\n```\n", filled("red"))).unwrap();
     let command = format!("exec '{BIN}' '{}' '{}' --pager", first.display(), second.display());
-    let mut view = Session::start_command(terminal, &command, 120, 40);
-    view.wait_until("both refused", |t| t.contains("PlantUML shown as code") && t.contains("Graphviz shown as code"));
+    let mut view = Session::start_command(terminal, &command, 80, 40);
+    view.wait_until("both refused", |t| t.contains("PlantUML not run") && t.contains("Graphviz not run"));
     let press = |view: &mut Session, keys: &str, said: &str| {
         let before = view.text().len();
         view.press(keys);
@@ -6843,9 +6843,14 @@ fn allow_converter_a_allows_what_the_status_line_names() {
         view.text().get(before..).unwrap_or_default().to_owned()
     };
     press(&mut view, "l\r", "page 1/1");
-    let said = press(&mut view, "A", "shown as code: A allows it");
+    // Two at once: the first names one, which is not yet drawn when the second comes.
+    let before = view.text().len();
+    view.press("AA");
+    view.wait_until("named", |t| t.get(before..).is_some_and(|t| t.contains("not run: A allows it")));
+    std::thread::sleep(Duration::from_millis(500));
+    let said = view.text().get(before..).unwrap_or_default().to_owned();
     assert!(!said.contains("allowed"), "nothing allowed before it is named: {said:?}");
-    let named = ["PlantUML", "Graphviz"].into_iter().find(|name| said.contains(&format!("{name} shown as code"))).unwrap();
+    let named = ["PlantUML", "Graphviz"].into_iter().find(|name| said.contains(&format!("{name} not run"))).unwrap();
     let allowed = press(&mut view, "A", "allowed");
     assert!(allowed.contains(&format!("{named} allowed")), "{named}: {allowed:?}");
     view.press("q");
@@ -6897,7 +6902,7 @@ fn allow_converter_a_shows_a_file_held_in_a_zip() {
     let dir = crate::view::tmp("allow-converter-zip", "unused").with_file_name("");
     let zip = crate::zip::archive(&dir.join("graphs.zip"), &[("g.dot", filled("red").into_bytes()), ("h.dot", filled("blue").into_bytes())]);
     let command = format!("exec '{BIN}' '{}' --pager", zip.display());
-    let mut view = Session::start_command(terminal, &command, 120, 40);
+    let mut view = Session::start_command(terminal, &command, 80, 40);
     view.wait_until("the list", |t| drawn(t, "1/2 · 2 per row"));
     let before = view.text().len();
     view.press("\r");
@@ -6911,7 +6916,40 @@ fn allow_converter_a_shows_a_file_held_in_a_zip() {
     assert!(view.finish().success());
 }
 
-/// With `autosave-to = false`, `A` allows for this run only, and says so.
+/// A Markdown document in a zip whose ` ```dot ` block stayed code: `A` draws it, the document
+/// read again from the zip, which has no path of its own.
+#[cfg(all(feature = "convert", feature = "svg", feature = "word", feature = "zip"))]
+#[test]
+fn allow_converter_a_draws_a_block_of_a_document_held_in_a_zip() {
+    if !pty_works() {
+        return;
+    }
+    let terminal = Terminal { path: Some(fake_dot("allow-zip-block")), ..KITTY };
+    let dir = crate::view::tmp("allow-converter-zip-block", "unused").with_file_name("");
+    let document = format!("# A graph\n\n```dot\n{}\n```\n", filled("red"));
+    let zip = crate::zip::archive(&dir.join("docs.zip"), &[("a.md", document.into_bytes()), ("b.md", b"# B\n".to_vec())]);
+    let command = format!("exec '{BIN}' '{}' --pager", zip.display());
+    let mut view = Session::start_command(terminal, &command, 80, 40);
+    view.wait_until("the list", |t| drawn(t, "1/2 · 2 per row"));
+    let red = |text: &str| pages_sent(text).last().map_or(0, |page| page.pixels().filter(|pixel| pixel.0 == [255, 0, 0]).count());
+    view.wait_until("refused on the list", |t| t.contains("Graphviz not run"));
+    let before = view.text().len();
+    view.press("\r");
+    view.wait_until("opened", |t| t.get(before..).is_some_and(|t| t.contains("page 1/1")));
+    // Said on the list, so named here first.
+    let before = view.text().len();
+    view.press("A");
+    view.wait_until("named", |t| t.get(before..).is_some_and(|t| t.contains("Graphviz not run")));
+    let before = view.text().len();
+    view.press("A");
+    view.wait_until("allowed", |t| t.get(before..).is_some_and(|t| t.contains("Graphviz allowed")));
+    view.wait_until("drawn", |t| t.get(before..).is_some_and(|t| red(t) > 100));
+    assert!(!view.text().get(before..).unwrap_or_default().contains("open the file again"));
+    view.press("q");
+    assert!(view.finish().success());
+}
+
+/// With `autosave-to = false`, `A` allows for this run only, and says it is not saved.
 #[cfg(all(feature = "convert", feature = "svg"))]
 #[test]
 fn allow_converter_without_an_autosave_file_holds_for_the_run() {
@@ -6924,7 +6962,7 @@ fn allow_converter_without_an_autosave_file_holds_for_the_run() {
     let mut view = Session::start_command(terminal, &format!("exec '{BIN}' '{}' --pager", graph.display()), 80, 40);
     assert_eq!(last_corner(&view, 1), [255; 3]);
     view.press("A");
-    view.wait_until("said", |t| t.contains("Graphviz allowed for this run only"));
+    view.wait_until("said", |t| t.contains("Graphviz allowed, not saved"));
     assert_eq!(last_corner(&view, 2), [255, 0, 0]);
     view.press("q");
     assert!(view.finish().success());
@@ -6971,7 +7009,7 @@ fn allow_converter_a_block_stays_code_until_a() {
     let md = crate::view::tmp("allow-converter-block", "a.md");
     std::fs::write(&md, format!("# A graph\n\n```dot\n{}\n```\n", filled("red"))).unwrap();
     let mut view = Session::start_command(terminal, &format!("exec '{BIN}' '{}' --pager", md.display()), 80, 40);
-    view.wait_until("said", |t| t.contains("Graphviz shown as code: A allows it"));
+    view.wait_until("said", |t| t.contains("Graphviz not run: A allows it"));
     let red = |text: &str| pages_sent(text).last().map_or(0, |page| page.pixels().filter(|pixel| pixel.0 == [255, 0, 0]).count());
     assert_eq!(red(&view.text()), 0, "code");
     let before = transmitted(&view.text());

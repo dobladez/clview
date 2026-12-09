@@ -90,7 +90,9 @@ fn main() -> ExitCode {
         Ok(()) => ExitCode::SUCCESS,
         Err(CliError::Stdout(e)) if e.kind() == std::io::ErrorKind::BrokenPipe => ExitCode::SUCCESS,
         Err(e) => {
-            let _ = writeln!(std::io::stderr().lock(), "{NAME}: {e}");
+            // Made printable here too, whatever path it came by: `--run-capped` names the program
+            // that it couldn't run, which the reader's config names.
+            let _ = writeln!(std::io::stderr().lock(), "{NAME}: {}", view::printable(&e.to_string()));
             ExitCode::FAILURE
         }
     }

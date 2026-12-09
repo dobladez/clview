@@ -416,6 +416,43 @@ fn convert_fence_what_a_converter_wrote_runs_no_converter() {
     }
 }
 
+/// A program that `--run-capped` can't run is named on stderr made printable: an ESC in its name
+/// never reaches the terminal.
+#[test]
+fn convert_run_capped_names_a_program_it_cant_run_printable() {
+    let out = crate::bin::clv().args(["--run-capped", "/no/such/\u{1b}]0;owned\u{7}program"]).output().unwrap();
+    assert!(!out.status.success());
+    let said = text(&out.stderr);
+    assert!(said.contains("program") && !said.contains('\u{1b}') && !said.contains('\u{7}'), "{said:?}");
+}
+
+/// An epub that a converter wrote runs no converter for what is in it, by itself: a picture whose
+/// path a converter's extension ends, read from the book, and a block in a converter's language. The
+/// book shows, and only its own converter runs.
+#[cfg(all(feature = "word", feature = "epub"))]
+#[test]
+fn convert_an_epub_a_converter_wrote_runs_no_converter_for_its_pictures() {
+    use crate::epub::{Mimetype, book_of, zipped};
+    let chapter = "<h1>Made</h1><p><img src=\"../Images/p.sketch\" alt=\"p\"/></p><pre><code class=\"language-sketch\">again</code></pre>".to_owned();
+    let book = zipped(&book_of(&[chapter], &[("OEBPS/Images/p.sketch", drawing("red").into_bytes())]), Mimetype::Stored);
+    let made = written("convert-epub-made", "made.epub", book);
+    let (book_runs, sketch_runs) = (made.with_file_name("book-runs"), made.with_file_name("sketch-runs"));
+    let _ = std::fs::remove_file(&book_runs);
+    let _ = std::fs::remove_file(&sketch_runs);
+    let config = format!(
+        "[convert.Book]\nextensions = [\"book\"]\nrun = [\"sh\", \"-c\", \"echo run >> '{}'; cat '{}'\"]\n[convert.Sketch]\nextensions = [\"sketch\"]\nfences = [\"sketch\"]\nrun = [\"sh\", \"-c\", \"echo run >> '{}'; cat\"]\n",
+        book_runs.display(),
+        made.display(),
+        sketch_runs.display()
+    );
+    let file = written("convert-epub-made", "a.book", "anything");
+    let out = shown(&home("convert-epub-made", &config), &file, &[]);
+    assert!(out.status.success(), "{}", text(&out.stderr));
+    assert!(!images(&out.stdout).is_empty(), "the book's page");
+    assert_eq!(std::fs::read_to_string(&book_runs).unwrap().lines().count(), 1, "the book's converter, once");
+    assert_eq!(std::fs::read_to_string(&sketch_runs).unwrap_or_default(), "", "no converter for what is in it");
+}
+
 /// A block is converted by the converter that lists its language, even where another one, first
 /// in the config, has the same extension: a ` ```blue ` block is blue, never what ` ```red `'s
 /// converter makes of it.

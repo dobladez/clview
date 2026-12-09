@@ -83,13 +83,14 @@ impl<'a> From<Option<&'a Path>> for Where<'a> {
 }
 
 impl<'a> Where<'a> {
-    /// What the picture a document names `name` ([`local`]) is drawn from; `None` for a name that
-    /// leads nowhere a picture is read from: above the top of the file holding the document.
-    fn origin(self, name: &str) -> Option<Origin> {
+    /// What the picture a document names `name` ([`local`]) is drawn from, by a backend that runs a
+    /// program only where `programs`; `None` for a name that leads nowhere a picture is read from:
+    /// above the top of the file holding the document.
+    fn origin(self, name: &str, programs: bool) -> Option<Origin> {
         match self {
             Self::Nowhere => None,
-            Self::Directory(directory) => Some(Origin::Path(directory.join(name).to_str()?.to_owned())),
-            Self::Holder((near, document)) => Some(Origin::Near { near: near.clone(), path: from_the_top(document, name)? }),
+            Self::Directory(directory) => Some(Origin::Path { path: directory.join(name).to_str()?.to_owned(), programs }),
+            Self::Holder((near, document)) => Some(Origin::Near { near: near.clone(), path: from_the_top(document, name)?, programs }),
         }
     }
 }
@@ -132,7 +133,8 @@ pub(super) struct Pictures<'a> {
     undrawn: Cell<usize>,
     /// Whether no fenced block is drawn: each stays the code it is ([`Pictures::blocks_as_code`]).
     as_code: bool,
-    /// Whether a backend that runs a program may draw a block ([`Pictures::running_no_program`]).
+    /// Whether a backend that runs a program may draw a block or a picture
+    /// ([`Pictures::running_no_program`]).
     programs: bool,
     /// How many blocks a backend lists are shown as code, each with a marker of its own
     /// ([`Pictures::coded`]).
@@ -176,7 +178,8 @@ impl<'a> Pictures<'a> {
     }
 
     /// These pictures, for a document a program made: no backend that runs a program draws a block
-    /// ([`Backend::runs_programs`]), which might make the document again.
+    /// or a picture ([`Backend::runs_programs`]), which might make the document again, whatever
+    /// reads the picture: the directory, or the file that holds the document.
     pub(super) fn running_no_program(self) -> Self {
         Self { programs: false, ..self }
     }
@@ -255,7 +258,7 @@ impl<'a> Pictures<'a> {
         if let Some(known) = self.seen.borrow().get(&name) {
             return known.clone();
         }
-        let promised = || self.promised(self.beside.origin(&name)?, fit);
+        let promised = || self.promised(self.beside.origin(&name, self.programs)?, fit);
         let stand_in = (self.asked() < MAX_PICTURES).then(promised).flatten();
         if stand_in.is_none() {
             self.left_out.set(self.left_out.get().saturating_add(1));
@@ -311,11 +314,12 @@ fn afresh() -> u64 {
 /// What a picture is drawn from.
 #[derive(Clone)]
 enum Origin {
-    /// A file near the document, by its path.
-    Path(String),
+    /// A file near the document, by its path. Drawn by a backend that runs a program only where
+    /// `programs` ([`Pictures::running_no_program`]), as are those beside it.
+    Path { path: String, programs: bool },
     /// A file beside the document in the file that holds them both: its path from that file's top,
     /// and how it is read from there.
-    Near { near: Near, path: String },
+    Near { near: Near, path: String, programs: bool },
     /// A fenced block of the document: its text, for the backend that lists its language to open
     /// under `name`, told its `language` ([`Input::fenced_in`]).
     Block { backend: &'static dyn Backend, name: String, language: String, text: Arc<Vec<u8>> },
@@ -325,8 +329,8 @@ impl Origin {
     /// The picture opened, by the backend that draws it.
     fn opened(&self) -> Result<Box<dyn Source>, String> {
         let (backend, name, language, text) = match self {
-            Self::Path(path) => return opened(path),
-            Self::Near { near, path } => return drawn_by(near(path)?),
+            Self::Path { path, programs } => return opened(path, *programs),
+            Self::Near { near, path, programs } => return drawn_by(near(path)?, *programs),
             Self::Block { backend, name, language, text } => (backend, name, language, text),
         };
         let head = text.get(..HEAD as usize).unwrap_or(text.as_slice()).to_vec();
@@ -620,16 +624,18 @@ fn on_white(rgba: &[u8]) -> Vec<u8> {
 
 /// The picture at `path` opened, by the first backend whose files may be pictures. Only a regular
 /// file: a pipe or a device would never end, and a directory is no picture.
-fn opened(path: &str) -> Result<Box<dyn Source>, String> {
+fn opened(path: &str, programs: bool) -> Result<Box<dyn Source>, String> {
     if !std::fs::metadata(path).map_err(|e| e.to_string())?.is_file() {
         return Err("not a file".into());
     }
-    drawn_by(Input::open(path)?)
+    drawn_by(Input::open(path)?, programs)
 }
 
-/// The picture `input` opened, by the first backend whose files may be pictures.
-fn drawn_by(input: Input) -> Result<Box<dyn Source>, String> {
-    let backends: Vec<&dyn Backend> = BACKENDS.iter().copied().filter(|backend| backend.draws_pictures()).collect();
+/// The picture `input` opened, by the first backend whose files may be pictures; one that runs a
+/// program only where `programs`.
+fn drawn_by(input: Input, programs: bool) -> Result<Box<dyn Source>, String> {
+    let may = |backend: &&dyn Backend| backend.draws_pictures() && (programs || !backend.runs_programs());
+    let backends: Vec<&dyn Backend> = BACKENDS.iter().copied().filter(may).collect();
     let (backend, input) = shown_by(input, &backends).ok_or("not a picture this build shows")?;
     match backend.open(input, &Parsed::default())? {
         Opened::Pages(source) => Ok(source),
@@ -852,7 +858,13 @@ mod tests {
             let stand_in = Arc::new(key.as_bytes().to_vec());
             (
                 key.to_string(),
-                Promise { origin: Origin::Path(path.to_str().unwrap().to_owned()), scale: 1.0, shown: (1.0, 1.0), stand_in, dark_form: false },
+                Promise {
+                    origin: Origin::Path { path: path.to_str().unwrap().to_owned(), programs: true },
+                    scale: 1.0,
+                    shown: (1.0, 1.0),
+                    stand_in,
+                    dark_form: false,
+                },
             )
         };
         Promised {

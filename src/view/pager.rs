@@ -589,8 +589,10 @@ struct Nav {
     /// Where what is shown lists its contents, if it says ([`Source::contents`]): where the
     /// `contents` command goes, offered only with one.
     contents: Option<Landmark>,
-    /// What the status line said when the last key came, which that key cleared: what `A` goes by
-    /// for a refusal ([`Pager::allow`]).
+    /// The message the status line was last drawn with, until a key comes ([`Nav::painted`]).
+    drawn: std::cell::RefCell<Option<String>>,
+    /// The message drawn on the status line when the last key came: what `A` goes by for a
+    /// refusal ([`Pager::allow`]). None where a key came after it, or it was set and not yet drawn.
     was: Option<String>,
     /// Whether something here asks the reader to allow it ([`Source::consent`], [`Opener::refused`]):
     /// `?` lists `allow-converter` only then.
@@ -1098,6 +1100,7 @@ impl Nav {
             message: None,
             notice: None,
             contents: None,
+            drawn: std::cell::RefCell::default(),
             was: None,
             asks: false,
             hint: true,
@@ -1250,7 +1253,8 @@ impl Nav {
     }
 
     fn key(&mut self, key: Key) -> Step {
-        self.was = self.message.take();
+        self.message = None;
+        self.was = self.drawn.take();
         self.notice = None;
         self.hint = false;
         if let Some(search) = self.search.as_mut() {
@@ -2014,7 +2018,9 @@ impl Nav {
 
     /// The status line as the terminal gets it, its colours with it: in reverse video, and the
     /// warning that the file changed on disk, if there is one, black on yellow.
+    /// The message it holds is taken as drawn ([`Nav::drawn`]).
     fn painted(&self, name: &str, cols: u16, rendering: bool) -> Vec<u8> {
+        self.drawn.replace(self.message.clone());
         let (line, warning) = self.status_warned(name, cols, rendering);
         let byte = |at: usize| line.char_indices().nth(at).map_or(line.len(), |(byte, _)| byte);
         let mut out = b"\x1b[7m".to_vec();
@@ -2378,6 +2384,9 @@ struct Level {
     directories: Watched,
     /// For a list, how it was made, to make it again (`r`, [`Pager::reload`]).
     recipe: Option<Recipe>,
+    /// For a file opened from a list's tile that was opened later, that tile's file: how a file
+    /// held in another is opened again ([`Pager::reopen`]).
+    later: Option<Rc<Later>>,
 }
 
 impl Level {
@@ -2417,6 +2426,7 @@ impl Level {
             depth: 0,
             directories,
             recipe,
+            later: None,
         }
     }
 
@@ -2539,7 +2549,7 @@ struct Pager<'a> {
     /// and the file's stamp taken before the job read it.
     reloading: Option<(u64, Handle, Option<Stamp>)>,
     /// The refusal the status line said last ([`Pager::refused_on`]), as it said it: what `A`
-    /// allows while that is on screen.
+    /// allows while that is drawn on screen ([`Nav::was`]).
     prompt: Option<(String, Consent)>,
     /// When the file on screen was last looked at on disk ([`Pager::watch_disk`]).
     disk_seen: Option<Instant>,
@@ -3491,12 +3501,13 @@ impl Pager<'_> {
             let said = format!("opening {}…", going.name);
             return self.say(said).map(|()| false);
         };
-        let Some(GoingInto { name, on_disk, .. }) = self.going_into.take() else { return Ok(false) };
+        let Some(GoingInto { name, on_disk, later }) = self.going_into.take() else { return Ok(false) };
         match outcome {
             Ok(source) => {
                 self.level.nav.message = None;
                 let shown = Shown::file(Pages::all(source, name, on_disk));
-                let level = Level::new(self.levels, shown, Zoom::Auto, true, self.settings.clone(), self.room);
+                let mut level = Level::new(self.levels, shown, Zoom::Auto, true, self.settings.clone(), self.room);
+                level.later = Some(later);
                 self.enter(level);
                 self.arrive();
             }
@@ -3641,7 +3652,11 @@ impl Pager<'_> {
                 Item::Container { .. } => {}
                 Item::File(pages) => return self.go_into_file(at, Shown::file(Pages { name, ..pages }), &skipped, end),
                 Item::Later { later, on_disk, .. } => match later.outcome() {
-                    Some(Ok(source)) => return self.go_into_file(at, Shown::file(Pages::all(source, name, on_disk)), &skipped, end),
+                    Some(Ok(source)) => {
+                        self.go_into_file(at, Shown::file(Pages::all(source, name, on_disk)), &skipped, end)?;
+                        self.level.later = Some(later);
+                        return Ok(());
+                    }
                     Some(Err(why)) => skipped.add(name, why),
                     None => {
                         let said = format!("opening {name}…");
@@ -3689,9 +3704,12 @@ impl Pager<'_> {
             }
             return self.say(said).map(|()| false);
         };
-        let Some(ToFile { to, index, name, on_disk, mut skipped, .. }) = self.to_file.take() else { return Ok(false) };
+        let Some(ToFile { to, index, name, later, on_disk, mut skipped }) = self.to_file.take() else { return Ok(false) };
         match outcome {
-            Ok(source) => self.go_into_file(index, Shown::file(Pages::all(source, name, on_disk)), &skipped, to.end)?,
+            Ok(source) => {
+                self.go_into_file(index, Shown::file(Pages::all(source, name, on_disk)), &skipped, to.end)?;
+                self.level.later = Some(later);
+            }
             Err(why) => {
                 skipped.add(name, why);
                 self.go_to_file_from(to, index, skipped, opener)?;
@@ -4221,7 +4239,7 @@ impl Pager<'_> {
         let name = printable(&consent.name);
         self.level.nav.message = Some(match self.settings.saves.get() {
             true => format!("{name} allowed"),
-            false => format!("{name} allowed for this run only"),
+            false => format!("{name} allowed, not saved"),
         });
         match self.level.nav.list {
             true => self.asked_again(opener),
@@ -4256,6 +4274,12 @@ impl Pager<'_> {
                 self.reloading = Some((self.level.id, self.openers.run(job), None));
                 return;
             }
+            // Or from the list's tile it was opened from: a document's block refused.
+            if let Some(later) = &self.level.later {
+                let job = later.again(self.room_for());
+                self.reloading = Some((self.level.id, self.openers.run(job), None));
+                return;
+            }
             let said = self.level.nav.message.take().unwrap_or_default();
             self.level.nav.message = Some(format!("{said}: open the file again to see it"));
             return;
@@ -4278,12 +4302,13 @@ impl Pager<'_> {
     }
 
     /// `consent`'s refusal said on the status line, with the key that allows it: what `A` allows
-    /// while it is there.
+    /// once it is drawn there.
     fn say_refused(&mut self, consent: Consent) {
         self.level.nav.asks = true;
         let key = self.level.nav.keymap().first(Command::Allow);
         let allows = if key.is_empty() { String::new() } else { format!(": {key} allows it") };
-        let said = format!("{} shown as code{allows}", printable(&consent.name));
+        // Its name first, which a narrow status line keeps.
+        let said = format!("{} not run{allows}", printable(&consent.name));
         self.level.nav.message = Some(said.clone());
         self.prompt = Some((said, consent));
     }
@@ -4369,6 +4394,8 @@ impl Pager<'_> {
         let mut level = Level::new(self.levels, shown, self.level.nav.zoom, self.level.nav.nested, self.settings.clone(), self.room);
         self.levels = self.levels.wrapping_add(1);
         level.nav.in_list = self.level.nav.in_list;
+        // The same file, opened again from where it was.
+        level.later.clone_from(&self.level.later);
         let last = level.nav.pages.len().saturating_sub(1);
         match place {
             // Gone into from its end, and no key since: its last screen, at the bottom, whatever the

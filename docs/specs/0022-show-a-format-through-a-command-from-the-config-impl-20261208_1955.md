@@ -265,3 +265,44 @@ Twelve findings, fixed in one commit. Codex's thirteenth, the fallback of `execv
   - 10: `those_waiting_on_a_conversion_find_it_kept`, 219 to 230 runs for 200, three times;
   - 11: `convert_fence_a_block_goes_to_the_converter_of_its_language`, red for blue;
   - 12: `the_viewer_names_no_backend`.
+
+## Codex review, round 2
+
+Nine findings on `206c2ea`, which the lead checked. Eight are fixed in one commit. Item 3 waits on
+the lead: it needs a choice of design.
+
+- **1. Pictures by path in made output.** `Origin::Path` and `Origin::Near` carry `programs`, and
+  `drawn_by` leaves out the backends that run programs where it is false. An epub that a
+  converter wrote keeps a `Near`, so its pictures were opened through every backend.
+- **2. `A` and what was drawn.** `Nav::painted` records the message it draws, and a key takes the
+  record. `A` goes by that, so two `A`s in one read allow nothing. The prompt is now
+  `Graphviz not run: A allows it` (29 characters), and an allow without the autosave file says
+  `Graphviz allowed, not saved` (27). Both keep the name first and fit 80 columns, and the tests
+  run at 80 again.
+- **3. Ctrl-C before raw mode.** Open: asked of the lead, with two designs that need no crate and
+  no `unsafe`.
+- **4. Registered as made.** `Group::spawned` starts a command and `Private::listed_in` makes a
+  directory under `ACTIVE`'s lock, and both are refused once `stopped` is set.
+- **5. The kill's order.** `kill` signals the process by its id first, then its group.
+- **6. The cache's guard.** `Running` is disarmed once `made` publishes the result, so its drop only
+  wakes the waiters.
+- **7. A held document's block.** `Later::again` opens a tile's file again from its `Reopen`. The
+  level keeps the `Later` it was opened from (`Level::later`), through a relayout too, and
+  `Pager::reopen` uses it.
+- **8. `--run-capped`'s errors.** `main` makes every error printable, whatever path it came by.
+- **9. Unicode extensions.** Extensions and fences are ASCII alone, as every backend's names are
+  matched. That was simpler than to fold Unicode's case on both sides.
+- **Seen failing**, each fix reverted and copied back (`cmp`):
+  - 1: `convert_an_epub_a_converter_wrote_runs_no_converter_for_its_pictures`, the Sketch
+    converter run once for the picture; with the epub's mark reverted, twice;
+  - 2: `allow_converter_a_allows_what_the_status_line_names`, `AA` allowed before a prompt was
+    drawn;
+  - 4: `once_stopped_nothing_is_started_or_made`, a directory made and a command started after
+    `stop_all`, each check reverted alone;
+  - 6: `a_conversion_too_large_to_keep_still_runs_once_at_a_time`, two runs at once, in three tries
+    out of three;
+  - 7: `allow_converter_a_draws_a_block_of_a_document_held_in_a_zip`, the block left as code;
+  - 8: `convert_run_capped_names_a_program_it_cant_run_printable`, ESC and BEL on stderr;
+  - 9: `a_converters_table_is_read_and_its_mistakes_said_with_their_lines`, `é.gz` taken.
+- **No test for 5.** The race is between a cancel and the trampoline's `setsid`, which no test can
+  hold still without a hook in the trampoline.

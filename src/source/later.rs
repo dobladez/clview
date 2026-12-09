@@ -310,6 +310,21 @@ impl Later {
     /// Its pages, or why it can't be shown, if it has been opened. Otherwise `None`, and it opens
     /// next: a reader waiting for it asks again and again, so however little of it is on screen, it
     /// stays wanted.
+    /// Its file opened again, laid out for `room`, as `r` opens a file on disk: what the viewer
+    /// opens a file held in another by, since it has no path to be opened by. For a picture of a
+    /// document allowed since it was opened ([`super::Consent`]).
+    pub(crate) fn again(&self, room: Room) -> Job {
+        let slot = self.0.slot.clone();
+        Box::new(move || {
+            let open = || match slot.backend.open_at(slot.file.input()?, &slot.options.parsed(), room)? {
+                Opened::Pages(source) if source.pages() == 0 => Err("no pages to show".into()),
+                Opened::Pages(source) => Ok(source),
+                Opened::Files(_) => Err("it holds files now, so it is no longer shown as pages".into()),
+            };
+            std::panic::catch_unwind(std::panic::AssertUnwindSafe(open)).unwrap_or_else(|_| Err("it couldn't be opened again".into()))
+        })
+    }
+
     pub(crate) fn outcome(&self) -> Option<Result<Rc<dyn Source>, String>> {
         let inner = &*self.0;
         let known = inner.known().cloned();
