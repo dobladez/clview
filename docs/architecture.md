@@ -386,6 +386,13 @@ whether it is approved now. The viewer names nothing that it approves: the `appr
 calls `allow`, puts the option's value in the autosave file, and opens the file again
 ([External tools](#external-tools-convertrs)).
 
+A source may name its pages too: `Source::label`, `None` by default, which a presentation's steps
+give (`slide 7, step 2 of 3`). The pager asks it of each page once, when it makes a level
+(`labels_of`). It keeps each label made printable and cut to 40 characters (`MAX_LABEL`) in
+`Nav::labels`, and keeps none when no page has one. `Nav::place` writes the label after the page,
+`page 12/40 · slide 7, step 2 of 3`, but not with more than one page on screen. The place is as wide
+on every page as on the page with the longest label, so the right side of the status line stays put.
+
 ## Backends
 
 A `Backend` opens sources. `source::BACKENDS` lists this build's, and a file goes to the one that
@@ -963,9 +970,11 @@ through its command) and that a key means one setting
   says a presentation comes, before its bytes are read (`Session::coming`). It answers the slides, their
   size in points as `f64`, and deckcraft's warnings on reading them (`OPENED`, `Summary`), and
   holds the presentation. The viewer counts a slide's pixels from that `f64` size, as the worker
-  does, and narrows it only for `Source::size`. A page is a `DRAW`: the slide and the scale, answered with its pixels
-  (`DRAWN`) and its warnings (`slide_warnings`): the slide hidden, and the clicks of its
-  animations, the steps of deckcraft-anim's timeline that don't start by themselves. A render that
+  does, and narrows it only for `Source::size`. A page is a `DRAW`: the slide, the scale and the
+  step (`AT_REST` for none), answered with its pixels (`DRAWN`), the clicks of its animations as
+  the show runs them (`clicks`: the steps of deckcraft-anim's timeline that don't start by
+  themselves, none in a show set to run without animation), and its warnings (`slide_warnings`):
+  the slide hidden. The viewer words the clicks (`clicked`, in `paged`), as the layout has them. A render that
   panics gives a white image and counts the panic (`deckcraft_render::panics_caught`), so the
   worker reads the count around each render, and answers a failed page for both (`panicked`).
   The warnings of the read come first among page 0's (`Deck::drawn`). One `Service` serves every presentation in turn, behind a lock, as Mermaid's does: one
@@ -985,6 +994,56 @@ through its command) and that a key means one setting
   number of its own. The pool is `threads.rs` with one thread, since the worker draws one slide
   at a time. A search asks the same worker for a slide's text and a match's rectangles
   ([A presentation's text](#a-presentations-text-deckcraftrs)).
+
+  **Steps as pages** (`steps-as-pages`, a relayout setting of the pptx group alone). A `Table` says
+  which slide and step each page is: `Table::Rest`, a slide a page; or `Table::Steps`, made from
+  the clicks of each slide (`Table::stepped`). The worker counts them for `STEPS_OF`, every slide's
+  timeline whatever the show is set to (`timeline_clicks`). The `Deck` asks once and keeps the answer
+  (`Deck::steps`). A slide of N clicks is N+1 pages, until a slide's clicks don't fit in what is
+  left of `MAX_STEP_PAGES` (10,000): from that slide on, each is a page at rest (`Stepped::cut`).
+  For a page at step k, the worker plays the main steps before the timeline's (k+1)th step that
+  waits for a click, all of them past the last (`played`). It draws each shape in the state the
+  timeline gives it (`shape_state`, its own map of deckcraft's editor's, passed as
+  `RenderOpts::state`), and keeps the last slide's timeline (`Held::timeline`). `Slides::label`
+  names a page by `Table::label`. `Slides::anchor` packs the slide and the step in 16 bits each
+  (`u16::MAX` at rest) and how far down the page as an `f32`'s bits, so `Slides::find` lands on the
+  same slide: at rest, on its last step. A turn (`Slides::relayout`) keeps the `Deck` in its `Arc`:
+  its key, its `Summary`, its `now`, its kills and its steps. It never reads the file itself, and asks
+  the worker only for the steps, once: a worker that lost the presentation gets it again through
+  `Service::ask`. A list's tile is opened at rest (`Deckcraft::open_tile`, `Source::tile`), and laid out
+  at the settings when gone into. Its anchor is its slide's first step, so the presentation gone into
+  starts on its first page, as one opened by itself does. A page at a step searches and links what it draws
+  ([A presentation's text](#a-presentations-text-deckcraftrs)).
+
+  **Notes beside the slides** (`show-notes`, a relayout setting of both groups, `At::notes`). No call
+  of deckcraft's renderer draws a slide's notes, so the worker makes a presentation of them
+  (`notes_of`), once, from a copy of the one held: its slides as wide as half a slide and as tall,
+  each white, without its master's or its layout's shapes, holding two text boxes: the slide's notes,
+  from the column's top, and over them the column's title (`TITLE`, `titled`), 8 points, gray,
+  aligned right, on one line, at the top right, on a white fill four fifths opaque, its box as wide
+  as its line (`titled_width`, measured once with `deckcraft_text::layout`) and its padding. The
+  title is the last text placed, so the overflow check and a search of the notes (`Held::noted`,
+  its `Drawn` taken out) leave it out.
+  Its colours map the theme's dark text onto its light paper, whatever the master maps. A page is
+  then two requests (`noted`): the slide's `DRAW`, and the notes' `NOTES_DRAW`, answered with the
+  column's pixels and whether a line of the notes goes past its bottom (`NOTED`). The viewer joins
+  the two, row by row, with a gap between them, a 400th of the slide's width (`GAP`), of clear pixels:
+  every way a page reaches the terminal keeps its alpha (a PNG is RGBA once a pixel is translucent,
+  `f=32` is straight RGBA, tmux passes it on, text cells leave a box that is mostly clear as the
+  terminal's colour, and a search's tint leaves a clear pixel alone), so the terminal's own colour
+  shows there, as between pages. Notes that fail leave the column white, and the page says why, so
+  they cost the column and not the slide. Both sides check the whole page, the slide's width in
+  pixels, the gap's and the column's, each as deckcraft rounds it, against `MAX_PIXELS` and
+  `MAX_SIDE` before they draw (`page_size`). `Source::size` is the slide's size, wider by the gap
+  and the column (`noted_width`). A search reads two chunks a page, the slide's text then its notes'
+  (`NOTES_TEXT`), and a match in the notes is moved right by the slide's width and the gap
+  (`NOTES_RECTS`, `Deck::notes_rects`). The notes have no links. Notes that failed
+  to draw are kept by the `Deck` (`Deck::unnoted`) until they draw, and a search of their page says
+  they weren't read. A known limit: a search reads ahead of the drawing, so notes searched before
+  their drawing fails, or marked unread and drawn later at another scale, can disagree with the
+  page; only notes whose text lays out but whose drawing runs out of room do. The notes' text box is
+  anchored at its top, upright, straight and wrapped, its insets no less than nothing, whatever the
+  notes say, so notes taller than the column are cut at its bottom and said.
 - **An image** opens by its header alone and decodes on its renderer's or pool's first render (on a
   render thread, so the keys work while a large photo decodes), which keeps the pixels for its
   renders at other sizes and lets them go with it; a picture on disk is read again to decode, one
@@ -1193,7 +1252,9 @@ change in the terminal, which changes it by more and the columns with it, does.
   `fit::max_per_row` of the room, unless `--pages` picks the pages or a `--width` of a number disagrees,
   which wins with a warning once the file is known to reflow; a list's preview room has none. The
   pager keeps its `room` at `auto` and adds the reader's count where it lays out and asks bounds
-  (`Pager::room_for`, from `Nav::columns_in`: the count asked, on a document that `Nav::reflows`, as
+  (`Pager::room_for`, from `Nav::columns_in`: the count asked, on a document that `Nav::reflows`: one
+  with a relayout setting whose layout says a room, `Source::laid_at`, so not a presentation, which
+  its steps lay out again the same in any room and the pager zooms as any page; as
   far as that room takes it, `fit::max_per_row` of its columns), so a count is laid out for at once,
   while `Hold` still waits for a change of size: a window that changes how many to a row it takes
   changes the count laid out in only with the room, once it has held, and in the new room. A level
@@ -1508,7 +1569,7 @@ others or in a container, becomes an `Item::Later`, closed, with `source::Later`
 ([ADR-0019](adr/0019-a-list-opens-its-files-when-their-tiles-are-wanted.md)). `Input::later` says how to
 come back to it, by its path or its `Again`; a pipe can't be come back to, nor anything named in `/dev`
 (redirected, `/dev/stdin` is a regular file, but on macOS opening it again goes on from where it was
-read to), so those open as they are reached. A
+read to), so those open as they are reached, for their tile all the same (`Backend::open_tile`). A
 file named alone never defers, as it is shown at once. So what the list knows from the start is its
 tiles' number and names, each file's backend (for `takes_all`), and the settings each has.
 
@@ -2315,6 +2376,33 @@ killed on a slide's text costs that chunk, said in the words of `said`'s `For::R
 against the presentation as a render's does. The worker places 810 KB of text in mixed scripts in
 11 s, from a file of 26 KB that it reads in 3 ms, so the CPU cap is what bounds a slide's text.
 
+With steps as pages, a chunk is a page, and `TEXT`, `RECTS` and `LINKS` take the page's step
+(`AT_REST` for none). The slide is placed once, and `Laid` keeps it at the step asked last. A
+`PlacedText` names no shape, so the worker pairs each with its shape by a walk of its own
+(`walked`): `place_slide_with`'s order and conditions, the master's shapes but placeholders, then
+the layout's, then the slide's, depth first, no hidden shape, none past 32 groups deep, a table's
+cells with text one each, no text of a chart or of ink, and no empty text. `paired` checks the walk
+against the placement: as many texts, and each with as many paragraphs. When they don't agree, the
+slide's pages at a step answer no text and no links, and say why. The page at rest is as before.
+At a step (`at_step`), the master's and the layout's texts and actions are as placed: the renderer
+draws them without states (`backdrop`), since their ids may be the slide's shapes'. A slide's text
+is drawn only where its shape and every group above it are visible and not fully transparent, as
+the renderer's `shape_at` asks each. Its paragraphs that a build hasn't shown are left out, and the
+rest moved by their own offset in the text's space, a WordArt box too. Its shape's state moves it as
+the renderer moves a shape: the offset in the parent's space, the scale and the turn around the
+shape's centre (`moved`, from the shape's place in its parent, `Owner`). A group's state moves
+nothing in it, as at the pin. A text box in a group that the step scales is laid out again at its
+size on the slide, its type in points, as the renderer sets it (`relaid`: `text_space` and
+`text_transform` written as coefficients, deckcraft's `shape_geometry` and `deckcraft_text::layout`
+over the placed body, whose fields already hold what they show); a table's cell is left as placed.
+A known limit: such a text with a PowerPoint 3-D rotation (`camera_turn`) is laid out again without
+that turn, so its lines may break otherwise than drawn.
+`paired` checks the count of shapes' actions too, and pairs them with their shapes in their order,
+not by id; at a step an action is its shape's own box as the step places it (`Acted`). Each `Drawn`
+holds the moved transform, and the lines laid out again if any, so `text_of`, `boxes` and
+`links_of` read, tint and link what the page draws.
+`the_texts_of_a_slide_are_paired_with_their_shapes` checks the walk at the pin.
+
 ## Following a file's links (`hints.rs`, `link.rs`, `pager.rs`)
 
 `f` in a file's pages labels the links on screen, and a label typed follows its link
@@ -2525,7 +2613,9 @@ that isn't a number. It checks the sides before the cut, since `f64::max` makes 
 link leads is decided in the worker (`leads`), since only it holds the slides' ids: a slide, or
 the next, the previous, the first and the last, to a `Place` at its top. A URL is a `Web` where it
 starts with a scheme, and else a `File`, its path and its name percent-decoded (`addressed`). The
-show's own actions, a program and media are an `Other`, in the words the reader sees. The answer
+show's own actions, a program and media are an `Other`, in the words the reader sees. With steps
+as pages, a page's links are those drawn at its step, and a link to a slide leads to its first page
+(`page_links`, `Table::find`). The answer
 (`LINKED`, `put_links`) is read back by `Cursor::link`, which refuses a link with no rectangle, a
 rectangle that isn't a number, or a string past the contract's limits. `Ask::Name` is answered
 with no place, since deckcraft names no place within a slide.

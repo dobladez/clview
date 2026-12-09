@@ -229,10 +229,11 @@ fn columns(zoom: Zoom) -> Option<u16> {
 }
 
 /// Whether `source` is laid out for the room it is shown in: it has one of `settings` that lays it out
-/// again ([`crate::source::Effect::Relayout`]).
+/// again ([`crate::source::Effect::Relayout`]), and says it was laid out for a room
+/// ([`Source::laid_at`]), which a presentation's steps aren't.
 fn reflows(settings: &[&'static Setting], source: &dyn Source) -> bool {
     let has = source.settings();
-    settings.iter().any(|setting| setting.effect == crate::source::Effect::Relayout && has.contains(&setting.name))
+    settings.iter().any(|setting| setting.effect == crate::source::Effect::Relayout && has.contains(&setting.name)) && source.laid_at().1.is_some()
 }
 
 /// `area` as a room a document is laid out for: its cells, and the gap between two pages side by
@@ -2167,7 +2168,9 @@ impl<'o, 'a> Opener<'o, 'a> {
             None => input,
         };
         let options = if defer { self.options } else { self.alone };
-        let item = match backend.open_at(input, options, room)? {
+        // A list's tile is its first page, whatever the settings: opened whole when gone into.
+        let opened = if defer { backend.open_tile(input, options, room) } else { backend.open_at(input, options, room) };
+        let item = match opened? {
             Opened::Files(container) => Item::Container { name: format!("{name}/"), container },
             Opened::Pages(source) if source.pages() == 0 => return Err(format!("{path}: no pages to show")),
             Opened::Pages(source) => {

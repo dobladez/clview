@@ -613,12 +613,19 @@ struct Nav {
     settings: Rc<Settings>,
     /// The settings what is shown has, by name: a key of another says so, and changes nothing.
     has: Vec<&'static str>,
+    /// Whether what is shown is laid out once for any room, whatever its relayout settings (a
+    /// presentation's steps): its source says it was laid out for no room ([`Source::laid_at`]).
+    roomless: bool,
     /// Where a setting's values sit for the document shown in its room, by the setting's name, as
     /// the source says ([`Source::bounds`]): asked when the level is made.
     bounds: Vec<(&'static str, Bounds)>,
     /// A list's tiles' names, by tile, as a filter matches them ([`fold`]); none for a file's
     /// pages.
     names: Vec<String>,
+    /// The pages' names, by page, as the status line says them after the page ([`Source::label`]):
+    /// made printable and cut to [`MAX_LABEL`] characters; empty for a page without one, and none at
+    /// all for a source that names no page, or a list.
+    labels: Vec<String>,
     /// A list's filter by name (`/`), while it has one: `pages` are then the tiles that match.
     filter: Option<Filter>,
     /// Whether `pages` were picked by `--pages`: then no relayout, which would lay out other pages.
@@ -1112,8 +1119,10 @@ impl Nav {
             disk: Disk::Same,
             settings: Rc::default(),
             has: Vec::new(),
+            roomless: false,
             bounds: Vec::new(),
             names: Vec::new(),
+            labels: Vec::new(),
             filter: None,
             picked: false,
             laid: None,
@@ -1718,10 +1727,12 @@ impl Nav {
     }
 
     /// Whether what is shown is a document laid out for its room, by itself: one that has a relayout
-    /// setting, not in a list, and not pages picked by `--pages` (as laid out, never laid out again).
+    /// setting and says it is laid out for a room, not in a list, and not pages picked by `--pages` (as
+    /// laid out, never laid out again).
     fn reflows(&self) -> bool {
         !self.list
             && !self.picked
+            && !self.roomless
             && self.settings.declared.iter().any(|setting| setting.effect == Effect::Relayout && self.has.contains(&setting.name))
     }
 
@@ -2076,35 +2087,94 @@ impl Nav {
             let line = format!(" {}", cut(notice, width.saturating_sub(2)));
             return (printable(&line.chars().chain(std::iter::repeat(' ')).take(width).collect::<String>()), None, None);
         }
-        let (place, widest) = self.place();
         let zoom = if self.zoom == Zoom::Width { "width".to_owned() } else { format!("{} per row", self.per_row) };
         let slot = if rendering { '…' } else { ' ' };
         let laid = self.relaying.as_ref().map(|wanted| format!("{wanted}…")).or_else(|| self.laid.clone());
         let laid = laid.map(|laid| format!("{laid:<width$} · ", width = self.laid_width()));
-        let mut rights = Vec::new();
-        // The file's place in its list after the page's, dropped right after auto-reload.
-        let alone = format!("{place:<widest$}");
-        let filed = self.file_place().map(|file| format!("{alone} · {file}"));
-        let first = filed.as_deref().unwrap_or(&alone);
-        // Auto-reload on is said first of all, and dropped first.
-        if self.settings.auto_reload.get() {
-            let laid = laid.as_deref().unwrap_or_default();
-            rights.push(format!("{slot} {first} · {laid}{zoom:<ZOOM_WIDTH$} · {AUTO} · {HELP} "));
-        }
-        if let Some(filed) = &filed {
-            let laid = laid.as_deref().unwrap_or_default();
-            rights.push(format!("{slot} {filed} · {laid}{zoom:<ZOOM_WIDTH$} · {HELP} "));
-        }
-        if let Some(laid) = laid {
-            rights.push(format!("{slot} {alone} · {laid}{zoom:<ZOOM_WIDTH$} · {HELP} "));
-        }
-        rights.push(format!("{slot} {alone} · {zoom:<ZOOM_WIDTH$} · {HELP} "));
-        rights.push(format!("{slot} {alone} · {HELP} "));
-        rights.push(format!("{slot} {place} "));
-        let shortest = rights.last().cloned().unwrap_or_default();
-        let right = rights.iter().find(|r| chars(r) <= width).cloned().unwrap_or_else(|| shortest.chars().take(width).collect());
+        let forms = |(place, widest): (String, usize)| {
+            let mut rights = Vec::new();
+            // The file's place in its list after the page's, dropped right after auto-reload.
+            let alone = format!("{place:<widest$}");
+            let filed = self.file_place().map(|file| format!("{alone} · {file}"));
+            let first = filed.as_deref().unwrap_or(&alone);
+            // Auto-reload on is said first of all, and dropped first.
+            if self.settings.auto_reload.get() {
+                let laid = laid.as_deref().unwrap_or_default();
+                rights.push(format!("{slot} {first} · {laid}{zoom:<ZOOM_WIDTH$} · {AUTO} · {HELP} "));
+            }
+            if let Some(filed) = &filed {
+                let laid = laid.as_deref().unwrap_or_default();
+                rights.push(format!("{slot} {filed} · {laid}{zoom:<ZOOM_WIDTH$} · {HELP} "));
+            }
+            if let Some(laid) = &laid {
+                rights.push(format!("{slot} {alone} · {laid}{zoom:<ZOOM_WIDTH$} · {HELP} "));
+            }
+            rights.push(format!("{slot} {alone} · {zoom:<ZOOM_WIDTH$} · {HELP} "));
+            rights.push(format!("{slot} {alone} · {HELP} "));
+            rights.push(format!("{slot} {place} "));
+            rights
+        };
+        let labelled = forms(self.place());
+        // The page's name, the first to go where something else is to be said: a message, a
+        // search, the links' labels, a filter, a warning. It keeps half the line for them.
+        let unlabelled = if self.labels.is_empty() { Vec::new() } else { forms(self.place_with(false)) };
+        let saying = self.message.is_some() || self.search.is_some() || self.hints.is_some() || self.filter.is_some() || !self.warnings().is_empty();
+        let left = if saying && !unlabelled.is_empty() { width / 2 } else { 0 };
+        let shortest = unlabelled.last().or(labelled.last()).cloned().unwrap_or_default();
+        // A form that leaves the left side room to say all it says, but for the name, is taken
+        // before one that would cut it, without the name if need be: as the line is written below,
+        // the warning and two spaces, then what is said, and three spaces about the name.
+        let warnings = self.warnings();
+        let leaves_whole = |r: &&String| {
+            let room = width.saturating_sub(chars(r));
+            let warning = warnings.iter().find(|warning| chars(warning) <= room.saturating_sub(3));
+            let warned = warning.map_or(0, |warning| chars(warning).saturating_add(2));
+            (warnings.is_empty() || warning.is_some()) && chars(&self.said_in(name, room).0) <= room.saturating_sub(3).saturating_sub(warned)
+        };
+        let leaves = |r: &&String| chars(r).saturating_add(left) <= width;
+        let fits = |r: &&String| chars(r) <= width;
+        let right = labelled
+            .iter()
+            .filter(|_| saying && !unlabelled.is_empty())
+            .find(leaves_whole)
+            .or_else(|| unlabelled.iter().filter(|_| saying).find(leaves_whole))
+            .or_else(|| labelled.iter().find(leaves))
+            .or_else(|| unlabelled.iter().find(leaves))
+            .or_else(|| unlabelled.iter().find(fits))
+            .or_else(|| labelled.iter().find(fits))
+            .cloned()
+            .unwrap_or_else(|| shortest.chars().take(width).collect());
         let room = width.saturating_sub(chars(&right));
-        // Where the message starts in what the line says, while it is there.
+        let (said, at) = self.said_in(name, room);
+        // A space at the start; the message, then two spaces; and at least two spaces between the
+        // name and the message, or one after the name alone. The warning comes first, and is cut last.
+        let warning = self.warnings().into_iter().find(|warning| chars(warning) <= room.saturating_sub(3));
+        let warned = warning.as_ref().map_or(0, |warning| chars(warning).saturating_add(2));
+        let fits = room.saturating_sub(3).saturating_sub(warned);
+        let shown = at.zip(self.message.as_ref()).map(|(at, message)| shown_of(&said, fits, at, at.saturating_add(chars(message))));
+        let said = cut(&said, fits);
+        let said = match &warning {
+            Some(warning) if said.is_empty() => warning.clone(),
+            Some(warning) => format!("{warning}  {said}"),
+            None => said,
+        };
+        let tail = if said.is_empty() { String::new() } else { format!("{said}  ") };
+        let name = cut(name, room.saturating_sub(chars(&tail)).saturating_sub(if said.is_empty() { 2 } else { 3 }));
+        let gap = room.saturating_sub(1usize.saturating_add(chars(&name)).saturating_add(chars(&tail)));
+        let left: String = format!(" {name}{}{tail}", " ".repeat(gap)).chars().chain(std::iter::repeat(' ')).take(room).collect();
+        // The tail ends the left side, which it fits: the warning starts it.
+        let span = warning.map(|warning| {
+            let start = room.saturating_sub(chars(&tail));
+            (start, start.saturating_add(chars(&warning)))
+        });
+        (printable(&format!("{left}{right}")), span, shown)
+    }
+
+    /// What the left side of the status line says, its name aside, `room` characters wide: the
+    /// message or the keys' reminder, the links' labels, a filter, a search. As much as fits of it
+    /// is said ([`Nav::status_warned`]), after the warning. With it, where the message starts in
+    /// what is said, while it is there.
+    fn said_in(&self, name: &str, room: usize) -> (String, Option<usize>) {
         let mut at = self.message.as_ref().map(|_| 0usize);
         let said = match &self.message {
             Some(message) => message.clone(),
@@ -2164,28 +2234,7 @@ impl Nav {
             }
             None => said,
         };
-        // A space at the start; the message, then two spaces; and at least two spaces between the
-        // name and the message, or one after the name alone. The warning comes first, and is cut last.
-        let warning = self.warnings().into_iter().find(|warning| chars(warning) <= room.saturating_sub(3));
-        let warned = warning.as_ref().map_or(0, |warning| chars(warning).saturating_add(2));
-        let fits = room.saturating_sub(3).saturating_sub(warned);
-        let shown = at.zip(self.message.as_ref()).map(|(at, message)| shown_of(&said, fits, at, at.saturating_add(chars(message))));
-        let said = cut(&said, fits);
-        let said = match &warning {
-            Some(warning) if said.is_empty() => warning.clone(),
-            Some(warning) => format!("{warning}  {said}"),
-            None => said,
-        };
-        let tail = if said.is_empty() { String::new() } else { format!("{said}  ") };
-        let name = cut(name, room.saturating_sub(chars(&tail)).saturating_sub(if said.is_empty() { 2 } else { 3 }));
-        let gap = room.saturating_sub(1usize.saturating_add(chars(&name)).saturating_add(chars(&tail)));
-        let left: String = format!(" {name}{}{tail}", " ".repeat(gap)).chars().chain(std::iter::repeat(' ')).take(room).collect();
-        // The tail ends the left side, which it fits: the warning starts it.
-        let span = warning.map(|warning| {
-            let start = room.saturating_sub(chars(&tail));
-            (start, start.saturating_add(chars(&warning)))
-        });
-        (printable(&format!("{left}{right}")), span, shown)
+        (said, at)
     }
 
     /// The status line while a number is typed, exactly `width` characters, none a control character:
@@ -2244,9 +2293,11 @@ impl Nav {
         let widest = |setting: &&Setting| {
             let numbers = setting.numbers.map_or(0, |numbers| digits(numbers.most).max(digits(numbers.least)).saturating_add(chars(numbers.unit)));
             let named = setting.named.iter().map(|named| chars(named.says)).max().unwrap_or(0);
-            // A number past the most here says what it is laid out at too (`said_in`).
+            // A number past the most here says what it is laid out at too (`said_in`). A setting
+            // without numbers says a named value alone.
             let past = setting.named.first().map_or(numbers, |named| chars(named.name)).saturating_add(3);
-            named.max(chars(setting.name).saturating_add(1).saturating_add(numbers).saturating_add(past)).saturating_add(1)
+            let numbered = setting.numbers.map_or(0, |_| chars(setting.name).saturating_add(1).saturating_add(numbers).saturating_add(past));
+            named.max(numbered).saturating_add(1)
         };
         self.settings.declared.iter().filter(|setting| setting.effect == Effect::Relayout).map(widest).max().unwrap_or(0)
     }
@@ -2264,6 +2315,12 @@ impl Nav {
     /// document: the pages on screen, in a list the tile chosen, of how many; and where among the
     /// pages given when they are not all, or among the tiles that match a filter (`no match`).
     fn place(&self) -> (String, usize) {
+        self.place_with(true)
+    }
+
+    /// [`Nav::place`], with the page's name ([`Nav::labels`]) if `labelled`.
+    fn place_with(&self, labelled: bool) -> (String, usize) {
+        let labels: &[String] = if labelled { &self.labels } else { &[] };
         let digits = |n: usize| n.to_string().len();
         let count = self.count;
         let (mut place, mut widest, at) = if self.list {
@@ -2273,11 +2330,17 @@ impl Nav {
             let on_screen: Vec<usize> = self.on_screen().into_iter().flatten().collect();
             let place = match on_screen.as_slice() {
                 [a, .., b] => format!("pages {}–{}/{count}", a.saturating_add(1), b.saturating_add(1)),
-                [a] => format!("page {}/{count}", a.saturating_add(1)),
+                [a] => match labels.get(*a).filter(|label| !label.is_empty()) {
+                    Some(label) => format!("page {}/{count} · {label}", a.saturating_add(1)),
+                    None => format!("page {}/{count}", a.saturating_add(1)),
+                },
                 [] => "no page".into(),
             };
-            // `pages a–b/count`, both numbers as long as the count.
-            (place, digits(count).saturating_mul(3).saturating_add(8), self.first())
+            // `pages a–b/count`, both numbers as long as the count; or `page a/count · ` and the
+            // longest label, so the right side stays put from page to page.
+            let labelled = labels.iter().map(|label| chars(label)).max().filter(|most| *most > 0);
+            let labelled = labelled.map_or(0, |most| digits(count).saturating_mul(2).saturating_add(9).saturating_add(most));
+            (place, digits(count).saturating_mul(3).saturating_add(8).max(labelled), self.first())
         };
         let given = self.pages.len();
         if given != count || self.filter.is_some() {
@@ -2291,6 +2354,22 @@ impl Nav {
         }
         (place, widest)
     }
+}
+
+/// The most characters a page's name takes on the status line ([`Source::label`]).
+const MAX_LABEL: usize = 40;
+
+/// The names `source` gives its pages ([`Source::label`]), by page, each made printable and cut to
+/// [`MAX_LABEL`] characters, empty for a page without one: none at all when it names no page.
+fn labels_of(source: &dyn Source) -> Vec<String> {
+    let mut labels = Vec::new();
+    for page in 0..source.pages() {
+        if let Some(label) = source.label(page) {
+            labels.resize(page, String::new());
+            labels.push(cut(&printable(&label), MAX_LABEL));
+        }
+    }
+    labels
 }
 
 /// The alternate screen, raw mode, no cursor and no line wrap, all undone when this drops (on
@@ -2430,8 +2509,22 @@ impl Level {
         // A place it can't be asked by, as a name is asked, is none.
         let contents = source.contents().filter(|place| !list && !place.name.is_empty() && place.name.len() <= MAX_NAME);
         let asks = source.consent().is_some() || items.iter().any(|item| asking(item).is_some());
-        let mut nav =
-            Nav { list, nested, hint: !(list && nested), names, settings, has, picked, contents, asks, ..Nav::new(pages, source.pages(), zoom) };
+        let labels = if list { Vec::new() } else { labels_of(&*source) };
+        let roomless = source.laid_at().1.is_none();
+        let mut nav = Nav {
+            list,
+            nested,
+            hint: !(list && nested),
+            names,
+            labels,
+            settings,
+            has,
+            roomless,
+            picked,
+            contents,
+            asks,
+            ..Nav::new(pages, source.pages(), zoom)
+        };
         nav.notice = nav.offer();
         // A page that asks says what its key allows, where a key is bound to it.
         if let Some(consent) = source.consent().filter(|_| !list) {
@@ -5925,6 +6018,156 @@ mod tests {
         fn try_recv(&self) -> Option<Frame> {
             None
         }
+    }
+
+    /// A document laid out again at its values but for no room (a presentation's steps) zooms as any
+    /// page: `.` from one to a row goes on to the window's width, its count is no layout's, and a
+    /// count leaves its values alone.
+    #[test]
+    fn a_document_laid_out_for_no_room_zooms_as_any_page() {
+        let chars = |text: &str| text.chars().map(Key::Char).collect::<Vec<_>>();
+        let press = |nav: &mut Nav, keys: &[Key]| {
+            for key in keys {
+                if let Step::Again(command) = nav.key(*key) {
+                    nav.run(command);
+                }
+            }
+        };
+        let mut nav = Nav { roomless: true, ..declaring_both(reader(0, 20, 40, 40), &["width"]) };
+        nav.grid(1, 1, 8);
+        assert_eq!((nav.reflows(), nav.columns()), (false, None));
+        press(&mut nav, &chars("3."));
+        assert_eq!((nav.zoom, nav.columns()), (Zoom::PerRow(3), None), "no layout's count");
+        press(&mut nav, &chars("..."));
+        assert_eq!((nav.zoom, nav.message.as_deref()), (Zoom::Width, None), "on to the width");
+        assert!(!nav.help_lines().iter().any(|(_, what)| *what == COLUMNS_SAID), "the zoom's line, not the columns'");
+    }
+
+    /// A relayout setting without numbers, of a long name: what it says is a named value alone.
+    const LONG_NAMED: Setting = Setting { name: "a-setting-of-a-long-name", effect: Effect::Relayout, ..SHADE };
+
+    /// The right side of the status line is padded to the widest value a relayout setting says: a
+    /// setting without numbers says a named value alone, never its name and a number.
+    #[test]
+    fn a_setting_without_numbers_pads_the_status_line_to_its_named_values() {
+        let settings = Rc::new(Settings::of(vec![&LONG_NAMED], Vec::new(), Values::default()));
+        let nav = Nav { settings, ..reader(0, 3, 40, 40) };
+        assert_eq!(nav.laid_width(), chars("deep now") + 1);
+    }
+
+    /// A source that names some of its pages ([`Source::label`]): `None` where `names` has none.
+    struct Labelled(Vec<Option<String>>);
+
+    impl Source for Labelled {
+        fn pages(&self) -> usize {
+            self.0.len()
+        }
+        fn size(&self, _page: usize) -> Option<(f32, f32)> {
+            Some((1.0, 1.0))
+        }
+        fn natural(&self, _page: usize) -> bool {
+            false
+        }
+        fn renderer(&self) -> Result<Box<dyn crate::source::Render + '_>, String> {
+            Err("none".into())
+        }
+        fn pool(&self, _threads: usize) -> Box<dyn Pool> {
+            Box::new(Idle)
+        }
+        fn label(&self, page: usize) -> Option<String> {
+            self.0.get(page).cloned().flatten()
+        }
+    }
+
+    /// The status line says a page's name after its number, made printable and cut to 40 characters;
+    /// none with two pages on screen; and the place is as wide on every page as on the page with the
+    /// longest name, so the right side stays put.
+    #[test]
+    fn the_status_line_says_the_label_of_the_page_on_screen() {
+        let long = format!("slide 7, \x1b[31m{}", "x".repeat(60));
+        let named = Labelled(vec![Some("slide 1".into()), None, Some(long), Some("slide 3, step 2 of 3".into())]);
+        let mut nav = Nav { labels: labels_of(&named), hint: false, ..reader(0, 4, 40, 40) };
+        assert_eq!(nav.place().0, "page 1/4 · slide 1");
+        let widest = nav.place().1;
+        assert_eq!(widest, chars("page 4/4 · ") + MAX_LABEL, "the longest label, cut, counted on every page");
+        nav.go(1);
+        assert_eq!(nav.place(), ("page 2/4".into(), widest), "no label, the same width");
+        nav.go(2);
+        let (place, _) = nav.place();
+        let label = place.strip_prefix("page 3/4 · ").unwrap();
+        assert_eq!(chars(label), MAX_LABEL, "{label:?}");
+        assert!(!label.contains('\x1b') && label.contains('…'), "printable, cut: {label:?}");
+        nav.go(3);
+        let line = nav.status("deck.pptx", 100, false);
+        assert!(line.contains("page 4/4 · slide 3, step 2 of 3"), "{line:?}");
+        assert_eq!(
+            column(&line, "?"),
+            column(
+                &{
+                    nav.go(1);
+                    nav.status("deck.pptx", 100, false)
+                },
+                "?"
+            ),
+            "the right side stays put"
+        );
+        // Two pages on screen: no label.
+        nav.go(0);
+        nav.grid(2, 1, 8);
+        assert_eq!(nav.place().0, "pages 1–2/4");
+        // A source that names no page has no labels, and a place as wide as before.
+        let unnamed = Labelled(vec![None; 4]);
+        assert!(labels_of(&unnamed).is_empty());
+        assert_eq!(Nav { labels: labels_of(&unnamed), ..reader(0, 4, 40, 40) }.place(), ("page 1/4".into(), 11));
+    }
+
+    /// In a narrow window, the page's name goes before what else the status line says: a message
+    /// keeps half the line, the place without the name; with nothing to say, the name stays.
+    #[test]
+    fn a_narrow_status_line_drops_the_pages_name_before_a_message() {
+        let mut labels = vec![None; 15_000];
+        labels[9_999] = Some("slide 1, step 10000 of 10001".to_string());
+        let named = Labelled(labels);
+        let mut nav = Nav { labels: labels_of(&named), hint: false, ..reader(9_999, 15_000, 40, 40) };
+        assert!(nav.status("deck.pptx", 60, false).contains("slide 1, step 10000 of 10001"), "nothing else to say");
+        nav.message = Some("--pages picks them as laid out".into());
+        let line = nav.status("deck.pptx", 60, false);
+        assert!(line.contains("--pages picks them as laid out") && !line.contains("slide 1") && line.contains("page 10000/15000"), "{line:?}");
+        assert_eq!(chars(&line), 60);
+    }
+
+    /// A message that the page's name would cut, but that fits beside the place without it, is said
+    /// whole: at 80 columns, a page's warning beside `page 1/4`, not `page 1/4 · slide 1, step 1 of 3`.
+    /// (The words of the presentations' backend, but for its library's name, which the viewer never
+    /// names.)
+    #[test]
+    fn a_status_line_drops_the_pages_name_for_a_message_that_then_fits() {
+        let named = Labelled(vec![Some("slide 1, step 1 of 3".to_string()), None, None, None]);
+        let mut nav = Nav { labels: labels_of(&named), hint: false, ..reader(0, 4, 40, 40) };
+        let said = "page 1: notes not shown: the renderer failed on slide 1's notes";
+        nav.message = Some(said.into());
+        let line = nav.status("deck.pptx", 80, false);
+        assert!(line.contains(said) && !line.contains("slide 1, step") && line.contains("page 1/4"), "{line:?}");
+        nav.message = Some("short".into());
+        assert!(nav.status("deck.pptx", 80, false).contains("page 1/4 · slide 1, step 1 of 3"), "the name stays where all fits");
+    }
+
+    /// The left side's room is counted from what the line says: the links' instructions with `f`,
+    /// whole, beside a page's name where they fit; and a warning of 60 characters, whole, at 75
+    /// columns beside the place without the name, its two spaces and the name's three counted.
+    #[test]
+    fn the_status_line_counts_what_its_left_side_says() {
+        let named = Labelled(vec![Some("slide 1, step 1 of 3".to_string()), None, None, None]);
+        let nav = Nav { labels: labels_of(&named), hint: false, ..reader(0, 4, 40, 40) };
+        let with_links = labelled(Nav { labels: nav.labels.clone(), hint: false, ..reader(0, 4, 40, 40) }, Vec::new());
+        let line = with_links.status("deck.pptx", 100, false);
+        assert!(line.contains("f: type a label to follow its link · esc cancel"), "{line:?}");
+        let mut warned = nav;
+        let said = "page 1: notes not shown: the renderer took too long on these";
+        assert_eq!(chars(said), 60);
+        warned.message = Some(said.into());
+        let line = warned.status("deck.pptx", 75, false);
+        assert!(line.contains(said) && line.contains("page 1/4") && !line.contains("slide 1, step"), "{line:?}");
     }
 
     /// The status line says what the document is laid out at, when that isn't the default, before the

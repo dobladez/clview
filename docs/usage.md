@@ -53,6 +53,10 @@ clv --password PW secret.pdf
 | `--margin 5` | Markdown, HTML, books and Org documents' text kept that many characters of code from the window's edge and from the next column, 0 to 20 (3 by default) ([Documents](#a-page-the-windows-size)). With documents |
 | `--fences drawn` | the [fenced blocks](#documents) of Markdown and HTML, and the source blocks of [Org](#org-documents), that `clv` draws (` ```mermaid `, `#+begin_src mermaid`) shown as pictures of them (the default); taken whatever the files. With documents |
 | `--fences code` | those blocks shown as the code they are |
+| `--steps-as-pages on` | a [presentation](#presentations)'s slides a page for each click of their animations, and one before them; taken whatever the files. With presentations |
+| `--steps-as-pages off` | each slide a page, at rest (the default) |
+| `--show-notes beside` | a [presentation](#presentations)'s speaker notes in a column beside each slide; taken whatever the files. With presentations |
+| `--show-notes off` | the slides without their notes (the default) |
 | `--compression auto` | on this machine, temporary files when the terminal takes them and `fast` otherwise; `small` over SSH (the default) |
 | `--compression fast` | PNGs with the least work: pages ready sooner, about twice the bytes |
 | `--compression small` | PNGs with the fewest bytes, for a slow link |
@@ -168,7 +172,8 @@ name without the dashes: `--per-row` is `per-row`. The value has one of these fo
 - A flag is a boolean: `recurse = true`. A flag set to `false` turns the flag off.
 
 A config may set `per-row`, `tile-width`, `compression`, `protocol`, `recurse`, `auto-reload`,
-`at-file-end`, `pager`, `no-pager`, and the options that `--help` lists under a kind of file: `theme`, `width`, `font`, `margin` and `fences`.
+`at-file-end`, `pager`, `no-pager`, and the options that `--help` lists under a kind of file: `theme`, `width`, `font`, `margin`, `fences`,
+`steps-as-pages` and `show-notes`.
 A config may not set these:
 
 | Option | Why not |
@@ -219,7 +224,7 @@ config: it writes this file only. A config that saves to a file that it does not
 writes it, and `--print-config` says on stderr that the file is not read.
 
 - **What clv saves.** A setting that you set with its own key: `theme` with `D`, `width` with `[`
-  and `]`, `font` with `+` and `-` on a document, `margin` and `fences`. clv saves the last value
+  and `]`, `font` with `+` and `-` on a document, `margin`, `fences`, `steps-as-pages` and `show-notes`. clv saves the last value
   that held: a width holds once the document is laid out at it, so `72]` and `q` at once save no
   width. A count to a row that sets a document's width back to `window` ([A page the window's
   size](#a-page-the-windows-size)) sets it for the save too, as the last key wins: the next run is
@@ -359,10 +364,13 @@ of a file, or for both.
 | `decrease-width`, `increase-width` | both | a document's lines narrower or wider |
 | `decrease-margin`, `increase-margin` | both | a document's margins narrower or wider: the least space between its text and the window's edge or the next column |
 | `cycle-fences` | both | a document's fenced blocks drawn, or as code |
+| `cycle-steps-as-pages` | both | a presentation's steps as pages, or its slides at rest |
+| `cycle-show-notes` | both | a presentation's speaker notes beside each slide, or none |
 
-The last four rows are the commands of the settings. A command that steps an option is
+The last six rows are the commands of the settings. A command that steps an option is
 `increase-` or `decrease-` and the name of the option, and a command that goes to the next named
-value is `cycle-` and that name. A `clv` built without documents does not have them.
+value is `cycle-` and that name. A `clv` built without the kind of file that a setting belongs to
+does not have its commands.
 
 ## Keys
 
@@ -427,6 +435,8 @@ In a file's pages:
 | `[`, `]` | Markdown, HTML, [books](#books) and [Org documents](#org-documents) laid out again, 4 characters a line narrower or wider; a number, then `]` or `[`, to that many, and `0]` back to the window's ([Documents](#documents)); with documents |
 | `{`, `}` | Markdown, HTML, books and Org documents laid out again with margins a character narrower or wider, 0 to 20: the least space between the text and the window's edge or the next column; a number, then `}` or `{`, to that many, and `0}` back to 3 ([Documents](#a-page-the-windows-size)); with documents |
 | `s` | Markdown and HTML's fenced blocks (` ```mermaid `), and Org's source blocks, as the code they are, laid out again, or drawn again ([Documents](#documents)); with documents |
+| `a` | a [presentation](#presentations)'s steps as pages, or its slides at rest, laid out again on the same slide; with presentations |
+| `m` | a [presentation](#presentations)'s speaker notes beside each slide, or none, on the same page; with presentations |
 | `?` | these keys, in place of the pages; any key goes back |
 | `esc`, `backspace` | clear the search, if one is kept; then `backspace` goes back through the links followed, the last first ([Following links](#following-links)); otherwise back to the list, for a file opened from one, or to the document a link led from |
 | `L`, `H` | in a file opened from a list, the list's next file or its previous one, on its first page ([Several files](#several-files)) |
@@ -518,6 +528,11 @@ at the end still differ), and a message (a page that failed, `fully zoomed in`) 
 right side, cutting the name shorter while it is there. Until the first key, the message is a
 reminder of the main keys. A [search](#searching-a-documents-text) is said there too, before any
 message: what is typed and its count, then the match you are on.
+
+Some pages have a name, which the status line says after the page when one page is on screen. A
+[presentation](#presentations) with its steps as pages names each page by its slide and its step:
+`page 12/40 · slide 7, step 2 of 3`, or `slide 7` for a slide that is one page. A name is never
+longer than 40 characters. The place is padded to the longest name in the document.
 
 `clv` looks at the file on disk once a second. When the file changes after `clv` read it, the status
 line says `changed on disk, r reloads` in black on yellow, before any message. When the file is
@@ -1642,9 +1657,45 @@ the date and time at which clv opened the presentation, the same on every page a
 A page says what the reader should know of its slide, as a warning:
 
 - `hidden slide`: the slide is hidden in the slide show. It keeps its place among the pages.
-- `3 clicks of animation`: the steps of the slide's animations that wait for a click. A first
-  step that starts by itself isn't a click, nor is an animation that a click on a shape starts.
-  A presentation set to show without animation has none.
+- `3 clicks of animation, --steps-as-pages shows each`: the steps of the slide's animations that
+  wait for a click. A first step that starts by itself isn't a click, nor is an animation that a
+  click on a shape starts. A presentation set to show without animation has none.
+
+`a`, or `--steps-as-pages on`, shows each click of a slide's animations as a page of its own. A
+slide with 3 clicks is 4 pages: the slide before its first click, then after each click. Each page
+is the slide at rest after its click, and no animation is played in time. An animation that starts
+by itself has played up to that click, a first step too, so a slide with no clicks is one page as
+the show leaves it. A shape that an entrance shows isn't there before its click, and a shape that an
+exit removes is gone after its click. A paragraph that a build shows one at a time does the same, and
+a shape that a motion path moves is where the path leaves it. An animation that a click on a shape
+starts is never played. With the steps, a presentation set to show without animation has its clicks
+too, as you asked for them. Each page searches the text that it draws, and only that: the same word
+matches once on each page that shows it, where that page draws it, and a shape gone or not yet there
+has no match. `f` labels the links that a page draws, and a link to a slide goes to the page before
+its first click. The status line names each page by its slide and its step
+([The status line](#the-status-line)), and `a` keeps you on the same slide: on its last step when the
+steps come, and on the slide when they go. `a` on a PowerPoint 97-2003 presentation says that the
+format doesn't have steps. In a list, a tile is the first slide at rest, whatever the setting.
+
+The steps add at most 10,000 pages to a presentation, beyond a page for each slide ([Limits](#limits)).
+clv gives them slide by slide, in order. A slide whose clicks don't fit in what is left gives one page
+at rest, and so does each slide after it: each says `3 clicks of animation, past the cap on steps`.
+The first page says where the steps stop: `steps shown up to slide 41 of 300`.
+
+`m`, or `--show-notes beside`, puts each slide's speaker notes in a column on the right of its page,
+half as wide as the slide and as tall, with a narrow gap between the two in the terminal's own
+colour. The column is white, and deckcraft draws the notes in it, from its top, with the
+presentation's fonts and the notes' own formatting. A small gray title, `PRESENTATION NOTES`, lies
+over their top right on a light backing, through which the notes show faintly; `/` never finds it. What the notes don't set comes from the
+presentation's slide master, so they may look other than in PowerPoint's Notes Page. A slide without
+notes has a column with its title alone, so every page keeps one size. Notes taller than the column are cut at its
+bottom, wherever the notes say they sit, and the page says `notes cut short`. `/` searches the notes too, after the slide's text on
+each page. With the steps on, each page of a slide has its notes, so each page finds them. Links in
+the notes aren't labelled. `m` keeps the page, and the place on it. A PowerPoint 97-2003
+presentation shows its notes too. Notes that deckcraft can't draw leave the column white, and the page
+says `notes not shown` and why. A search of that page says that its notes weren't read. A page with
+its notes past the limits of a slide fails as a slide too large does:
+`the page is too large to draw at this size`.
 
 `/` searches the text of the slides ([Searching a document's text](#searching-a-documents-text)).
 A search finds only the text that a page shows: it reads a line partly on the slide whole, and
@@ -2014,6 +2065,7 @@ limit, it does as the last column says. How large a page is drawn is under
 | What an HTML label fetches | `data:` URLs, 1,024 of them; a font unpacking to 32 MiB, 64 MiB of them, a WOFF whose tables don't fit its file refused; a picture decoding to 64 MiB, 256 MiB of them | refused: the label is drawn without it |
 | The worker that lays a drawing's HTML labels out and paints them, a process of its own: its CPU time laying them out, then each render's; its memory | 10 s, then 5 s a render, or three times that on the clock; 1 GiB | the worker is killed, and all of the drawing's labels are left out, with a warning, until it is opened again |
 | Drawings whose HTML labels are shown at once, each with its worker, a search's process, Mermaid's worker and the presentations' worker with them | 6 | the next drawing's labels are left out, with a warning; a search's text is left unread, and the status line says so; a diagram or a slide fails, saying so |
+| A presentation's steps ([Presentations](#presentations)) | 10,000 pages beyond a page for each slide | the slide whose clicks don't fit, and each slide after it, a page at rest, with a warning |
 | A Mermaid diagram | 1 MiB, and UTF-8 | refused |
 | A Mermaid diagram, as merman reads it | 500 edges; 16,000 items (nodes, messages, members…); 1 MiB of text in them; 128 levels deep; what its layout may work through; 1.5 s of merman's work | refused, with merman's message |
 | The worker that turns Mermaid diagrams into SVG, a process of its own: its CPU time on a diagram; its memory | 2 s, or three times that on the clock; 512 MiB | the worker is killed and that diagram fails, saying which; the next diagram starts another |

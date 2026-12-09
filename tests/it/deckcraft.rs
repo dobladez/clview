@@ -13,9 +13,10 @@ use std::time::{Duration, Instant};
 
 use ::zip::write::SimpleFileOptions;
 use ::zip::{CompressionMethod, ZipArchive, ZipWriter};
+use deckcraft_model::anim::TextBuild;
 use deckcraft_model::table::{Cell, Table};
 use deckcraft_model::text::{Action, Hyperlink, Paragraph, Run, RunProps, TextBody};
-use deckcraft_model::{AnimStart, Animation, CustomShow, LayoutType, Presentation, Shape, ShapeId, ShapeKind, Size, Xfrm, defaults};
+use deckcraft_model::{AnimClass, AnimStart, Animation, CustomShow, LayoutType, Presentation, Shape, ShapeId, ShapeKind, Size, Xfrm, defaults};
 use serde_json::Value;
 
 use crate::view::{images, names, png_size, text, tmp, view};
@@ -185,7 +186,10 @@ fn a_slides_page_says_how_many_clicks_its_animations_wait_for() {
     Arc::make_mut(&mut p.slides[2]).animations = vec![animation(ids[2], AnimStart::AfterPrevious)];
     let out = view(&exported("slides-clicks", "talk.pptx", &p), &["--protocol", "kitty"]);
     assert!(out.status.success() && images(&out.stdout).len() == 3, "{}", text(&out.stderr));
-    assert_eq!(text(&out.stderr), "warning: page 1: 2 clicks of animation\nwarning: page 2: 1 click of animation\n");
+    assert_eq!(
+        text(&out.stderr),
+        "warning: page 1: 2 clicks of animation, --steps-as-pages shows each\nwarning: page 2: 1 click of animation, --steps-as-pages shows each\n"
+    );
     // Set to show without animation, it has none.
     p.show.without_animation = true;
     let out = view(&exported("slides-clicks", "still.pptx", &p), &["--protocol", "kitty"]);
@@ -791,4 +795,622 @@ fn nothing_but_this_backend_names_deckcraft() {
         &["&deckcraft::Deckcraft,", "&deckcraft::SLIDES,", "mod deckcraft;"],
         &["deckcraft"],
     );
+}
+
+// Steps as pages (Spec-0020).
+
+/// Where the shapes of [`steps`]'s slides are, in points: `Alpha`, `Bravo`, the two paragraphs of
+/// `Charlie`'s box, and `Delta` before and after its motion path; `Echo` and `Foxtrot`; `Golf`.
+const ALPHA: [f32; 4] = [40.0, 40.0, 240.0, 100.0];
+const BRAVO: [f32; 4] = [40.0, 140.0, 240.0, 200.0];
+const CHARLIE: [f32; 4] = [40.0, 240.0, 340.0, 380.0];
+const DELTA: [f32; 4] = [40.0, 400.0, 240.0, 460.0];
+const DELTA_MOVED: [f32; 4] = [520.0, 400.0, 720.0, 460.0];
+const ECHO: [f32; 4] = [40.0, 40.0, 240.0, 100.0];
+const FOXTROT: [f32; 4] = [40.0, 140.0, 240.0, 200.0];
+const GOLF: [f32; 4] = [40.0, 40.0, 240.0, 100.0];
+
+/// A text box at `[left, top, right, bottom]` points, reading `text`, a paragraph a line.
+fn boxed(p: &mut Presentation, [left, top, right, bottom]: [f32; 4], text: &str) -> Shape {
+    let xfrm = Xfrm { x: left.into(), y: top.into(), w: (right - left).into(), h: (bottom - top).into(), ..Default::default() };
+    Shape { id: ShapeId(p.alloc_id().unwrap()), xfrm: Some(xfrm), text: Some(TextBody::from_text(text)), text_box: true, ..Default::default() }
+}
+
+/// Three slides of 960 × 540 points, with animations. The first has five clicks: `Alpha` enters,
+/// `Bravo` leaves, `Charlie`'s two paragraphs enter one a click, and `Delta` moves half the slide's
+/// width right. The second has an automatic first step, `Echo` entering, then a click, `Foxtrot`
+/// entering. The third has `Golf` entering when a click on a button starts it: a trigger.
+fn steps() -> Presentation {
+    let mut p = presentation(&[String::new(), String::new(), String::new()], 960.0, 540.0);
+    let (alpha, bravo, charlie, delta) =
+        (boxed(&mut p, ALPHA, "Alpha"), boxed(&mut p, BRAVO, "Bravo"), boxed(&mut p, CHARLIE, "Charlie\nCharlie"), boxed(&mut p, DELTA, "Delta"));
+    let animation = |shape: &Shape, class, start| Animation { shape: shape.id, class, start, ..Default::default() };
+    let first = Arc::make_mut(&mut p.slides[0]);
+    first.animations = vec![
+        animation(&alpha, AnimClass::Entrance, AnimStart::OnClick),
+        animation(&bravo, AnimClass::Exit, AnimStart::OnClick),
+        Animation { text_build: TextBuild::ByParagraph, ..animation(&charlie, AnimClass::Entrance, AnimStart::OnClick) },
+        Animation { effect: "customPath".into(), path: Some("M 0 0 L 0.5 0 E".into()), ..animation(&delta, AnimClass::Path, AnimStart::OnClick) },
+    ];
+    first.shapes = vec![alpha, bravo, charlie, delta];
+    let (echo, foxtrot) = (boxed(&mut p, ECHO, "Echo"), boxed(&mut p, FOXTROT, "Foxtrot"));
+    let second = Arc::make_mut(&mut p.slides[1]);
+    second.animations =
+        vec![animation(&echo, AnimClass::Entrance, AnimStart::WithPrevious), animation(&foxtrot, AnimClass::Entrance, AnimStart::OnClick)];
+    second.shapes = vec![echo, foxtrot];
+    let (golf, button) = (boxed(&mut p, GOLF, "Golf"), boxed(&mut p, [600.0, 400.0, 700.0, 450.0], "Go"));
+    let third = Arc::make_mut(&mut p.slides[2]);
+    third.animations = vec![Animation { trigger: Some(button.id), ..animation(&golf, AnimClass::Entrance, AnimStart::OnClick) }];
+    third.shapes = vec![golf, button];
+    p
+}
+
+/// Each page `clv` printed of `path`, given `args`, decoded, and what it said on stderr: it must
+/// succeed.
+fn printed(path: &Path, args: &[&str]) -> (Vec<::image::RgbImage>, String) {
+    let out = view(path, &[&["--protocol", "kitty"], args].concat());
+    assert!(out.status.success(), "{}: {}", path.display(), text(&out.stderr));
+    let pages = images(&out.stdout).iter().map(|d| ::image::load_from_memory(&d.png).unwrap().to_rgb8()).collect();
+    (pages, text(&out.stderr))
+}
+
+/// The dark pixels of `page`, a slide of 960 × 540 points, within `[left, top, right, bottom]`
+/// points: ink.
+fn ink(page: &::image::RgbImage, rect: [f32; 4]) -> usize {
+    ink_on(page, 960.0, rect)
+}
+
+/// The dark pixels of `page`, `wide` points wide, within `[left, top, right, bottom]` points.
+fn ink_on(page: &::image::RgbImage, wide: f32, [left, top, right, bottom]: [f32; 4]) -> usize {
+    let scale = page.width() as f32 / wide;
+    page.enumerate_pixels()
+        .filter(|(x, y, pixel)| {
+            let (x, y) = (*x as f32 / scale, *y as f32 / scale);
+            (left..right).contains(&x) && (top..bottom).contains(&y) && pixel.0.iter().all(|c| *c < 128)
+        })
+        .count()
+}
+
+/// The lowest row of ink of `page` within `rect`, in points from the slide's top.
+fn ink_bottom(page: &::image::RgbImage, rect: [f32; 4]) -> f32 {
+    let scale = page.width() as f32 / 960.0;
+    let rows = (rect[1] * scale) as u32..(rect[3] * scale) as u32;
+    rows.rev().map(|y| y as f32 / scale).find(|y| ink(page, [rect[0], *y, rect[2], y + 1.0 / scale]) > 0).unwrap_or(0.0)
+}
+
+/// With `--steps-as-pages on`, a slide with N clicks is N+1 pages, page k after k clicks: an
+/// entrance not there before its click, an exit gone after its, a build's paragraphs shown one a
+/// click, and a motion path's shape moved. An automatic first step has played on the first page, a
+/// slide without clicks is one page, and a trigger's animation is not played: its shape, which
+/// enters by it, isn't there. No page says how many clicks it has.
+#[test]
+fn steps_a_slide_is_a_page_for_each_click() {
+    let path = exported("slides-steps", "steps.pptx", &steps());
+    let (pages, said) = printed(&path, &["--steps-as-pages", "on"]);
+    assert_eq!((pages.len(), said.as_str()), (6 + 2 + 1, ""));
+    let shown = |page: &::image::RgbImage, rect| ink(page, rect) > 20;
+    let first: Vec<[bool; 4]> =
+        pages[..6].iter().map(|page| [shown(page, ALPHA), shown(page, BRAVO), shown(page, DELTA), shown(page, DELTA_MOVED)]).collect();
+    assert_eq!(
+        first,
+        [
+            [false, true, true, false],
+            [true, true, true, false],
+            [true, false, true, false],
+            [true, false, true, false],
+            [true, false, true, false],
+            [true, false, false, true],
+        ],
+        "Alpha enters, Bravo leaves, Delta moves"
+    );
+    let charlie: Vec<f32> = pages[..6].iter().map(|page| ink_bottom(page, CHARLIE)).collect();
+    assert!(charlie[0] == 0.0 && charlie[2] == 0.0, "no paragraph before their clicks: {charlie:?}");
+    assert!(charlie[3] > CHARLIE[1] && charlie[4] > charlie[3] + 10.0 && charlie[5] == charlie[4], "a paragraph a click: {charlie:?}");
+    assert!(!shown(&pages[6], FOXTROT) && shown(&pages[6], ECHO), "the automatic first step played, the click not yet");
+    assert!(shown(&pages[7], FOXTROT) && shown(&pages[7], ECHO));
+    assert!(!shown(&pages[8], GOLF), "a trigger's entrance not played");
+    // At rest, as before: three pages, Golf there, and each slide's clicks said.
+    let (rest, said) = printed(&path, &[]);
+    assert!(rest.len() == 3 && shown(&rest[2], GOLF) && shown(&rest[0], ALPHA), "{said}");
+    assert_eq!(
+        said,
+        "warning: page 1: 5 clicks of animation, --steps-as-pages shows each\nwarning: page 2: 1 click of animation, --steps-as-pages shows each\n"
+    );
+}
+
+/// A presentation set to show without animation still has its steps with `on`; with `off`, it says
+/// nothing of its clicks, as before.
+#[test]
+fn steps_a_show_without_animation_has_them_too() {
+    let mut p = steps();
+    p.show.without_animation = true;
+    let path = exported("slides-steps-still", "still.pptx", &p);
+    let (pages, said) = printed(&path, &["--steps-as-pages", "on"]);
+    assert_eq!((pages.len(), said.as_str()), (9, ""));
+    let (pages, said) = printed(&path, &[]);
+    assert_eq!((pages.len(), said.as_str()), (3, ""));
+}
+
+/// A slide whose clicks don't fit in what is left of the cap on steps, 10,000 pages beyond one a
+/// slide, gives one page at rest, and so does each slide after it, even one that would fit: each
+/// says its clicks and the cap, and the first page where the steps stop. The count of pages and
+/// `--pages` go by the pages as shown.
+#[test]
+fn steps_cap_a_slide_past_it_and_those_after_are_at_rest() {
+    let mut p = presentation(&["One".into(), "Two".into(), "Three".into(), "Four".into()], 960.0, 540.0);
+    for (slide, clicks) in [(0, 4_000), (1, 4_000), (2, 4_000), (3, 1)] {
+        let shape = p.slides[slide].shapes[0].id;
+        Arc::make_mut(&mut p.slides[slide]).animations = (0..clicks).map(|_| Animation { shape, ..Default::default() }).collect();
+    }
+    let path = exported("slides-steps-cap", "cap.pptx", &p);
+    let pages = 4_001 + 4_001 + 1 + 1;
+    let (shown, said) = printed(&path, &["--steps-as-pages", "on", "--pages", &format!("1,4001,4002,{},{pages}", pages - 1)]);
+    assert_eq!(shown.len(), 5);
+    assert_eq!(
+        said,
+        format!(
+            "warning: page 1: steps shown up to slide 2 of 4\nwarning: page {}: 4000 clicks of animation, past the cap on steps\nwarning: page {pages}: 1 click of animation, past the cap on steps\n",
+            pages - 1
+        )
+    );
+    let out = view(&path, &["--protocol", "kitty", "--steps-as-pages", "on", "--pages", &(pages + 1).to_string()]);
+    assert!(text(&out.stderr).contains(&format!("cap.pptx has {pages} pages")), "{}", text(&out.stderr));
+}
+
+/// In the pager, `a` turns the steps on and off: the status line names each page by its slide and
+/// step, and the reader stays on the same slide, on its last step when they come, on the slide when
+/// they go. A turn after the worker was killed once idle starts another, which reads the
+/// presentation again by Spec-0019's path, to count the clicks. On a PowerPoint 97-2003 show, `a` says the format
+/// doesn't have them.
+#[test]
+fn pager_steps_a_turns_them_and_keeps_the_slide() {
+    use crate::view_pager::{Session, drawn, last_bar, pty_works};
+    if !pty_works() {
+        return;
+    }
+    let path = exported("slides-steps-pager", "steps.pptx", &steps());
+    let mut view = Session::start(&path, &["--protocol", "kitty"], 120, 30);
+    view.wait_until("the first slide", |t| drawn(t, "page 1/3"));
+    let before = view.text().len();
+    view.press("\x1b[C");
+    view.wait_until("the second slide", |t| t.get(before..).is_some_and(|t| drawn(t, "page 2/3")));
+    // The worker gone once idle, the turn's count of clicks starts another, which reads the
+    // presentation again.
+    let first = workers(&view);
+    assert_eq!(first.len(), 1, "{first:?}");
+    no_worker(&view, "the slide drawn");
+    let before = view.text().len();
+    view.press("a");
+    view.wait_until("its last step", |t| t.get(before..).is_some_and(|t| drawn(t, "page 8/9 · slide 2, step 2 of 2")));
+    let again = workers(&view);
+    assert!(again.len() == 1 && again != first, "another worker: {first:?} then {again:?}");
+    let before = view.text().len();
+    view.press("\x1b[D");
+    view.wait_until("its first step", |t| t.get(before..).is_some_and(|t| drawn(t, "page 7/9 · slide 2, step 1 of 2")));
+    let before = view.text().len();
+    view.press("G");
+    view.wait_until("the last slide, a page", |t| t.get(before..).is_some_and(|t| drawn(t, "page 9/9 · slide 3")));
+    let before = view.text().len();
+    view.press("7g");
+    view.wait_until("page 7", |t| t.get(before..).is_some_and(|t| drawn(t, "page 7/9 · slide 2, step 1 of 2")));
+    let before = view.text().len();
+    view.press("a");
+    view.wait_until("the slide at rest", |t| t.get(before..).is_some_and(|t| drawn(t, "page 2/3") && !last_bar(t).contains("slide 2")));
+    let before = view.text().len();
+    view.press("a");
+    view.wait_until("the steps again", |t| t.get(before..).is_some_and(|t| drawn(t, "page 8/9 · slide 2, step 2 of 2")));
+    view.press("q");
+    assert!(view.finish().success());
+    let old = write(tmp("slides-steps-pager", "old.pps"), &old_talk());
+    let mut view = Session::start(&old, &["--protocol", "kitty", "--pager"], 120, 30);
+    view.wait_until("the slide", |t| drawn(t, "page 1/1"));
+    let before = view.text().len();
+    view.press("a");
+    view.wait_until("said", |t| t.get(before..).is_some_and(|t| last_bar(t).contains("this format doesn't show animation steps (PowerPoint does)")));
+    view.press("q");
+    assert!(view.finish().success());
+}
+
+/// Where the boxes of [`zebra_steps`] are, in points: `Zebra` entering, leaving, a build whose second
+/// paragraph is `Zebra`, and moving half the slide's width right, before and after.
+const ENTERS: [f32; 4] = [40.0, 40.0, 340.0, 100.0];
+const LEAVES: [f32; 4] = [40.0, 140.0, 340.0, 200.0];
+const BUILT: [f32; 4] = [40.0, 240.0, 340.0, 360.0];
+const MOVES: [f32; 4] = [40.0, 400.0, 340.0, 460.0];
+const MOVED: [f32; 4] = [520.0, 400.0, 820.0, 460.0];
+
+/// One slide of five clicks: `Zebra enters` on the first, `Zebra leaves` on the second, `Plain`
+/// then `Zebra built` a paragraph a click on the third and the fourth, and `Zebra moves` half the
+/// slide's width right on the fifth.
+fn zebra_steps() -> Vec<u8> {
+    let mut p = presentation(&[String::new()], 960.0, 540.0);
+    let (enters, leaves, built, moves) = (
+        boxed(&mut p, ENTERS, "Zebra enters"),
+        boxed(&mut p, LEAVES, "Zebra leaves"),
+        boxed(&mut p, BUILT, "Plain\nZebra built"),
+        boxed(&mut p, MOVES, "Zebra moves"),
+    );
+    let animation = |shape: &Shape, class| Animation { shape: shape.id, class, ..Default::default() };
+    let slide = Arc::make_mut(&mut p.slides[0]);
+    slide.animations = vec![
+        animation(&enters, AnimClass::Entrance),
+        animation(&leaves, AnimClass::Exit),
+        Animation { text_build: TextBuild::ByParagraph, ..animation(&built, AnimClass::Entrance) },
+        Animation { effect: "customPath".into(), path: Some("M 0 0 L 0.5 0 E".into()), ..animation(&moves, AnimClass::Path) },
+    ];
+    slide.shapes = vec![enters, leaves, built, moves];
+    deckcraft_pptx::export(&p).unwrap()
+}
+
+/// With steps as pages, `/` searches what each page draws: a word matches on each page that shows
+/// it, not on a page before its entrance nor after its exit, nor in a paragraph a build hasn't shown
+/// yet; 2, 3, 2, 2, 3 and 3 matches on the six pages. A word that a motion path moved is tinted
+/// where it is drawn, and nowhere it was.
+#[test]
+fn pager_steps_search_finds_what_each_page_draws() {
+    use crate::view_pager::{PLACED, Session, drawn, ids_after, last_bar, next_image, pngs, pty_works};
+    if !pty_works() {
+        return;
+    }
+    let path = write(tmp("slides-steps-search", "zebras.pptx"), &zebra_steps());
+    let mut view = Session::start(&path, &["--protocol", "kitty", "--per-row", "1", "--steps-as-pages", "on"], 160, 60);
+    view.wait_until("the first step", |t| drawn(t, "page 1/6 · slide 1, step 1 of 6"));
+    view.press("/zebra\r");
+    view.wait_until("every match counted", |t| last_bar(t).contains(" /zebra 1/15 "));
+    // Each match in turn, page by page: as many on each page as it draws.
+    let mut pages = Vec::new();
+    for _ in 0..15 {
+        let at = last_bar(&view.text());
+        pages.push(at.split(" page ").nth(1).and_then(|rest| rest.split('/').next()).unwrap().to_owned());
+        let before = view.text().len();
+        view.press("n");
+        view.wait_until("the next match", |t| t.get(before..).is_some_and(|t| last_bar(t) != at && last_bar(t).contains(" /zebra ")));
+    }
+    let counts: Vec<usize> = (1..=6).map(|page| pages.iter().filter(|at| **at == page.to_string()).count()).collect();
+    assert_eq!(counts, [2, 3, 2, 2, 3, 3], "{pages:?}");
+    view.press("\x7f");
+    // The last page: Zebra moved is tinted where it is drawn.
+    let before = view.text().len();
+    view.press("G");
+    view.wait_until("the last step", |t| t.get(before..).is_some_and(|t| drawn(t, "page 6/6 · slide 1, step 6 of 6")));
+    let plain_id = ids_after(&view.text(), PLACED).last().copied().unwrap();
+    let plain = pngs(&view.text()).into_iter().rfind(|(id, _)| *id == plain_id).unwrap().1;
+    view.press("/moves\r");
+    view.wait_until("the moved word, on each page", |t| {
+        last_bar(t).contains(" /moves ") && last_bar(t).contains("/6 ") && last_bar(t).contains(" page 6/6 ")
+    });
+    let (_, tinted) = next_image(&view, "the slide tinted", plain_id);
+    let scale = plain.width() as f32 / 960.0;
+    let changed: Vec<(f32, f32)> = tinted
+        .enumerate_pixels()
+        .zip(plain.pixels())
+        .filter(|((_, _, is), was)| is != was)
+        .map(|((x, y, _), _)| (x as f32 / scale, y as f32 / scale))
+        .collect();
+    let within = |(x, y): (f32, f32), [left, top, right, bottom]: [f32; 4]| (left..right).contains(&x) && (top..bottom).contains(&y);
+    assert!(changed.iter().filter(|at| within(**at, MOVED)).count() > 50, "no tint where the word is drawn");
+    assert!(!changed.iter().any(|at| within(*at, MOVES)), "tinted where the word was");
+    view.press("\x7fq");
+    assert!(view.finish().success());
+}
+
+/// Three slides: the first with a shape whose action leads to the third slide, which enters on its
+/// click, and a hyperlink on text to the next slide, which leaves on the same click; the second
+/// plain; the third with a click of its own.
+fn linked_steps() -> Vec<u8> {
+    let mut p = presentation(&[String::new(), "Two".into(), "Three".into()], 960.0, 540.0);
+    let third = p.slides[2].id;
+    let go = Shape { click: Some(hyperlink(Action::Slide { slide: third })), ..boxed(&mut p, [40.0, 40.0, 340.0, 100.0], "Go") };
+    let run = Run::with("Leaves", RunProps { link: Some(hyperlink(Action::NextSlide)), ..Default::default() });
+    let body = TextBody { paragraphs: vec![Paragraph { runs: vec![run], ..Default::default() }], ..Default::default() };
+    let leaves = Shape { text: Some(body), ..boxed(&mut p, [40.0, 200.0, 340.0, 260.0], "") };
+    let animation = |shape: &Shape, class, start| Animation { shape: shape.id, class, start, ..Default::default() };
+    let first = Arc::make_mut(&mut p.slides[0]);
+    first.animations = vec![animation(&go, AnimClass::Entrance, AnimStart::OnClick), animation(&leaves, AnimClass::Exit, AnimStart::WithPrevious)];
+    first.shapes = vec![go, leaves];
+    let three = p.slides[2].shapes[0].clone();
+    Arc::make_mut(&mut p.slides[2]).animations = vec![animation(&three, AnimClass::Emphasis, AnimStart::OnClick)];
+    deckcraft_pptx::export(&p).unwrap()
+}
+
+/// With steps as pages, `f` labels only the links that a page draws: before the click, the text's
+/// hyperlink and not the shape that hasn't entered; after it, the shape and not the text that left.
+/// A link to a slide goes to the page of its first step.
+#[test]
+fn pager_steps_links_are_those_each_page_draws() {
+    use crate::view_pager::{Session, drawn, letters, pty_works};
+    if !pty_works() {
+        return;
+    }
+    let path = write(tmp("slides-steps-links", "linked.pptx"), &linked_steps());
+    let mut view = Session::start(&path, &["--protocol", "kitty", "--per-row", "1", "--steps-as-pages", "on"], 160, 60);
+    view.wait_until("the first step", |t| drawn(t, "page 1/5 · slide 1, step 1 of 2"));
+    let follow = |view: &mut Session, then: &dyn Fn(&str) -> bool, what: &str| {
+        let before = view.text().len();
+        view.press("f");
+        view.wait_until("one label", |t| letters(&t[before..]).len() == 1);
+        let before = view.text().len();
+        view.press("s");
+        view.wait_until(what, |t| t.get(before..).is_some_and(then));
+    };
+    follow(&mut view, &|t| drawn(t, "page 3/5 · slide 2"), "the next slide, by the text's link");
+    let before = view.text().len();
+    view.press("\x7f");
+    view.wait_until("back", |t| t.get(before..).is_some_and(|t| drawn(t, "page 1/5 · slide 1, step 1 of 2")));
+    let before = view.text().len();
+    view.press("n");
+    view.wait_until("after the click", |t| t.get(before..).is_some_and(|t| drawn(t, "page 2/5 · slide 1, step 2 of 2")));
+    follow(&mut view, &|t| drawn(t, "page 4/5 · slide 3, step 1 of 2"), "the third slide's first step, by the shape's action");
+    view.press("q");
+    assert!(view.finish().success());
+}
+
+// Notes beside the slide (Spec-0020).
+
+/// Where the notes' column of a slide of 960 × 540 points is on its page.
+const COLUMN: [f32; 4] = [960.0 * (1.0 + GAP), 0.0, PAGE, 540.0];
+
+/// The gap between a slide and its notes' column, a share of the slide's width: a 400th.
+const GAP: f32 = 1.0 / 400.0;
+
+/// A page with its notes, as wide again as its slide by this share: the gap and the column, half
+/// of it. A slide of 960 points makes a page of 1,442.4, the gap from 960 to 962.4.
+const NOTED: f32 = 1.5 + GAP;
+const PAGE: f32 = 960.0 * NOTED;
+
+/// Three slides of 960 × 540 points: the first with notes, `Speak of zebras` again and again, whose
+/// first line runs the column's width; the second without; the third with notes longer than their
+/// column.
+fn noted() -> Presentation {
+    let mut p = presentation(&["One".into(), "Two".into(), "Three".into()], 960.0, 540.0);
+    let long: Vec<String> = (1..=80).map(|n| format!("Line {n} of the notes")).collect();
+    for (slide, notes) in [(0, "Speak of zebras, ".repeat(12)), (2, long.join("\n"))] {
+        let slide = Arc::make_mut(&mut p.slides[slide]);
+        slide.notes = TextBody::from_text(&notes);
+        slide.has_notes_slide = true;
+    }
+    p
+}
+
+/// With `--show-notes beside`, each page is its slide with a column on the right, half as wide,
+/// white, its notes drawn in it, and a clear gap between the two, a 400th of the slide wide. The
+/// column has a small gray title at its top right, `PRESENTATION NOTES`, on every page, laid over
+/// the notes, which start at the column's top and show faintly through its backing: a slide without
+/// notes has a column with the title alone, and notes taller than it are cut at its bottom, said.
+/// Without it, the pages are the slides alone.
+#[test]
+fn notes_beside_a_slide_widen_its_page_and_are_drawn_in_their_column() {
+    let path = exported("slides-notes", "noted.pptx", &noted());
+    let (pages, said) = printed(&path, &["--show-notes", "beside"]);
+    assert_eq!(said, "warning: page 3: notes cut short\n");
+    let sizes: Vec<(u32, u32)> = pages.iter().map(|page| page.dimensions()).collect();
+    assert!(pages.len() == 3 && shaped(&sizes, PAGE.into(), 540.0), "{sizes:?}");
+    let column: Vec<usize> = pages.iter().map(|page| ink_on(page, PAGE, COLUMN)).collect();
+    assert!(column[0] > 50 && column[1] == 0 && column[2] > column[0], "the notes' ink: {column:?}");
+    assert!(ink_on(&pages[1], PAGE, [0.0, 0.0, 960.0, 540.0]) > 20, "the slide beside it");
+    // The gap, clear from top to bottom, so the terminal's own colour shows; the slide and the
+    // column on each side of it, not.
+    let out = view(&path, &["--protocol", "kitty", "--show-notes", "beside"]);
+    let page = ::image::load_from_memory(&images(&out.stdout)[1].png).unwrap().to_rgba8();
+    let clear = |x: u32| (0..page.height()).all(|y| page.get_pixel(x, y).0[3] == 0);
+    // Above the bottom row, which deckcraft covers in part where the slide's height rounds up.
+    let opaque = |x: u32| (0..page.height() - 1).all(|y| page.get_pixel(x, y).0[3] > 240);
+    let gap: Vec<u32> = (0..page.width()).filter(|x| clear(*x)).collect();
+    let (first, last) = (gap[0], gap[gap.len() - 1]);
+    let slide = page.width() as f32 * 960.0 / PAGE;
+    assert!(last - first + 1 == gap.len() as u32 && (1..=4).contains(&gap.len()), "one gap, of a pixel or a few: {gap:?}");
+    assert!((first as f32 - slide).abs() <= 1.0, "right after the slide, at {slide}: {gap:?}");
+    assert!(opaque(first - 1) && opaque(last + 1), "the slide and the column beside it, opaque");
+    let white = |page: &::image::RgbImage| {
+        let x = page.width() * 3 / 4;
+        (0..page.height()).all(|y| page.get_pixel(x, y).0 == [255, 255, 255])
+    };
+    assert!(white(&pages[1]), "an empty column is white");
+    // The title, gray, at the top right of every column; nothing below it in an empty column.
+    let drawn_on = |page: &::image::RgbImage, [left, top, right, bottom]: [f32; 4]| {
+        let scale = page.width() as f32 / PAGE;
+        page.enumerate_pixels()
+            .filter(|(x, y, pixel)| {
+                let (x, y) = (*x as f32 / scale, *y as f32 / scale);
+                (left..right).contains(&x) && (top..bottom).contains(&y) && pixel.0 != [255, 255, 255]
+            })
+            .count()
+    };
+    let title = [PAGE - 160.0, 0.0, PAGE, 18.0];
+    assert!(pages.iter().all(|page| drawn_on(page, title) > 20), "the title on every page");
+    assert_eq!(drawn_on(&pages[1], [COLUMN[0], 18.0, PAGE, 540.0]), 0, "nothing under the title of an empty column");
+    // The notes start at the column's top, under the title, not below it.
+    let notes = [COLUMN[0], 0.0, PAGE - 160.0, 540.0];
+    let top = (0..540).find(|y| ink_on(&pages[0], PAGE, [notes[0], *y as f32, notes[2], *y as f32 + 1.0]) > 0);
+    assert!(top.is_some_and(|top| top < 12), "the notes' first ink at {top:?} points down");
+    // Under the title's backing, the notes' first line shows faintly: darker there than in an
+    // empty column, where the title is alone, and lighter than where the line has no backing.
+    let darkness = |page: &::image::RgbImage, [left, top, right, bottom]: [f32; 4]| {
+        let scale = page.width() as f32 / PAGE;
+        page.enumerate_pixels()
+            .filter(|(x, y, _)| (left..right).contains(&(*x as f32 / scale)) && (top..bottom).contains(&(*y as f32 / scale)))
+            .map(|(_, _, pixel)| u64::from(255 - pixel.0.iter().min().copied().unwrap_or(255)))
+            .sum::<u64>()
+    };
+    // Within the title's backing, which reaches some 99 points in, over the end of the notes' first
+    // line, some 57 points in.
+    let (backed, bare) = ([PAGE - 92.0, 2.0, PAGE - 62.0, 12.0], [COLUMN[0] + 60.0, 2.0, COLUMN[0] + 90.0, 12.0]);
+    let (under, alone, open) = (darkness(&pages[0], backed), darkness(&pages[1], backed), darkness(&pages[0], bare));
+    assert!(under > alone + 100 && under - alone < open, "the notes faint under the title: {under}, {alone} with the title alone, {open} unbacked");
+    let (pages, said) = printed(&path, &[]);
+    let sizes: Vec<(u32, u32)> = pages.iter().map(|page| page.dimensions()).collect();
+    assert!(said.is_empty() && shaped(&sizes, 960.0, 540.0), "{said} {sizes:?}");
+}
+
+/// A PowerPoint 97-2003 presentation's notes, `Say hello` and `Then wave` (deckcraft's builders put
+/// them in `old-talk.pps`), drawn in the column and found by `/`; `a` says that the format doesn't
+/// show animation steps.
+#[test]
+fn notes_ppt_are_drawn_and_searched() {
+    use crate::view_pager::{Session, drawn, last_bar, pty_works};
+    let path = write(tmp("slides-notes-ppt", "noted-talk.ppt"), &old_talk());
+    let (pages, said) = printed(&path, &["--show-notes", "beside"]);
+    assert!(said.is_empty() && pages.len() == 1, "{said}");
+    let (bare, _) = printed(&path, &[]);
+    let ratio = pages[0].width() as f32 / bare[0].width() as f32 * bare[0].height() as f32 / pages[0].height() as f32;
+    assert!((ratio - NOTED).abs() < 0.01, "a gap and a column half as wide: {ratio}");
+    let wide = NOTED * bare[0].width() as f32 * 540.0 / bare[0].height() as f32;
+    let column = wide / NOTED * (1.0 + GAP);
+    assert!(ink_on(&pages[0], wide, [column, 0.0, wide, 540.0]) > 50, "the notes in their column");
+    if !pty_works() {
+        return;
+    }
+    let mut view = Session::start(&path, &["--protocol", "kitty", "--pager", "--show-notes", "beside"], 160, 60);
+    view.wait_until("the slide", |t| drawn(t, "page 1/1"));
+    view.press("/wave\r");
+    view.wait_until("found in the notes", |t| last_bar(t).contains(" /wave 1/1 "));
+    let before = view.text().len();
+    view.press("\x7fa");
+    view.wait_until("said", |t| t.get(before..).is_some_and(|t| last_bar(t).contains("this format doesn't show animation steps (PowerPoint does)")));
+    view.press("q");
+    assert!(view.finish().success());
+}
+
+/// In the pager, `m` puts the notes beside the slide and takes them away on the same page, its
+/// width as wide again by half and a gap; `/` finds a word of the notes after the slide's words, tinted in
+/// the column; and with the steps on, on each page of the slide.
+#[test]
+fn pager_notes_m_keeps_the_page_and_slash_finds_the_notes_after_the_slide() {
+    use crate::view_pager::{Session, drawn, last_bar, pngs, pty_works};
+    if !pty_works() {
+        return;
+    }
+    let mut p = presentation(&["Opening".into(), "Zebra slide".into()], 960.0, 540.0);
+    let shape = p.slides[1].shapes[0].id;
+    let second = Arc::make_mut(&mut p.slides[1]);
+    second.notes = TextBody::from_text("Zebra notes");
+    second.has_notes_slide = true;
+    second.animations = vec![Animation { shape, ..Default::default() }];
+    let path = exported("slides-notes-pager", "noted.pptx", &p);
+    let mut view = Session::start(&path, &["--protocol", "kitty", "--per-row", "1"], 160, 60);
+    view.wait_until("the first slide", |t| drawn(t, "page 1/2"));
+    let before = view.text().len();
+    view.press("\x1b[C");
+    view.wait_until("the second slide", |t| t.get(before..).is_some_and(|t| drawn(t, "page 2/2")));
+    let shape_of = |t: &str| pngs(t).last().map(|(_, page)| page.width() as f32 / page.height() as f32).unwrap();
+    let alone = shape_of(&view.text());
+    let before = view.text().len();
+    view.press("m");
+    let wider = |t: &str| pngs(t).iter().any(|(_, page)| (page.width() as f32 / page.height() as f32 / alone - NOTED).abs() < 0.01);
+    view.wait_until("the notes beside, the page as wide again by half", |t| t.get(before..).is_some_and(|t| drawn(t, "page 2/2") && wider(t)));
+    view.press("/zebra\r");
+    view.wait_until("the slide's word first", |t| last_bar(t).contains(" /zebra 1/2 ") && last_bar(t).contains(" page 2/2 "));
+    let before = view.text().len();
+    view.press("n");
+    view.wait_until("the notes' word", |t| t.get(before..).is_some_and(|t| last_bar(t).contains(" /zebra 2/2 ")));
+    let before = view.text().len();
+    view.press("\x7fa");
+    view.wait_until("the steps", |t| t.get(before..).is_some_and(|t| drawn(t, "page 3/3 · slide 2, step 2 of 2")));
+    view.press("/zebra\r");
+    view.wait_until("the notes on each page of the slide", |t| last_bar(t).contains("/3 ") && last_bar(t).contains(" /zebra "));
+    let before = view.text().len();
+    view.press("\x7fm");
+    view.wait_until("the notes gone, the page kept", |t| t.get(before..).is_some_and(|t| drawn(t, "page 3/3 · slide 2, step 2 of 2")));
+    view.press("q");
+    assert!(view.finish().success());
+}
+
+/// `a`, then `m`, then `a` again, on a slide with 2 clicks and notes: the page as wide again by
+/// half with the notes, named `slide 1, step 3 of 3` with the steps and `slide 1` without, the same
+/// slide each time.
+#[test]
+fn pager_steps_and_notes_turn_together_on_the_same_slide() {
+    use crate::view_pager::{Session, drawn, last_bar, pngs, pty_works};
+    if !pty_works() {
+        return;
+    }
+    let mut p = presentation(&["Clicked".into(), "Next".into()], 960.0, 540.0);
+    let shape = p.slides[0].shapes[0].id;
+    let first = Arc::make_mut(&mut p.slides[0]);
+    first.notes = TextBody::from_text("Notes of the first slide");
+    first.has_notes_slide = true;
+    first.animations = vec![
+        Animation { shape, ..Default::default() },
+        Animation { shape, class: AnimClass::Emphasis, effect: "pulse".into(), ..Default::default() },
+    ];
+    let path = exported("slides-steps-notes", "both.pptx", &p);
+    let mut view = Session::start(&path, &["--protocol", "kitty", "--per-row", "1"], 160, 60);
+    view.wait_until("the first slide", |t| drawn(t, "page 1/2"));
+    let shape_of = |t: &str| pngs(t).last().map(|(_, page)| page.width() as f32 / page.height() as f32).unwrap();
+    let alone = shape_of(&view.text());
+    let before = view.text().len();
+    view.press("a");
+    view.wait_until("its last step", |t| t.get(before..).is_some_and(|t| drawn(t, "page 3/4 · slide 1, step 3 of 3")));
+    let before = view.text().len();
+    view.press("m");
+    let wider = |t: &str| pngs(t).iter().any(|(_, page)| (page.width() as f32 / page.height() as f32 / alone - NOTED).abs() < 0.01);
+    view.wait_until("the notes beside, the page as wide again by half", |t| {
+        t.get(before..).is_some_and(|t| drawn(t, "page 3/4 · slide 1, step 3 of 3") && wider(t))
+    });
+    let before = view.text().len();
+    view.press("a");
+    view.wait_until("the slide at rest", |t| t.get(before..).is_some_and(|t| drawn(t, "page 1/2") && !last_bar(t).contains("slide 1")));
+    view.press("q");
+    assert!(view.finish().success());
+}
+
+// Review fixes (Spec-0020).
+
+/// A presentation's steps lay it out again at a value, never for the window: `--per-row width`
+/// shows a page as wide as the window, with the steps on or off, and `a` keeps that zoom.
+#[test]
+fn pager_steps_keep_a_zoom_to_the_windows_width() {
+    use crate::view_pager::{Session, drawn, last_bar, pty_works};
+    if !pty_works() {
+        return;
+    }
+    let path = exported("slides-steps-width", "steps.pptx", &steps());
+    let mut view = Session::start(&path, &["--protocol", "kitty", "--per-row", "width"], 160, 40);
+    view.wait_until("the first slide, as wide as the window", |t| drawn(t, "page 1/3") && last_bar(t).contains(" · width · "));
+    let before = view.text().len();
+    view.press("a");
+    view.wait_until("its steps, still as wide", |t| {
+        t.get(before..).is_some_and(|t| drawn(t, "page 6/9 · slide 1, step 6 of 6") && last_bar(t).contains(" · width · "))
+    });
+    view.press("q");
+    assert!(view.finish().success());
+}
+
+/// A presentation gone into from a list, with its steps on, starts on its first page, as one opened
+/// by itself does: it is opened, not turned.
+#[test]
+fn pager_steps_a_presentation_gone_into_from_a_list_starts_on_its_first_page() {
+    use crate::view_pager::{Session, drawn, pty_works};
+    if !pty_works() {
+        return;
+    }
+    let dir = tmp("slides-steps-list", "shelf");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("a.pptx"), deckcraft_pptx::export(&steps()).unwrap()).unwrap();
+    std::fs::write(dir.join("b.pptx"), deck(1, 960.0, 540.0)).unwrap();
+    let mut view = Session::start(&dir, &["--protocol", "kitty", "--steps-as-pages", "on"], 160, 40);
+    view.wait_until("the list", |t| drawn(t, "1/2"));
+    let before = view.text().len();
+    view.press("\r");
+    view.wait_until("its first page", |t| t.get(before..).is_some_and(|t| drawn(t, "page 1/9 · slide 1, step 1 of 6")));
+    view.press("q");
+    assert!(view.finish().success());
+}
+
+/// In a list, a presentation through a pipe is a tile of its first slide at rest, whatever the
+/// steps: `Alpha`, which enters on the first click, is there.
+#[test]
+fn steps_a_piped_presentation_in_a_list_is_a_tile_at_rest() {
+    let other = write(tmp("slides-steps-piped", "other.pptx"), &deck(1, 960.0, 540.0));
+    let mut child = piped().args([other.to_str().unwrap(), "--steps-as-pages", "on"]).spawn().unwrap();
+    let mut stdin = child.stdin.take().unwrap();
+    let bytes = deckcraft_pptx::export(&steps()).unwrap();
+    let writer = std::thread::spawn(move || stdin.write_all(&bytes));
+    let out = child.wait_with_output().unwrap();
+    writer.join().unwrap().unwrap();
+    assert!(out.status.success(), "{}", text(&out.stderr));
+    let tiles = images(&out.stdout);
+    assert_eq!(tiles.len(), 2, "{}", text(&out.stderr));
+    let first = ::image::load_from_memory(&tiles[0].png).unwrap().to_rgb8();
+    assert!(ink(&first, ALPHA) > 5, "the slide at rest, Alpha there");
 }

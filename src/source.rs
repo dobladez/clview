@@ -1216,7 +1216,9 @@ pub(crate) trait Source {
     /// width, and the room it was laid out for, both exactly as asked ([`Backend::open_at`],
     /// [`Source::relayout`]), never what the source made of them: the viewer compares them with what
     /// it wants, and a source that answered otherwise would be laid out again on every pass. No
-    /// values and no room for what is laid out once and for all.
+    /// values and no room for what is laid out once and for all; values and no room for what is laid
+    /// out again at its values but the same in any room (a presentation's steps), which the viewer
+    /// then zooms as any page.
     fn laid_at(&self) -> (Values, Option<Room>) {
         (Values::default(), None)
     }
@@ -1255,6 +1257,12 @@ pub(crate) trait Source {
     /// Where `anchor`, from this source or one it was laid out again from, is in this layout: the page
     /// it starts on, and how far down it, in points. `None` for one this source doesn't know.
     fn find(&self, _anchor: &Anchor) -> Option<(usize, f32)> {
+        None
+    }
+    /// The name of page `page`, for the status line to say after the page's number (`slide 7, step 2
+    /// of 3`): asked once for each page when the source is shown. `None` for a page that has no name
+    /// beside its number, the default.
+    fn label(&self, _page: usize) -> Option<String> {
         None
     }
     /// Its text, for the reader to search (`/`): read on threads or in a process of the source's

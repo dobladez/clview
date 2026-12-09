@@ -3461,7 +3461,7 @@ fn what_has_no_dark_form_isnt_asked_and_d_says_which_formats_go_dark() {
         return;
     }
     let pdf = fixture("no-dark", 1);
-    let mut view = Session::start_on(Terminal { background: Some(DARK), ..KITTY }, &pdf, &["--pager"], 80, 40);
+    let mut view = Session::start_on(Terminal { background: Some(DARK), ..KITTY }, &pdf, &["--pager"], 80, 44);
     assert_eq!(last_corner(&view, 1), [255; 3]);
     view.press("D");
     const SAID: &str = "this format doesn't go dark (Mermaid, Markdown and others do)";
@@ -4644,7 +4644,9 @@ fn next_file_is_listed_in_the_keys_of_a_file_from_a_list_and_faint_in_one_a_link
     let pdf = linked("next-file-keys");
     let other = pdf.with_file_name("other.pdf");
     std::fs::write(&other, crate::fixtures::linked()).unwrap();
-    let mut view = Session::start_on(KITTY, &pdf, &[other.to_str().unwrap()], 80, 40);
+    // 44 rows: the keys wrapped take 43, the presentations' `a` and `m` among them. With fewer, `?`
+    // gives each key one line, cut.
+    let mut view = Session::start_on(KITTY, &pdf, &[other.to_str().unwrap()], 80, 44);
     view.wait_until("the list", |t| drawn(t, "1/2"));
     view.press("\r");
     view.wait_until("the file", |t| drawn(t, "page 1/3"));
@@ -6620,10 +6622,12 @@ fn config_keys_show_in_a_settings_line_and_its_phrase() {
     assert!(view.finish().success());
 }
 
-/// `?` in a window of 80 columns cuts no line: what a line says goes on over the next row. A
+/// `?` in a window of 80 columns, 44 rows (all the keys of a build with every backend, those of
+/// presentations among them), cuts no line: what a line says goes on over the next row. A
 /// setting's line says what its keys do and then two of the formats they do it to. The keys that
 /// do nothing on what is shown are faint, by what the file says of itself: on a PDF `D`, `[ ]`,
-/// `{ }`, `s` and `T`, and on a Markdown document `T` alone. As text cells too.
+/// `{ }`, `s`, `T` and, with presentations, `a` and `m`; on a Markdown document `T`, `a` and `m`
+/// alone. As text cells too.
 #[cfg(feature = "word")]
 #[test]
 fn the_keys_at_80_columns_are_whole_and_those_that_do_nothing_here_are_faint() {
@@ -6634,12 +6638,13 @@ fn the_keys_at_80_columns_are_whole_and_those_that_do_nothing_here_are_faint() {
     let faint = |keys: &str| format!("\x1b[2m {keys} ");
     let listed = |shown: &str, keys: &str| bar(shown).contains(&format!(" {keys} "));
     for terminal in [KITTY, TEXT_ONLY] {
-        let mut view = Session::start_on(terminal, &fixture("keys-faint", 2), &["--pager"], 80, 40);
+        let mut view = Session::start_on(terminal, &fixture("keys-faint", 2), &["--pager"], 80, 44);
         view.wait_until("page 1", |t| drawn(t, "page 1/2"));
         let from = view.text().len();
         let shown = keys_shown(&mut view, from);
         assert!(!shown.contains('…'), "a line cut: {shown:?}");
-        for keys in SETTINGS.iter().chain(&["T"]) {
+        let presentations: &[&str] = if cfg!(feature = "slides") { &["a", "m"] } else { &[] };
+        for keys in SETTINGS.iter().chain(&["T"]).chain(presentations) {
             assert!(bar(&shown).contains(&faint(keys)), "{keys} isn't faint on a PDF: {shown:?}");
         }
         for keys in ["q", "?", "f", "/", "c", "+ -", "backspace"] {
@@ -6656,7 +6661,7 @@ fn the_keys_at_80_columns_are_whole_and_those_that_do_nothing_here_are_faint() {
         view.press("qq");
         assert!(view.finish().success());
     }
-    let mut view = Session::start_on(KITTY, &long_markdown("keys-faint", "long.md"), &["--pager"], 80, 40);
+    let mut view = Session::start_on(KITTY, &long_markdown("keys-faint", "long.md"), &["--pager"], 80, 44);
     view.wait_until("page 1", |t| t.contains("  page 1/"));
     let from = view.text().len();
     let shown = keys_shown(&mut view, from);
@@ -6664,7 +6669,14 @@ fn the_keys_at_80_columns_are_whole_and_those_that_do_nothing_here_are_faint() {
     for keys in SETTINGS {
         assert!(listed(&shown, keys) && !bar(&shown).contains(&faint(keys)), "{keys} is faint on Markdown, or isn't listed: {shown:?}");
     }
-    assert!(bar(&shown).contains(&faint("T")) && shown.matches("\x1b[2m").count() == 1, "the contents alone are faint: {shown:?}");
+    // The keys of the faint rows: a row of keys starts with two spaces, and a wrapped line's own
+    // rows after its first with more.
+    fn keyed(row: &str) -> Option<&str> {
+        row.strip_prefix("  ").filter(|rest| !rest.starts_with(' ')).and_then(|rest| rest.split("  ").next())
+    }
+    let faint_keys: Vec<&str> = shown.split("\x1b[2m").skip(1).filter_map(keyed).collect();
+    let expected: &[&str] = if cfg!(feature = "slides") { &["T", "a", "m"] } else { &["T"] };
+    assert_eq!(faint_keys, expected, "the contents alone are faint, and the presentations' settings: {shown:?}");
     view.press("qq");
     assert!(view.finish().success());
 }
