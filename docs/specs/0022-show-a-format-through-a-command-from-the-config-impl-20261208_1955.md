@@ -447,3 +447,15 @@ Two bugs that the lead found by hand on `f718efe`.
     approved in the reader's config, in a `--config` file and by the option. It runs the real `dot`
     where it is installed, and a fake one otherwise. Both ways pass.
   - `an_option_that_applies_to_all_is_taken_for_any_file` is new, a unit test of `takes_all`.
+
+## A block not run says which tool
+
+The owner's decision, after the bug above: without the pager, an unapproved block's warning named
+neither the tool nor the option, which hid a config that clv did not read. Now `view` warns once
+for each consent that `Opener::refused` gives, after the pages: `Graphviz not run: give
+--approve-tools graphviz, or set approve-tools in the config`. The page's own warning stays, since
+it says which page, and the viewer does not know that. A list of two such documents warns once.
+
+- **Seen failing**, with the warnings left out:
+  `convert_fence_a_block_not_run_through_a_pipe_names_its_tool`, a ` ```dot ` block and a
+  ` ```plantuml ` block, each tool named once, and neither named once both are approved.

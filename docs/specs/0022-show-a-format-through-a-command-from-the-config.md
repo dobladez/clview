@@ -129,7 +129,8 @@ in the config runs without a question.
   - A file shows one page that names the program and says that `A` approves it.
   - A list's tile says the same, and `A` on that tile approves it.
   - A fenced block stays code, and the status line says once which key approves its external tool.
-  - Through a pipe, clv refuses the file and names the option.
+  - Through a pipe, clv refuses the file and names the option. A block stays code, and a warning
+    names each tool not run and the option that approves it.
 - **`A`** (`approve-tool`) adds the external tool to `approve-tools` and opens the file again. The
   autosave file keeps the option, as it keeps a setting
   ([ADR-0046](../adr/0046-the-place-of-import-sets-which-wins-and-clv-never-edits-the-config.md)).

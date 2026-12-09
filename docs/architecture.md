@@ -1116,7 +1116,8 @@ case. A command is a list of arguments, each cut into `Piece`s at its placeholde
   `Asking` wraps that source with its `consent`. A picture or a block (`Open::Whole`) can't show a
   page, so `asked` records the key in `REFUSED` and fails it, and `Backend::refused` gives the
   consent to the pager, which says its key once (`Pager::refused_on`, `say_refused`) and keeps it
-  with the words it said (`Pager::prompt`). `Nav::painted` records the message that it draws
+  with the words it said (`Pager::prompt`). Without the pager, `view` warns once for each consent
+  that `Opener::refused` gives, after the pages, and names its option. `Nav::painted` records the message that it draws
   (`Nav::drawn`), with what the line showed of it (`Said`, from `shown_of`, as `cut` cuts it), and
   a key takes that record into `Nav::was`. `approve-tool` (`Pager::allow`)
   approves the consent of the page or the tile, or else the one in `prompt`, only where `was` holds

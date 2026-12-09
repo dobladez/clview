@@ -1432,6 +1432,12 @@ fn view(args: &[String], backends: &'static [&'static dyn Backend]) -> Result<()
     if tidies {
         sweep::remember(&sent);
     }
+    // What a document's blocks were refused for: no key can approve it here, so the option is said,
+    // once for each refused. The page's own warning says which page.
+    for consent in opener.refused() {
+        let option = consent.option.trim_start_matches('-');
+        note(&format!("warning: {} not run: give {} {}, or set {option} in the config", consent.name, consent.option, consent.value));
+    }
     printed?;
     // Each was said before the pages; the exit status says it too, as for a page that failed.
     said.map_or(Ok(()), |said| Err(said.into()))

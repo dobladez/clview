@@ -1799,6 +1799,8 @@ clv runs one only once you approve it, because its program can read more than th
 - A fenced block stays code. The status line says once which key approves its external tool:
   `Graphviz not run: A approves it`.
 - When clv prints without the pager, into a pipe too, it refuses the file and names the option.
+  A block stays code, and a warning names each external tool that did not run, with the option:
+  `Graphviz not run: give --approve-tools graphviz, or set approve-tools in the config`.
 
 `A` (`approve-tool`) approves the external tool that the page or the tile asks for, and shows the
 file. A file in an archive is read again from the archive. In a list, `A` shows each tile that

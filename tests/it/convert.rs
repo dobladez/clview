@@ -867,3 +867,22 @@ fn convert_fence_an_approved_dot_block_is_drawn() {
     assert!(text(&out.stderr).contains("2 of its blocks could not be drawn"), "not approved: {}", text(&out.stderr));
     assert_eq!(red(&out), 0, "not approved: code");
 }
+
+/// Through a pipe, a block whose tool isn't approved stays code, and a warning names each tool
+/// refused, with the option that approves it: no key can approve it there.
+#[cfg(feature = "word")]
+#[test]
+fn convert_fence_a_block_not_run_through_a_pipe_names_its_tool() {
+    let path = crate::view_pager::fake_dot("convert-fence-not-run");
+    let file = written("convert-fence-not-run", "a.md", format!("# Two\n\n```dot\n{RED_GRAPH}\n```\n\n```plantuml\n@startuml\n@enduml\n```\n"));
+    let out = shown_on(&home("convert-fence-not-run", ""), path, &file, &[]);
+    assert!(out.status.success(), "{}", text(&out.stderr));
+    let said = text(&out.stderr);
+    assert!(said.contains("page 1: 2 of its blocks could not be drawn"), "{said}");
+    for (name, value) in [("Graphviz", "graphviz"), ("PlantUML", "plantuml")] {
+        let warning = format!("warning: {name} not run: give --approve-tools {value}, or set approve-tools in the config\n");
+        assert_eq!(said.matches(&warning).count(), 1, "{name}: {said}");
+    }
+    let approved = shown_on(&home("convert-fence-not-run", ""), path, &file, &["--approve-tools", "graphviz,plantuml"]);
+    assert!(!text(&approved.stderr).contains("not run"), "approved: {}", text(&approved.stderr));
+}
