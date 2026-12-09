@@ -28,9 +28,9 @@ use card::{Run, code, words};
 use super::later::Reopen;
 use super::{
     Again, BACKENDS, Backend, Consent, Data, Deferred, Format, HEAD, Input, Item, Opened, Pool, Render, Reopener, Room, Source, Stamp, Table, Tabled,
-    opener,
+    Values, opener,
 };
-use crate::args::{OptionSpec, Parsed, Settable, Shape};
+use crate::args::{OptionSpec, OwnedOptions, Parsed, Settable, Shape};
 
 /// The most output a command may write, to its stdout or to `{out}`: past it, its group is killed.
 pub(super) const MAX_OUTPUT: u64 = 128 << 20;
@@ -1296,35 +1296,68 @@ fn missing(path: &str, converter: &Converter, options: &Parsed<'_>, how: Open) -
 }
 
 /// `notice` drawn as a card ([`card`]) in place of the file at `path`, as a page or a list's tile, by
-/// the backend that shows drawings; with `consent`, what it asks for, if anything ([`Carded`]).
+/// the backend that shows drawings; with `consent`, what it asks for, if anything ([`Carded`]). A
+/// tile's card keeps the page's, for the file gone into from its tile ([`Source::tile`]).
 fn carded(path: &str, notice: Notice, consent: Option<Consent>, options: &Parsed<'_>, how: Open) -> Result<Opened, String> {
     let refused = format!("{path}: {}", notice.line);
-    let page = match how {
-        Open::Tile(_) => card::tile(&notice.tile),
-        Open::At(_) | Open::Whole => card::page(&notice.title, &notice.paragraphs),
-    };
-    let head = page.get(..HEAD as usize).unwrap_or(&page).to_vec();
-    let others: Vec<&dyn Backend> = BACKENDS.iter().copied().filter(|backend| backend.name() != Converters.name()).collect();
+    let others: Vec<&'static dyn Backend> = BACKENDS.iter().copied().filter(|backend| backend.name() != Converters.name()).collect();
     let name = format!("{path} (card)");
-    let Some(backend) = opener(&others, &name, &head) else { return Err(refused) };
-    let again: Again = Arc::new(move || Ok(page.clone()));
-    let opened = match how {
-        Open::Tile(room) => backend.open_tile(Input::held(name, head, again), options, room)?,
-        Open::At(room) => backend.open_at(Input::held(name, head, again), options, room)?,
-        Open::Whole => backend.open(Input::held(name, head, again), options)?,
-    };
-    match opened {
-        Opened::Pages(pages) => Ok(Opened::Pages(Box::new(Carded { pages, consent, line: notice.line }))),
-        Opened::Files(_) => Err(refused),
+    let page = card::page(&notice.title, &notice.paragraphs);
+    let head = |drawing: &[u8]| drawing.get(..HEAD as usize).unwrap_or(drawing).to_vec();
+    let Some(backend) = opener(&others, &name, &head(&page)) else { return Err(refused) };
+    let card = Card { name, page, backend, options: Arc::new(options.owned()), consent, line: notice.line };
+    match how {
+        Open::Tile(room) => {
+            let tile = card::tile(&notice.tile);
+            let first = head(&tile);
+            let again: Again = Arc::new(move || Ok(tile.clone()));
+            match backend.open_tile(Input::held(card.name.clone(), first, again), options, room)? {
+                Opened::Pages(pages) => Ok(Opened::Pages(Box::new(Carded { pages, whole: Some(Arc::new(card.clone())), card }))),
+                Opened::Files(_) => Err(refused),
+            }
+        }
+        Open::At(room) => card.opened(Some(room)).map(|carded| Opened::Pages(Box::new(carded))).map_err(|_| refused),
+        Open::Whole => card.opened(None).map(|carded| Opened::Pages(Box::new(carded))).map_err(|_| refused),
     }
 }
 
-/// A card in place of a file: its pages, the [`Consent`] it asks for, if any, and the line that
-/// says it where no page is drawn ([`Source::stands_in`]).
-struct Carded {
-    pages: Box<dyn Source + Send>,
+/// What a card in place of a file is made of: its page, as SVG, the backend that draws it with the
+/// options it was opened with, the [`Consent`] it asks for, if any, and the line that says it where
+/// no page is drawn ([`Source::stands_in`]).
+#[derive(Clone)]
+struct Card {
+    name: String,
+    page: Vec<u8>,
+    backend: &'static dyn Backend,
+    options: Arc<OwnedOptions>,
     consent: Option<Consent>,
     line: String,
+}
+
+impl Card {
+    /// The card's page, opened for `room`, or as the backend opens a file without one.
+    fn opened(self, room: Option<Room>) -> Result<Carded, String> {
+        let page = self.page.clone();
+        let head = page.get(..HEAD as usize).unwrap_or(&page).to_vec();
+        let again: Again = Arc::new(move || Ok(page.clone()));
+        let input = Input::held(self.name.clone(), head, again);
+        let opened = match room {
+            Some(room) => self.backend.open_at(input, &self.options.parsed(), room)?,
+            None => self.backend.open(input, &self.options.parsed())?,
+        };
+        match opened {
+            Opened::Pages(pages) => Ok(Carded { pages, whole: None, card: self }),
+            Opened::Files(_) => Err("it holds files".into()),
+        }
+    }
+}
+
+/// A card in place of a file ([`Card`]): its pages, and for a list's tile, the card whose page the
+/// file shows once gone into.
+struct Carded {
+    pages: Box<dyn Source + Send>,
+    whole: Option<Arc<Card>>,
+    card: Card,
 }
 
 impl Source for Carded {
@@ -1349,11 +1382,21 @@ impl Source for Carded {
     }
 
     fn consent(&self) -> Option<Consent> {
-        self.consent.clone()
+        self.card.consent.clone()
     }
 
     fn stands_in(&self) -> Option<String> {
-        Some(self.line.clone())
+        Some(self.card.line.clone())
+    }
+
+    /// A tile's card, gone into: the card's page, opened for `room`.
+    fn relayout(&self, _values: Values, room: Room) -> Option<super::Job> {
+        let card = Card::clone(self.whole.as_deref()?);
+        Some(Box::new(move || card.opened(Some(room)).map(|carded| Box::new(carded) as Box<dyn Source + Send>)))
+    }
+
+    fn tile(&self) -> bool {
+        self.whole.is_some()
     }
 }
 

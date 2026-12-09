@@ -6964,6 +6964,35 @@ fn approve_tool_a_lone_card_opens_the_pager() {
     assert!(view.finish().success());
 }
 
+/// A Graphviz file gone into from its tile in a list shows the full card, its gray body under the
+/// band, not the tile's band alone; `A` there approves the tool and shows the graph.
+#[cfg(all(feature = "convert", feature = "svg"))]
+#[test]
+fn approve_tool_a_tiles_file_shows_the_full_card() {
+    if !pty_works() {
+        return;
+    }
+    let terminal = Terminal { path: Some(fake_dot("enter")), ..KITTY };
+    let red = crate::view::tmp("approve-tool-enter", "a.dot");
+    let blue = red.with_file_name("b.dot");
+    std::fs::write(&red, dot_text("red")).unwrap();
+    std::fs::write(&blue, dot_text("blue")).unwrap();
+    let command = format!("exec '{BIN}' '{}' '{}' --no-config", red.display(), blue.display());
+    let mut view = Session::start_command(terminal, &command, 120, 40);
+    view.wait_until("the list", |t| drawn(t, "1/2 · 2 per row") && pages_sent(t).len() >= 2);
+    assert!(pages_sent(&view.text()).iter().all(|tile| !has_a_body(tile)), "the tiles, bands alone");
+    let before = view.text().len();
+    view.press("\r");
+    view.wait_until("the full card", |t| t.get(before..).is_some_and(|t| pages_sent(t).iter().any(has_a_body)));
+    view.wait_until("what A does", |t| t.get(before..).is_some_and(|t| t.contains("use \"dot\"")));
+    let before = view.text().len();
+    view.press("A");
+    view.wait_until("allowed", |t| t.get(before..).is_some_and(|t| t.contains("Graphviz approved")));
+    view.wait_until("the graph", |t| t.get(before..).is_some_and(|t| corners(t).last() == Some(&[255, 0, 0])));
+    view.press("q");
+    assert!(view.finish().success());
+}
+
 /// The status line on a page that asks names the key bound to `approve-tool`, and the program in
 /// what survives the cut of a narrow line; `A` unbound, it says nothing of it.
 #[cfg(all(feature = "convert", feature = "svg"))]

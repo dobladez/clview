@@ -1820,7 +1820,8 @@ clv runs one only once you approve it, because its program can read more than th
   The card writes the program's name, in quotes, and the config's line in a monospace font, as
   code. The card always says `"A"`, the key bound by default, even if you bound `approve-tool` to
   another key. The status line names the key that is bound: `Press "A" to allow clv to use "dot"`.
-- A list's tile shows the band alone, larger: the sign, then `dot not approved`.
+- A list's tile shows the band alone, larger: the sign, then `dot not approved`. Go into the tile,
+  and the file shows the full card.
 - A fenced block stays code. The status line says once which key approves its external tool:
   `Graphviz not run: press "A" to allow "dot"`.
 - When clv prints without the pager, into a pipe too, it refuses the file in one line: `g.dot:

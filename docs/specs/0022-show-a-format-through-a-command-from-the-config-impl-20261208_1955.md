@@ -583,3 +583,19 @@ card, since a list opens the pager. The card tests all gave `--pager`, so none s
   the config, and a stdout that isn't a terminal still print, and so still refuse in one line.
 - **Seen failing**, with `src/view/mod.rs` as it was: `approve_tool_a_lone_card_opens_the_pager`
   (no `--pager`) never saw the card; it got the one-line refusal.
+
+### A card's file entered from its tile shows the full card
+
+The owner's second finding: in a list, Enter on a Graphviz tile showed the tile's card again, the
+band alone and large, not the full card. The pager keeps the source that a tile opened with
+when the reader goes into it, unless that source says it is a tile alone (`Source::tile`). The
+card's did not.
+
+- **The fix**, through the contract as it is: `carded` keeps what makes the card's page (`Card`:
+  the SVG, the backend that draws it, the options, the consent and the line) in a tile's
+  `Carded`. That `Carded` says `tile()`, and its `relayout` opens the page for the window's room,
+  as a PDF's tile is opened whole. The core is unchanged, and names no tool.
+- **`A` still approves**, on the entered card (the new test) and on a tile
+  (`approve_tool_on_a_tile_shows_each_tile_that_asked`), and the graph shows.
+- **Seen failing**, with `src/source/convert.rs` as it was: `approve_tool_a_tiles_file_shows_the_full_card`
+  never saw a page with the card's gray body after Enter.
