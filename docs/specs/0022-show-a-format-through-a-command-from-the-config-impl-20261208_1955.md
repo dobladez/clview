@@ -163,3 +163,15 @@ surprises, and what a later reader would want.
   - names not lowercased and kept twice: `names_are_words_read_in_lowercase_each_once`.
   - The `?` and `--help` tests that changed (`the_keys_at_80_columns_…`, `help_and_version`,
     `generate_config_…`) failed before their fixes, as the run that found them showed.
+
+## The Done checklist
+
+- The gates passed after the last task: `cargo fmt --check`, clippy with `-D warnings`, and
+  `cargo test -j 2` (771 unit tests, 432 in `tests/it`, 13 in `tests/docs.rs`).
+- The tests are named in each task's "Seen failing" above.
+- The docs: the manual's Converted formats, its option, `A`, the template, the autosave file and
+  Limits; the architecture's Files, Backends, the contract, the config and Converters; ADR-0049 in
+  the index; `CONTRIBUTING.md`'s Tests; the changelog; README's table and Plans, and the backlog's
+  diagram languages, which a backend in Rust still would draw.
+- **Open:** the two manual checks, in kitty and with real programs. The spec stays
+  `Implementing` until the owner has seen them.

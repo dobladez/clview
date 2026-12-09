@@ -252,12 +252,12 @@ One checkbox each: a session's work, and a commit that builds and passes on its 
 
 ## Done
 
-- [ ] The quality gates in [`CONTRIBUTING.md`](../../CONTRIBUTING.md#quality-gates) pass.
-- [ ] Tests added, each seen failing without the change: name them.
+- [x] The quality gates in [`CONTRIBUTING.md`](../../CONTRIBUTING.md#quality-gates) pass.
+- [x] Tests added, each seen failing without the change: name them.
 - [ ] Manual: in kitty, a Graphviz file, a ` ```dot ` block in Markdown, a Typst document searched
   with `/`, and a PlantUML diagram, each through its preset once allowed.
 - [ ] Manual: a converter that hangs (`sleep 100`) killed at its time, with no process left in `ps`.
-- [ ] The docs say what shipped ([When a spec is Done](README.md#when-a-spec-is-done)).
+- [x] The docs say what shipped ([When a spec is Done](README.md#when-a-spec-is-done)).
 
 ## Changelog
 
