@@ -821,10 +821,14 @@ pub(super) struct Converter {
 
 impl Converter {
     /// The extension by which it converts the file at `path`, which starts with `head`: the longest
-    /// of those the name ends with, if its first bytes start as it says.
+    /// of those the name ends with, if its first bytes start as it says. A preset yields a file that
+    /// another backend is sure of ([`Backend::opens`]), by its name and its bytes: a Word 97-2003
+    /// template named `.dot` is Word's, not Graphviz's. A reader's own table takes what it names.
     fn converts(&self, path: &str, head: &[u8]) -> Option<&'static str> {
         let starts = self.starts_with.is_empty() || self.starts_with.iter().any(|prefix| head.starts_with(prefix));
-        starts.then(|| self.named(path)).flatten()
+        let extension = starts.then(|| self.named(path)).flatten()?;
+        let yields = self.preset && BACKENDS.iter().any(|backend| !backend.runs_programs() && backend.opens(path, head));
+        (!yields).then_some(extension)
     }
 
     /// The longest of its extensions that the file name at the end of `path` ends with, after a dot

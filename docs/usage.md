@@ -1758,7 +1758,10 @@ run it again once the file changed on disk.
 wins over a backend for the same extension. A name matches an extension when it ends with a dot and
 then the extension. When two external tools match a file, the one whose extension matches more of
 the name wins:
-`1.gz` before `gz`. Of two that match as much, the first table in the config wins. A fenced block
+`1.gz` before `gz`. Of two that match as much, the first table in the config wins. An external
+tool that clv ships yields a file that a backend is sure of by its name and its first bytes: a
+Word 97-2003 template named `.dot` is Word's, not Graphviz's. A table of yours takes every file
+that it names. A fenced block
 goes to the first external tool whose `fences` name its language. An external tool's output never
 goes to an external tool, and nothing in it runs one by itself: a block in it stays code, and a
 picture by path in it isn't shown. A file in an archive that an external tool writes is a file

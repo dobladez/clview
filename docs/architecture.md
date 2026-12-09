@@ -1018,8 +1018,10 @@ reader's has, in any case. They are kept in `CONVERTERS`, a `OnceLock`, set once
 `Converter::converts` gives the extension by which an external tool takes a file: the longest of its
 own that the name ends with, after a dot and at least a character, if the file starts with one of
 its `starts-with`. `chosen` picks, of all, the one whose extension is longest, the first of those
-that match as much, so `1.gz` wins over `gz` whichever table is first. A format's `names`, which the
-desktop goes by ([`named_as`](#opening-in-another-app-launchrs)), keep the last part of each
+that match as much, so `1.gz` wins over `gz` whichever table is first. A preset yields a file that
+another backend, one whose `runs_programs` is false, `opens` by its name and its bytes, so a Word
+97-2003 template named `.dot` is Word's. A reader's table never yields. A format's `names`, which
+the desktop goes by ([`named_as`](#opening-in-another-app-launchrs)), keep the last part of each
 extension alone. Extensions and fences are ASCII alone, since every backend matches names in ASCII's
 case. A command is a list of arguments, each cut into `Piece`s at its placeholders (`pieces`), and
 `filled` puts the paths in.

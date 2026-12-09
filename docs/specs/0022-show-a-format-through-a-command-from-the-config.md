@@ -67,7 +67,9 @@ in the config runs without a question.
   ([ADR-0039](../adr/0039-a-backend-sure-of-a-file-wins-over-one-that-finds-a-mark-in-it.md)). So
   the reader's external tool wins over a built-in backend for the same extension. When two external
   tools claim a file, the one whose extension matches more of the name wins: `1.gz` before `gz`.
-  When their extensions are the same length, the first table in the config wins.
+  When their extensions are the same length, the first table in the config wins. A preset yields a
+  file that another backend is sure of by its name and its bytes: a Word 97-2003 template named
+  `.dot` stays Word's. The reader's own table takes every file that it names.
 - **Placeholders.** Each can stand anywhere in an argument (`-Dplantuml.include.path={dir}`), and
   `{{` writes a `{`:
   - `{in}`: the file's absolute path.
@@ -320,3 +322,5 @@ One checkbox each: a session's work, and a commit that builds and passes on its 
   match winning, and mandoc as the manual's example.
 - 2026-12-08 — Amended, with the owner: "external tool" and "approve" for what the reader sees, and
   `--help`'s table of external tools.
+- 2026-12-09 — Amended, with the owner: a supervisor that outlives clv, and a preset that yields a
+  file another backend is sure of.

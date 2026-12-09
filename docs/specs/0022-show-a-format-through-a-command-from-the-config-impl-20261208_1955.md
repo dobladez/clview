@@ -356,3 +356,26 @@ chose the supervisor, with a pipe for a lifeline.
     supervisor deaf to its lifeline, both `sleep`s stayed; with the directory left, it stayed;
   - `convert_a_failure_is_said_with_its_stderr`, a command killed by SIGTERM: without the signal
     raised, `exit status 143`.
+
+## A tool yields to a file's own bytes
+
+A Word 97-2003 template named `.dot`, a compound file, went to the Graphviz preset. The owner's
+first rule, that every tool yields to bytes a backend is sure of unless its `starts-with` names
+them, would have broken the spec's "the reader's table wins" (`[tool.Inverted]` for `svg`), and a
+compound file's bytes can't be written in a TOML string. So, with the owner: the presets alone
+yield, in the general form.
+
+- **The rule.** `Converter::converts` gives no extension for a preset when another backend (one
+  whose `runs_programs` is false) `opens` the file by its name and its bytes. Fences aren't claims
+  by extension, so a block is unaffected.
+- **The tests' Graphviz files.** They were SVG drawings named `.dot`, which the SVG backend is sure
+  of, so the preset yielded them. The fake `dot` now leaves out a line `digraph`, and the files
+  start with one (`view_pager::dot_text`).
+- **A word missed in the rename.** Through a pipe, a refused file said "runs a program that you
+  haven't allowed". It now says "Graphviz is not yet approved: give --approve-tools graphviz, or
+  set approve-tools in the config". The core names no external tool there.
+- **Seen failing**, each change reverted and copied back (`cmp`):
+  - `approve_tool_a_preset_yields_a_compound_file_to_word`: on the commit before, `t.dot` went to
+    `dot`; with the rule applied to every table, the reader's own `[tool.Graphviz]` yielded;
+  - `convert_a_readers_converter_wins_over_a_backend_built_in`, unchanged: with the rule applied to
+    every table, it failed.

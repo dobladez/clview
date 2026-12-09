@@ -1398,11 +1398,11 @@ fn view(args: &[String], backends: &'static [&'static dyn Backend]) -> Result<()
     if let Some(why) = instead {
         note(&format!("warning: {why}; {TEXT_INSTEAD}"));
     }
-    // A file shown as a page that asks the reader to allow something: a key can't answer it here.
+    // A file shown as a page that asks the reader to approve something: a key can't answer it here.
     if let Some(consent) = shown.pages.source.consent().filter(|_| !shown.is_list()) {
         let option = consent.option.trim_start_matches('-');
         return Err(format!(
-            "{}: {} runs a program that you haven't allowed: give {} {}, or set {option} in the config",
+            "{}: {} is not yet approved: give {} {}, or set {option} in the config",
             shown.pages.name, consent.name, consent.option, consent.value
         )
         .into());

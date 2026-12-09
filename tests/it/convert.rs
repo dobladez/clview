@@ -593,9 +593,9 @@ fn with_dot(home: &Path, path: &Path, args: &[&str]) -> Output {
 /// the preset's name takes its place, and runs without a question.
 #[test]
 fn approve_tool_through_a_pipe_a_preset_is_refused_until_it_is_allowed() {
-    let graph = written("allow-piped", "g.dot", drawing("red"));
+    let graph = written("allow-piped", "g.dot", crate::view_pager::dot_text("red"));
     let said = refused(&with_dot(&home("allow-piped", ""), &graph, &[]));
-    let refusal = "g.dot: Graphviz runs a program that you haven't allowed: give --approve-tools graphviz, or set approve-tools in the config";
+    let refusal = "g.dot: Graphviz is not yet approved: give --approve-tools graphviz, or set approve-tools in the config";
     assert_eq!(said, format!("clv: {refusal}\n"));
     assert_eq!(colours(&with_dot(&home("allow-piped", ""), &graph, &["--approve-tools", "Graphviz"])), [RED]);
     assert_eq!(colours(&with_dot(&home("allow-config", "approve-tools = [\"plantuml\", \"graphviz\"]\n"), &graph, &[])), [RED]);
@@ -607,6 +607,25 @@ fn approve_tool_through_a_pipe_a_preset_is_refused_until_it_is_allowed() {
     let none =
         view_with(&text, &["--protocol", "kitty"], &[("XDG_CONFIG_HOME", home("allow-none", "").to_str().unwrap()), ("PATH", "/bin:/usr/bin")]);
     assert!(refused(&none).contains("t.dot: not a file clv shows"));
+}
+
+/// A preset yields a file that another backend is sure of by its name and its bytes: a compound
+/// file named `t.dot`, a Word 97-2003 template, stays Word's with Graphviz approved, and fails as
+/// Word fails on it. A reader's own `[tool.Graphviz]` takes it all the same.
+#[cfg(feature = "word")]
+#[test]
+fn approve_tool_a_preset_yields_a_compound_file_to_word() {
+    let compound: Vec<u8> = [0xD0, 0xCF, 0x11, 0xE0, 0xA1, 0xB1, 0x1A, 0xE1].into_iter().chain(std::iter::repeat_n(0, 504)).collect();
+    let template = written("allow-dot-word", "t.dot", &compound);
+    let document = written("allow-dot-word", "t.doc", &compound);
+    let approved = home("allow-dot-word", "approve-tools = [\"graphviz\"]\n");
+    let as_word = refused(&with_dot(&approved, &document, &[]));
+    let said = refused(&with_dot(&approved, &template, &[]));
+    assert_eq!(said.replace("t.dot", "t.doc"), as_word, "as Word fails on it");
+    assert!(!said.contains("Graphviz") && !said.contains("dot wrote"), "{said}");
+    let blue = written("allow-dot-word", "blue.out", drawing("blue"));
+    let own = home("allow-dot-own", &format!("[tool.Graphviz]\nextensions = [\"dot\"]\nrun = [\"cat\", \"{}\"]\n", blue.display()));
+    assert_eq!(colours(&with_dot(&own, &template, &[])), [BLUE], "the reader's own table takes it");
 }
 
 /// `--help` says of each preset whether its program is found and whether it is approved; and the

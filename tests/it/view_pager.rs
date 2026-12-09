@@ -6805,8 +6805,9 @@ fn convert_fence_a_document_laid_out_again_runs_no_command() {
     assert!(view.finish().success());
 }
 
-/// A directory of `test`'s own holding `dot`, a fake Graphviz that writes what it is fed: the `PATH`
-/// that finds it first, for a [`Terminal`]. clv's preset runs it as it would run Graphviz's.
+/// A directory of `test`'s own holding `dot`, a fake Graphviz that writes what it is fed, but for a
+/// line `digraph` ([`dot_text`]): the `PATH` that finds it first, for a [`Terminal`]. clv's preset runs
+/// it as it would run Graphviz's.
 #[cfg(feature = "convert")]
 pub(crate) fn fake_dot(test: &str) -> &'static str {
     use std::os::unix::fs::PermissionsExt as _;
@@ -6815,7 +6816,7 @@ pub(crate) fn fake_dot(test: &str) -> &'static str {
     // PlantUML's too, which passes its diagram on the same way.
     for name in ["dot", "plantuml"] {
         let program = dir.join(name);
-        std::fs::write(&program, "#!/bin/sh\nexec cat\n").unwrap();
+        std::fs::write(&program, "#!/bin/sh\nexec sed '/^digraph$/d'\n").unwrap();
         std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
     }
     Box::leak(format!("{}:/bin:/usr/bin", dir.display()).into_boxed_str())
@@ -6865,6 +6866,14 @@ fn filled(fill: &str) -> String {
     format!(r#"<svg xmlns="http://www.w3.org/2000/svg" width="40" height="20"><rect width="40" height="20" fill="{fill}"/></svg>"#)
 }
 
+/// A Graphviz file for the fake `dot`, which draws [`filled`] with `fill`: a line `digraph`, which
+/// the fake leaves out, before the drawing. No backend built in is sure of it, so the preset takes
+/// it.
+#[cfg(feature = "convert")]
+pub(crate) fn dot_text(fill: &str) -> String {
+    format!("digraph\n{}", filled(fill))
+}
+
 /// A Graphviz file shows a page that asks before `dot` runs; `A` approves it and shows the graph,
 /// and the autosave file keeps it, so the next run shows the graph at once.
 #[cfg(all(feature = "convert", feature = "svg"))]
@@ -6876,7 +6885,7 @@ fn approve_tool_a_page_asks_a_allows_it_and_the_autosave_file_keeps_it() {
     let terminal = Terminal { path: Some(fake_dot("allow")), ..KITTY };
     let (config, auto) = autosave_config("approve-tool", "", "");
     let graph = crate::view::tmp("approve-tool", "g.dot");
-    std::fs::write(&graph, filled("red")).unwrap();
+    std::fs::write(&graph, dot_text("red")).unwrap();
     let command = format!("exec '{BIN}' '{}' --pager --config '{config}'", graph.display());
     let mut view = Session::start_command(terminal, &command, 80, 40);
     assert_eq!(last_corner(&view, 1), [255; 3], "the page that asks");
@@ -6902,7 +6911,7 @@ fn approve_tool_a_shows_a_file_held_in_a_zip() {
     }
     let terminal = Terminal { path: Some(fake_dot("allow-zip")), ..KITTY };
     let dir = crate::view::tmp("approve-tool-zip", "unused").with_file_name("");
-    let zip = crate::zip::archive(&dir.join("graphs.zip"), &[("g.dot", filled("red").into_bytes()), ("h.dot", filled("blue").into_bytes())]);
+    let zip = crate::zip::archive(&dir.join("graphs.zip"), &[("g.dot", dot_text("red").into_bytes()), ("h.dot", dot_text("blue").into_bytes())]);
     let command = format!("exec '{BIN}' '{}' --pager", zip.display());
     let mut view = Session::start_command(terminal, &command, 80, 40);
     view.wait_until("the list", |t| drawn(t, "1/2 · 2 per row"));
@@ -6960,7 +6969,7 @@ fn approve_tool_without_an_autosave_file_holds_for_the_run() {
     }
     let terminal = Terminal { path: Some(fake_dot("allow-run")), ..KITTY };
     let graph = crate::view::tmp("approve-tool-run", "g.dot");
-    std::fs::write(&graph, filled("red")).unwrap();
+    std::fs::write(&graph, dot_text("red")).unwrap();
     let mut view = Session::start_command(terminal, &format!("exec '{BIN}' '{}' --pager", graph.display()), 80, 40);
     assert_eq!(last_corner(&view, 1), [255; 3]);
     view.press("A");
@@ -6981,8 +6990,8 @@ fn approve_tool_on_a_tile_shows_each_tile_that_asked() {
     let terminal = Terminal { path: Some(fake_dot("allow-list")), ..KITTY };
     let red = crate::view::tmp("approve-tool-list", "a.dot");
     let blue = red.with_file_name("b.dot");
-    std::fs::write(&red, filled("red")).unwrap();
-    std::fs::write(&blue, filled("blue")).unwrap();
+    std::fs::write(&red, dot_text("red")).unwrap();
+    std::fs::write(&blue, dot_text("blue")).unwrap();
     let command = format!("exec '{BIN}' '{}' '{}' --pager", red.display(), blue.display());
     let mut view = Session::start_command(terminal, &command, 80, 40);
     view.wait_until("the list", |t| drawn(t, "1/2 · 2 per row") && transmitted(t) >= 2);
