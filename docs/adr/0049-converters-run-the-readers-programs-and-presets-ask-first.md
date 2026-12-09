@@ -36,9 +36,12 @@ decision:
   lifeline. The supervisor exits as the program did, with its code or by its signal. Before that,
   it hands the directory to a cleaner process that waits on the same lifeline, which clv holds
   until it has read the output and removed the directory itself.
-- **The presets ask first.** Graphviz, PlantUML and Typst are active when their programs are on
-  `PATH`. Each runs only once the option `approve-tools` names it. A file shows a page that asks for
-  it, and `A` approves it and keeps the choice in the autosave file. An external tool that the
+- **The presets ask first.** Graphviz, PlantUML and Typst claim their files whether their programs
+  are on `PATH` or not. A file whose program is missing shows a card that says so. Before, clv
+  left such a preset out, and a `.typ` file was "not a file clv shows", as if clv didn't know the
+  format: the owner changed that after review. Each runs only once the option `approve-tools`
+  names it. A file shows a card that asks for it, and `A` approves it and keeps the choice in the
+  autosave file. An external tool that the
   reader writes in the config runs without a question: the reader chose it.
 - **A backend may declare a table of the config.** `Backend::table` names it (`tool`). The
   viewer reads `[tool.<Name>]` and hands it over as `source::Table`, never as the `toml` crate's

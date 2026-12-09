@@ -964,6 +964,38 @@ impl Converter {
             line: format!("{program} is not approved yet. It shows {} files: give {ALLOW} {}, or press A in the pager.", self.name, self.key()),
         }
     }
+
+    /// Whether its program is there to run for a file in `dir` ([`found`]): asked as each file
+    /// opens, so that a program installed meanwhile is found.
+    fn installed(&self, dir: &Path) -> bool {
+        found(self.program, dir)
+    }
+
+    /// The card that says its program isn't there ([`Notice`]). It asks for nothing.
+    fn uninstalled(&self) -> Notice {
+        let program = self.short();
+        let (where_not, on_path) = match self.program.contains('/') {
+            true => (format!("{} can't find {}.", crate::NAME, self.program), String::new()),
+            false => (format!("{} can't find {program} on your PATH.", crate::NAME), " on your PATH".to_owned()),
+        };
+        Notice {
+            title: format!("{program} is not installed"),
+            // The key bound by default, as for `A`.
+            paragraphs: vec![self.a_file(), where_not, "Install it, then press r to open the file again.".into()],
+            tile: format!("{program} not installed"),
+            line: format!(
+                "{program} is not installed. {} shows {} files by running {}, and can't find it{on_path}.",
+                crate::NAME,
+                self.name,
+                self.program
+            ),
+        }
+    }
+
+    /// What is said of a document's block or picture that it didn't draw, its program missing.
+    fn not_run(&self) -> String {
+        format!("{} not run: {} is not installed", self.name, self.short())
+    }
 }
 
 /// A card shown in place of a file: what its band says, its paragraphs, what a list's tile says,
@@ -982,6 +1014,18 @@ static ALLOWED: Mutex<Vec<String>> = Mutex::new(Vec::new());
 /// The presets refused for want of consent where no page could ask for it (a document's pictures),
 /// by their names in lowercase.
 static REFUSED: Mutex<Vec<String>> = Mutex::new(Vec::new());
+
+/// The converters whose program was missing where no page could say so (a document's pictures),
+/// by their names in lowercase.
+static MISSING: Mutex<Vec<String>> = Mutex::new(Vec::new());
+
+/// `key` added to `list`, once.
+fn noted(list: &Mutex<Vec<String>>, key: String) {
+    let mut list = list.lock().unwrap_or_else(PoisonError::into_inner);
+    if !list.contains(&key) {
+        list.push(key);
+    }
+}
 
 fn allowed(key: &str) -> bool {
     ALLOWED.lock().unwrap_or_else(PoisonError::into_inner).iter().any(|name| name == key)
@@ -1019,7 +1063,8 @@ impl Backend for Converters {
         static CREDITS: OnceLock<Vec<&'static str>> = OnceLock::new();
         CREDITS.get_or_init(|| {
             let mut programs: Vec<&'static str> = Vec::new();
-            for converter in converters() {
+            // The programs that are there: one missing shows nothing.
+            for converter in converters().iter().filter(|converter| on_path_or_there(converter.program)) {
                 if !programs.contains(&converter.program) {
                     programs.push(converter.program);
                 }
@@ -1081,7 +1126,8 @@ impl Backend for Converters {
     fn configure(&self, table: Option<&Table>, options: &Parsed<'_>) -> Result<(), (usize, String)> {
         let mut read = table.map(read).transpose()?.unwrap_or_default();
         let own = |name: &str| read.iter().any(|converter| converter.name.eq_ignore_ascii_case(name));
-        let presets: Vec<Converter> = presets().into_iter().filter(|preset| !own(preset.name) && on_path(preset.program).is_some()).collect();
+        // Each preset, its program found or not: it claims its files, and says when it is missing.
+        let presets: Vec<Converter> = presets().into_iter().filter(|preset| !own(preset.name)).collect();
         read.extend(presets);
         let names = options.value(ALLOW).map(crate::args::names).transpose().map_err(|why| (0, format!("{ALLOW}: {why}")))?;
         names.unwrap_or_default().iter().for_each(|name| allow(name));
@@ -1096,8 +1142,6 @@ impl Backend for Converters {
     /// program is found (on `PATH`, or where the config names it), whether it is approved (`your
     /// config` for the reader's own), and its files, the extensions then the fences.
     fn tabled(&self, _options: &Parsed<'_>) -> Option<Tabled> {
-        let active = converters();
-        let missing = presets().into_iter().filter(|preset| !active.iter().any(|converter| converter.name.eq_ignore_ascii_case(preset.name)));
         let row = |converter: &Converter| {
             let installed = if on_path_or_there(converter.program) { "yes" } else { "no" };
             let approved = match (converter.preset, allowed(&converter.key())) {
@@ -1110,8 +1154,7 @@ impl Backend for Converters {
             let files = extensions.chain(fences).collect::<Vec<_>>().join(" ");
             vec![converter.name.to_owned(), converter.program.to_owned(), installed.into(), approved.into(), files]
         };
-        let mut rows: Vec<Vec<String>> = active.iter().map(row).collect();
-        rows.extend(missing.map(|preset| row(&preset)));
+        let rows: Vec<Vec<String>> = converters().iter().map(row).collect();
         Some(Tabled {
             heading: format!("External tools (press A in the pager, or give {ALLOW} NAME, to approve one):"),
             columns: vec!["Format", "Program", "Installed", "Approved", "Files"],
@@ -1131,6 +1174,11 @@ impl Backend for Converters {
         let refused = REFUSED.lock().unwrap_or_else(PoisonError::into_inner).clone();
         let wanted = |converter: &&Converter| refused.contains(&converter.key()) && !converter.allowed();
         converters().iter().filter(wanted).map(|converter| converter.consent(None)).collect()
+    }
+
+    fn not_run(&self) -> Vec<String> {
+        let missing = MISSING.lock().unwrap_or_else(PoisonError::into_inner).clone();
+        converters().iter().filter(|converter| missing.contains(&converter.key())).map(Converter::not_run).collect()
     }
 }
 
@@ -1177,6 +1225,11 @@ fn converted(input: Input, options: &Parsed<'_>, how: Open) -> Result<Opened, St
     }
     .ok_or_else(|| format!("{}: no external tool shows it", input.path))?;
     let path = input.path.clone();
+    // Where its command would run: beside the file on disk, else nowhere a path leads.
+    let dir = input.on_disk().ok().and_then(|real| real.parent().map(Path::to_path_buf)).unwrap_or_else(|| PathBuf::from("/"));
+    if !converter.installed(&dir) {
+        return missing(&path, converter, options, how);
+    }
     if !converter.allowed() {
         return asked(&path, converter, reopener(input), options, how);
     }
@@ -1201,13 +1254,22 @@ fn reopener(input: Input) -> Option<Reopener> {
 fn asked(path: &str, converter: &Converter, reopen: Option<Reopener>, options: &Parsed<'_>, how: Open) -> Result<Opened, String> {
     let notice = converter.unapproved();
     if matches!(how, Open::Whole) {
-        let mut refused_now = REFUSED.lock().unwrap_or_else(PoisonError::into_inner);
-        if !refused_now.contains(&converter.key()) {
-            refused_now.push(converter.key());
-        }
+        noted(&REFUSED, converter.key());
         return Err(format!("{path}: {}", notice.line));
     }
     carded(path, notice, Some(converter.consent(reopen)), options, how)
+}
+
+/// A file of `converter`'s, whose program isn't there: a card that says so, shown as a file or a
+/// tile is ([`carded`]), which asks for nothing. A document's picture can't say it: it is left out,
+/// and the reader is told through [`Backend::not_run`].
+fn missing(path: &str, converter: &Converter, options: &Parsed<'_>, how: Open) -> Result<Opened, String> {
+    let notice = converter.uninstalled();
+    if matches!(how, Open::Whole) {
+        noted(&MISSING, converter.key());
+        return Err(format!("{path}: {}", notice.line));
+    }
+    carded(path, notice, None, options, how)
 }
 
 /// `notice` drawn as a card ([`card`]) in place of the file at `path`, as a page or a list's tile, by

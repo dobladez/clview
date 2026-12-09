@@ -4321,7 +4321,14 @@ impl Pager<'_> {
     fn refused_on(&mut self, opener: &Opener<'_, '_>) -> bool {
         let refused = opener.refused();
         let mut said = self.settings.refused.borrow_mut();
-        let Some(consent) = refused.into_iter().find(|consent| !said.contains(&consent.name)) else { return false };
+        let Some(consent) = refused.into_iter().find(|consent| !said.contains(&consent.name)) else {
+            // Then what they couldn't run for want of a program, said once each as it is.
+            let Some(why) = opener.not_run().into_iter().find(|why| !said.contains(why)) else { return false };
+            said.push(why.clone());
+            drop(said);
+            self.level.nav.message = Some(why);
+            return true;
+        };
         said.push(consent.name.clone());
         drop(said);
         self.say_refused(consent);

@@ -161,7 +161,9 @@ fn convert_a_failure_is_said_with_its_stderr() {
     let killed = said(r#"["sh", "-c", "echo 'terminated' >&2; kill -TERM $$"]"#);
     assert!(killed.contains("a.sketch: sh failed (killed by signal 15): terminated"), "{killed}");
     let missing = said(r#"["clv-no-such-converter", "{in}"]"#);
-    assert!(missing.contains("a.sketch: its program, clv-no-such-converter, isn't found"), "{missing}");
+    let line =
+        "a.sketch: clv-no-such-converter is not installed. clv shows Sketch files by running clv-no-such-converter, and can't find it on your PATH.";
+    assert!(missing.contains(line), "{missing}");
     let unknown = said(r#"["echo", "hello"]"#);
     assert!(unknown.contains("what echo wrote is no format clv shows (the external tool Sketch in [tool.Sketch])"), "{unknown}");
 }
@@ -350,7 +352,7 @@ fn convert_help_tables_the_external_tools_in_80_columns() {
     let config = format!("approve-tools = [\"graphviz\"]\n[tool.man]\nextensions = [{}]\nrun = [\"/bin/cat\"]\n", extensions.join(", "));
     let (out, err) = help(&home("convert-help-table", &config), Some(&bin));
     assert!(err.is_empty(), "{err}");
-    assert!(out.contains("  External tools: man, Graphviz, PlantUML (see below)\n"), "{out}");
+    assert!(out.contains("  External tools: man, Graphviz, PlantUML, Typst (see below)\n"), "{out}");
     let table = out.get(out.find("External tools (").unwrap()..).unwrap();
     let table = table.get(..table.find("\n\n").unwrap()).unwrap();
     let wanted = "\
@@ -733,11 +735,11 @@ fn approve_tool_through_a_pipe_a_preset_is_refused_until_it_is_allowed() {
     let blue = written("allow-piped", "blue.out", drawing("blue"));
     let own = format!("[tool.graphviz]\nextensions = [\"dot\"]\nrun = [\"cat\", \"{}\"]\n", blue.display());
     assert_eq!(colours(&with_dot(&home("allow-own", &own), &graph, &[])), [BLUE]);
-    // Without its program on `PATH`, the preset is no converter: the file is no format clv shows.
-    let text = written("allow-piped", "t.dot", "digraph { a -> b }\n");
-    let none =
-        view_with(&text, &["--protocol", "kitty"], &[("XDG_CONFIG_HOME", home("allow-none", "").to_str().unwrap()), ("PATH", "/bin:/usr/bin")]);
-    assert!(refused(&none).contains("t.dot: not a file clv shows"));
+    // Without its program on `PATH`, the preset still claims the file, and says what is missing.
+    let plain = written("allow-piped", "t.dot", "digraph { a -> b }\n");
+    let none = view_with(&plain, &["--protocol", "kitty"], &[("XDG_CONFIG_HOME", home("allow-none", "").to_str().unwrap()), ("PATH", "/nowhere")]);
+    let line = "t.dot: dot is not installed. clv shows Graphviz files by running dot, and can't find it on your PATH.";
+    assert!(refused(&none).contains(line), "{}", text(&none.stderr));
 }
 
 /// A list's tile for a Graphviz file not yet approved is a card's band alone, larger: amber, with the
@@ -905,4 +907,53 @@ fn convert_fence_a_block_not_run_through_a_pipe_names_its_tool() {
     }
     let approved = shown_on(&home("convert-fence-not-run", ""), path, &file, &["--approve-tools", "graphviz,plantuml"]);
     assert!(!text(&approved.stderr).contains("not run"), "approved: {}", text(&approved.stderr));
+}
+
+/// A directory of `test`'s own with no program in it, for a `PATH` where no tool is installed.
+fn nothing_installed(test: &str) -> String {
+    let dir = tmp(test, "empty-bin");
+    std::fs::create_dir_all(&dir).unwrap();
+    dir.display().to_string()
+}
+
+/// A preset whose program isn't installed still claims its files. Through a pipe, its file is
+/// refused in one line that names the program and `PATH`; a reader's own table whose program is a
+/// path names that path. In a list, the file's tile is an amber card.
+#[test]
+fn convert_missing_a_tools_file_says_its_program_is_not_installed() {
+    let path = nothing_installed("convert-missing");
+    let none = home("convert-missing", "");
+    let typ = written("convert-missing", "a.typ", "= A heading\n");
+    let out = view_with(&typ, &["--protocol", "kitty"], &[("XDG_CONFIG_HOME", none.to_str().unwrap()), ("PATH", &path)]);
+    let line = "a.typ: typst is not installed. clv shows Typst files by running typst, and can't find it on your PATH.";
+    assert!(refused(&out).contains(line), "{}", text(&out.stderr));
+    let own = home("convert-missing-own", "[tool.Sketch]\nextensions = [\"sketch\"]\nrun = [\"/nowhere/sketcher\"]\n");
+    let sketch = written("convert-missing", "a.sketch", drawing("red"));
+    let out = view_with(&sketch, &["--protocol", "kitty"], &[("XDG_CONFIG_HOME", own.to_str().unwrap()), ("PATH", &path)]);
+    let line = "a.sketch: sketcher is not installed. clv shows Sketch files by running /nowhere/sketcher, and can't find it.";
+    assert!(refused(&out).contains(line), "{}", text(&out.stderr));
+    let list = tmp("convert-missing", "list");
+    std::fs::create_dir_all(&list).unwrap();
+    std::fs::write(list.join("a.typ"), "= A heading\n").unwrap();
+    std::fs::write(list.join("b.svg"), drawing("blue")).unwrap();
+    let out = view_with(&list, &["--protocol", "kitty"], &[("XDG_CONFIG_HOME", none.to_str().unwrap()), ("PATH", &path)]);
+    assert!(out.status.success(), "{}", text(&out.stderr));
+    let tiles: Vec<image::RgbaImage> = images(&out.stdout).iter().map(|drawn| image::load_from_memory(&drawn.png).unwrap().into_rgba8()).collect();
+    let [card, _] = tiles.as_slice() else { panic!("{} tiles", tiles.len()) };
+    let amber = card.pixels().filter(|pixel| pixel.0 == [242, 169, 0, 255]).count();
+    assert!(amber * 10 > card.pixels().count() * 6, "an amber card: {amber}");
+}
+
+/// A block whose tool isn't installed stays code, and a warning says which program is missing, once,
+/// though Graphviz is approved; the page's own warning says which page.
+#[cfg(feature = "word")]
+#[test]
+fn convert_missing_a_block_stays_code_and_names_its_program() {
+    let path = nothing_installed("convert-missing-block");
+    let file = written("convert-missing-block", "a.md", format!("# Two\n\n```dot\n{RED_GRAPH}\n```\n\n```dot\n{RED_GRAPH}\n```\n"));
+    let out = shown_on(&home("convert-missing-block", ""), &path, &file, &["--approve-tools", "graphviz"]);
+    assert!(out.status.success(), "{}", text(&out.stderr));
+    let said = text(&out.stderr);
+    assert!(said.contains("page 1: 2 of its blocks could not be drawn"), "{said}");
+    assert_eq!(said.matches("warning: Graphviz not run: dot is not installed\n").count(), 1, "{said}");
 }

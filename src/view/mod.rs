@@ -1445,6 +1445,9 @@ fn view(args: &[String], backends: &'static [&'static dyn Backend]) -> Result<()
         let option = consent.option.trim_start_matches('-');
         note(&format!("warning: {} not run: give {} {}, or set {option} in the config", consent.name, consent.option, consent.value));
     }
+    for why in opener.not_run() {
+        note(&format!("warning: {why}"));
+    }
     printed?;
     // Each was said before the pages; the exit status says it too, as for a page that failed.
     said.map_or(Ok(()), |said| Err(said.into()))
@@ -2100,6 +2103,12 @@ impl<'o, 'a> Opener<'o, 'a> {
     /// ([`Backend::refused`]).
     pub(super) fn refused(&self) -> Vec<crate::source::Consent> {
         self.backends.iter().flat_map(|backend| backend.refused()).collect()
+    }
+
+    /// What the backends couldn't run for a document's pictures for want of a program
+    /// ([`Backend::not_run`]).
+    pub(super) fn not_run(&self) -> Vec<String> {
+        self.backends.iter().flat_map(|backend| backend.not_run()).collect()
     }
 
     /// A job that opens the file at `path` again, as a file shown alone is opened, laid out for

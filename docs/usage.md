@@ -1775,15 +1775,25 @@ says why, with the first lines that the command wrote to stderr:
 ```
 clv: a.bad: sh failed (exit status 3): broken input
 clv: a.slow: sleep took more than 1 s, and was stopped
-clv: a.gone: its program, no-such-program-x, isn't found
+clv: a.gone: no-such-program-x is not installed. clv shows Gone files by running no-such-program-x, and can't find it on your PATH.
 ```
+
+**When its program is missing.** clv looks for the program each time it opens a file. When the
+program isn't there, the file shows a card in place of the file, as for a tool not approved. The
+band says `typst is not installed`. The card says which format the file is and which program shows
+it, that clv can't find the program on your `PATH` (or at the path that `run` gives), and to install
+it, then press `r`. `r` opens the file again, though it did not change. The card asks for nothing,
+so `A` does nothing on it. A list's tile shows the band alone: the sign, then `typst not
+installed`. Without the pager, clv refuses the file in one line, as above. A fenced block or a
+picture stays code, and the status line says once `Graphviz not run: dot is not installed`.
 
 **In a document.** A fenced block in one of an external tool's `fences` is drawn as the picture of
 its output, as a ` ```mermaid ` block is ([Documents](#documents)). A picture by path is drawn too:
 `![](graph.dot)`. A block whose command fails stays code. `--fences code` and `s` show the blocks as
 code.
 
-**The external tools that clv ships.** Each is active when its program is on `PATH`:
+**The external tools that clv ships.** Each claims its files, whether its program is on `PATH` or
+not:
 
 | Name | Extensions | Fences | Command | Time |
 |---|---|---|---|---|

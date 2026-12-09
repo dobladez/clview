@@ -23,20 +23,14 @@ pub(crate) fn clv() -> Command {
 /// next. A test of the config sets the variable again, to a directory of its own.
 ///
 /// Its `PATH` is the system's directories alone, as the pager's tests give the shell they run in
-/// (`view_pager::Session`): a converter clv ships is active where its program is found
-/// ([`presets_found`]), so a Graphviz installed by Homebrew would change what `--help` lists.
+/// (`view_pager::Session`): a converter clv ships runs where its program is found, so a Graphviz
+/// installed by Homebrew would change what a test shows.
 pub(crate) fn own_config(command: &mut Command) -> &mut Command {
     command.env("XDG_CONFIG_HOME", shared_config_home()).env("PATH", SYSTEM_PATH)
 }
 
 /// The `PATH` that the tests run `clv` with.
 pub(crate) const SYSTEM_PATH: &str = "/bin:/usr/bin";
-
-/// Whether the program of a converter that clv ships is found on [`SYSTEM_PATH`], which makes it
-/// active: what `--help` and a refusal list then has its formats.
-pub(crate) fn presets_found() -> bool {
-    ["dot", "plantuml", "typst"].iter().any(|program| SYSTEM_PATH.split(':').any(|dir| std::path::Path::new(dir).join(program).exists()))
-}
 
 /// The directory that every test's `clv` takes as `XDG_CONFIG_HOME` ([`own_config`]), one for the
 /// whole test binary.

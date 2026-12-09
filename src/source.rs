@@ -229,6 +229,11 @@ pub(crate) trait Backend: Sync {
     fn refused(&self) -> Vec<Consent> {
         Vec::new()
     }
+    /// What it couldn't run for a document's pictures for want of a program, each said once in a
+    /// whole message (`Graphviz not run: dot is not installed`). None by default.
+    fn not_run(&self) -> Vec<String> {
+        Vec::new()
+    }
     /// What it still runs for the viewer, stopped as clv exits, with what it left on disk: a
     /// converter's program, which has a session of its own and would outlive clv, and its temporary
     /// files. Nothing by default.

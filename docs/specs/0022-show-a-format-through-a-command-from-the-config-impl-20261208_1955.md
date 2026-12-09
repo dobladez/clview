@@ -493,3 +493,29 @@ didn't find. The owner settled the design: an amber title band. These two commit
   - `approve_tool_a_tile_that_asks_is_an_amber_card`: no amber in the tile.
   - `a_paragraph_wraps_within_its_columns` and `a_cards_text_is_escaped_and_its_title_cut` are new
     unit tests of the card.
+
+### The card for a tool not installed
+
+- `configure` keeps each preset, its program found or not, so it claims its files. It still
+  yields a file that another backend is sure of (Word's `.dot`).
+- `converted` asks whether the program is there as each file opens (`Converter::installed`), from
+  the file's directory, as the command would run. Where it isn't, `missing` shows the card of
+  `Converter::uninstalled`: `typst is not installed`, then the format and the program, `clv can't
+  find typst on your PATH.` (or `clv can't find /the/path.`), and `Install it, then press r to open
+  the file again.` The tile says `typst not installed`. The card has no consent, so `A` says
+  "nothing here asks to be approved". `r` opens the file again, changed on disk or not
+  (`Source::stands_in`, from the first commit).
+- Without the pager: `a.typ: typst is not installed. clv shows Typst files by running typst, and
+  can't find it on your PATH.` This replaces "its program, X, isn't found" for a reader's own table
+  too. `Failure::NotFound` stays, for a program gone between the look and the run.
+- A block or a picture: `MISSING` records the key, and `Backend::not_run` (new in the contract)
+  gives `Graphviz not run: dot is not installed`. The pager says it once (`refused_on`, after the
+  consents), and `view` warns of it after the pages, as for a refusal.
+- `--help` credits only the programs found. Its list of formats has the presets always, and the
+  table says `no` under Installed, as before.
+- **Seen failing**, on the code before (the source stashed):
+  - `convert_missing_a_tools_file_says_its_program_is_not_installed`: "not a file clv shows";
+  - `convert_missing_a_block_stays_code_and_names_its_program`: no warning naming `dot`;
+  - `not_installed_a_card_then_r_once_the_program_is_there`: "not a file clv shows". With only the
+    reopen of a card on `r` taken out, the graph never came;
+  - `not_installed_a_block_stays_code_and_the_status_line_says_so_once`: nothing said.

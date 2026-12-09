@@ -406,7 +406,7 @@ All are on by default, and asked in this order, which settles only claims as sur
 
 | Asked | File | Feature | How it tells its files | Why asked there |
 |---|---|---|---|---|
-| 1 | `convert.rs` | `convert` | A converter's extensions, in any case, an extension of several parts (`1.gz`) too, and one of its `starts-with` where it has them: from the reader's config, and the presets whose programs are on `PATH` | First, so the reader's converter wins over a backend for the same extension |
+| 1 | `convert.rs` | `convert` | A converter's extensions, in any case, an extension of several parts (`1.gz`) too, and one of its `starts-with` where it has them: from the reader's config, and the presets, their programs found or not | First, so the reader's converter wins over a backend for the same extension |
 | 2 | `svg.rs` (`svg/html.rs`: its HTML labels, with `svg-html`) | `svg` (`svg-html`) | XML whose root element is `<svg>`, after whatever may come first (a declaration, comments, a doctype), and svgz, gzipped, by what it unpacks to; a file whose first 1024 bytes end before its root element, by its name | Before tar, which would take an svgz, gzipped, as the file it unpacks to |
 | 3 | `mermaid.rs` | `mermaid`, which brings `svg` | Its name alone: `.mermaid` and text; `.mmd` and text whose first line past a BOM, blank lines, `%%` comments and front matter, within the first 1024 bytes, starts with a kind of diagram merman draws (the first word of each label in `merman::diagram_header_facts()`, in its case, followed by a space, a `-` or the line's end), or is an `%%{init` directive, since MultiMarkdown is `.mmd` too | |
 | 4 | `tar.rs` | `tar` | A POSIX or GNU header first (`ustar`, its checksum right); gzip, bzip2 and xz by their signature: a compressed tar as an archive, anything else as the file it unpacks to | After SVG, for an svgz |
@@ -1017,8 +1017,13 @@ through its command) and that a key means one setting
 The external tools' backend shows a format through a program of the reader's
 ([ADR-0049](adr/0049-converters-run-the-readers-programs-and-presets-ask-first.md)). It reads
 `[tool.<Name>]` in `configure` (`read`, `converter`) into `Converter`s, at most `MAX_CONVERTERS`,
-64, and adds each preset (`presets`) whose program is on `PATH` and whose name no table of the
-reader's has, in any case. They are kept in `CONVERTERS`, a `OnceLock`, set once.
+64, and adds each preset (`presets`) whose name no table of the reader's has, in any case, its
+program found or not. `converted` asks whether the program is there as each file opens
+(`Converter::installed`, through `found`, from the file's directory), so that a program installed
+meanwhile is found. Where it isn't, `missing` shows the card of `Converter::uninstalled`, which
+asks for nothing; a block or a picture (`Open::Whole`) records the key in `MISSING`, and
+`Backend::not_run` gives `Graphviz not run: dot is not installed`, which the pager says once
+(`Pager::refused_on`) and `view` warns of after the pages. They are kept in `CONVERTERS`, a `OnceLock`, set once.
 `Converter::converts` gives the extension by which an external tool takes a file: the longest of its
 own that the name ends with, after a dot and at least a character, if the file starts with one of
 its `starts-with`. `chosen` picks, of all, the one whose extension is longest, the first of those

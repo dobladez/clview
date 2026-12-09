@@ -7090,3 +7090,64 @@ fn approve_tool_a_block_stays_code_until_a() {
     view.press("q");
     assert!(view.finish().success());
 }
+
+/// A Graphviz file whose `dot` isn't installed shows the card that says so, an amber band, and `A`
+/// approves nothing on it. Once `dot` is installed, `r` opens the file again and shows the graph,
+/// though the file didn't change.
+#[cfg(all(feature = "convert", feature = "svg"))]
+#[test]
+fn not_installed_a_card_then_r_once_the_program_is_there() {
+    use std::os::unix::fs::PermissionsExt as _;
+    if !pty_works() {
+        return;
+    }
+    let bin = crate::view::tmp("not-installed-r", "bin");
+    let _ = std::fs::remove_dir_all(&bin);
+    std::fs::create_dir_all(&bin).unwrap();
+    let path: &'static str = Box::leak(format!("{}:/bin:/usr/bin", bin.display()).into_boxed_str());
+    let terminal = Terminal { path: Some(path), ..KITTY };
+    let graph = crate::view::tmp("not-installed-r", "g.dot");
+    std::fs::write(&graph, dot_text("red")).unwrap();
+    let command = format!("exec '{BIN}' '{}' --pager --no-config --approve-tools graphviz", graph.display());
+    let mut view = Session::start_command(terminal, &command, 80, 40);
+    assert_eq!(last_corner(&view, 1), AMBER, "the card");
+    let before = view.text().len();
+    view.press("A");
+    view.wait_until("nothing", |t| t.get(before..).is_some_and(|t| t.contains("nothing here asks to be approved")));
+    let dot = bin.join("dot");
+    std::fs::write(&dot, "#!/bin/sh\nexec sed '/^digraph$/d'\n").unwrap();
+    std::fs::set_permissions(&dot, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let before = view.text().len();
+    view.press("r");
+    view.wait_until("the graph", |t| t.get(before..).is_some_and(|t| corners(t).last() == Some(&[255, 0, 0])));
+    view.press("q");
+    assert!(view.finish().success());
+}
+
+/// A ` ```dot ` block whose `dot` isn't installed stays code, and the status line says so once.
+#[cfg(all(feature = "convert", feature = "svg", feature = "word"))]
+#[test]
+fn not_installed_a_block_stays_code_and_the_status_line_says_so_once() {
+    if !pty_works() {
+        return;
+    }
+    let bin = crate::view::tmp("not-installed-block", "bin");
+    std::fs::create_dir_all(&bin).unwrap();
+    let path: &'static str = Box::leak(format!("{}:/bin:/usr/bin", bin.display()).into_boxed_str());
+    let terminal = Terminal { path: Some(path), ..KITTY };
+    let md = crate::view::tmp("not-installed-block", "a.md");
+    std::fs::write(&md, format!("# A graph\n\n```dot\n{}\n```\n", filled("red"))).unwrap();
+    let command = format!("exec '{BIN}' '{}' --pager --no-config --approve-tools graphviz", md.display());
+    let mut view = Session::start_command(terminal, &command, 80, 40);
+    let said = "Graphviz not run: dot is not installed";
+    view.wait_until("said", |t| t.contains(said));
+    let red = |text: &str| pages_sent(text).last().map_or(0, |page| page.pixels().filter(|pixel| pixel.0 == [255, 0, 0]).count());
+    assert_eq!(red(&view.text()), 0, "code");
+    let before = view.text().len();
+    view.press("j");
+    view.press("k");
+    std::thread::sleep(Duration::from_millis(500));
+    assert!(!view.text().get(before..).unwrap_or_default().contains(said), "said once");
+    view.press("q");
+    assert!(view.finish().success());
+}
