@@ -1022,7 +1022,7 @@ program found or not. `converted` asks whether the program is there as each file
 (`Converter::installed`, through `found`, from the file's directory), so that a program installed
 meanwhile is found. Where it isn't, `missing` shows the card of `Converter::uninstalled`, which
 asks for nothing; a block or a picture (`Open::Whole`) records the key in `MISSING`, and
-`Backend::not_run` gives ``Graphviz not run: `dot` is not installed``, which the pager says once
+`Backend::not_run` gives `Graphviz not run: "dot" is not installed`, which the pager says once
 (`Pager::refused_on`) and `view` warns of after the pages. They are kept in `CONVERTERS`, a `OnceLock`, set once.
 `Converter::converts` gives the extension by which an external tool takes a file: the longest of its
 own that the name ends with, after a dot and at least a character, if the file starts with one of
@@ -1123,8 +1123,11 @@ case. A command is a list of arguments, each cut into `Piece`s at its placeholde
   circle with a white `!`, drawn as shapes) and a bold title over a gray card of wrapped
   paragraphs, and `card::tile` for a tile, the band alone, its title larger. The text is runs of
   words and code (`card::Run`): code is a `tspan` of a monospace font, and `wrapped` measures each
-  character at its font's width, 0.5 of its size for words and 0.6 for code. The one-line messages
-  put a program's name in backticks instead. `opener` opens the SVG as `<path> (card)`, and `Carded` wraps that
+  character at its font's width, 0.5 of its size for words and 0.6 for code. A program's name is
+  in straight double quotes (`Converter::quoted`), on the card and in the one-line messages.
+  `Consent::subject` holds it for the pager: `Nav::allows` says `Press "A" to allow clv to use
+  "dot"` with the bound key when a level of a page that asks is made, and `say_refused` says
+  `Graphviz not run: press "A" to allow "dot"`. `opener` opens the SVG as `<path> (card)`, and `Carded` wraps that
   source with its `consent` and its one line (`Source::stands_in`). Without the pager, `view`
   refuses a file whose source stands in for it with that line. `r` on such a page opens the file
   again, changed on disk or not. The card says `A`, the default key: the backend can't see the

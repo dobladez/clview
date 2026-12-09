@@ -6849,7 +6849,7 @@ fn approve_tool_a_allows_what_the_status_line_names() {
     // Two at once: the first names one, which is not yet drawn when the second comes.
     let before = view.text().len();
     view.press("AA");
-    view.wait_until("named", |t| t.get(before..).is_some_and(|t| t.contains("A to approve it")));
+    view.wait_until("named", |t| t.get(before..).is_some_and(|t| t.contains("not ru") && t.contains("llow \"")));
     std::thread::sleep(Duration::from_millis(500));
     let said = view.text().get(before..).unwrap_or_default().to_owned();
     assert!(!said.contains("approved"), "nothing approved before it is named: {said:?}");
@@ -6906,7 +6906,7 @@ fn approve_tool_a_page_asks_a_allows_it_and_the_autosave_file_keeps_it() {
 const NOTICE: [u8; 3] = [221, 230, 240];
 
 /// The page that asks before `dot` runs is a notice card, never like a document: a blue-gray band
-/// at the top, over a light gray card, with dark text on both.
+/// at the top, over a light gray card, with dark text on both. The status line says what `A` does.
 #[cfg(all(feature = "convert", feature = "svg"))]
 #[test]
 fn approve_tool_the_page_that_asks_is_a_notice_card() {
@@ -6918,6 +6918,7 @@ fn approve_tool_the_page_that_asks_is_a_notice_card() {
     std::fs::write(&graph, dot_text("red")).unwrap();
     let mut view = Session::start_command(terminal, &format!("exec '{BIN}' '{}' --pager --no-config", graph.display()), 80, 40);
     view.wait_until("the card", |t| !pages_sent(t).is_empty());
+    view.wait_until("what A does", |t| t.contains("Press \"A\" to allow clv to use \"dot\""));
     let card = pages_sent(&view.text()).pop().unwrap();
     let (width, height) = card.dimensions();
     let count = |colour: [u8; 3], rows: std::ops::Range<u32>| {
@@ -6930,6 +6931,32 @@ fn approve_tool_the_page_that_asks_is_a_notice_card() {
         rows.flat_map(|y| (0..width).map(move |x| (x, y))).filter(|&(x, y)| card.get_pixel(x, y).0.iter().all(|c| *c < 80)).count()
     };
     assert!(dark(0..band) > 200 && dark(below) > 500, "the title, and the text");
+    view.press("q");
+    assert!(view.finish().success());
+}
+
+/// The status line on a page that asks names the key bound to `approve-tool`, and the program in
+/// what survives the cut of a narrow line; `A` unbound, it says nothing of it.
+#[cfg(all(feature = "convert", feature = "svg"))]
+#[test]
+fn approve_tool_the_status_line_names_the_key_bound() {
+    if !pty_works() {
+        return;
+    }
+    let graph = crate::view::tmp("approve-tool-key", "g.dot");
+    std::fs::write(&graph, dot_text("red")).unwrap();
+    let config = keys_config("approve-tool-key", "autosave-to = false\n[keys]\nA = \"none\"\nz = \"approve-tool\"\n");
+    let terminal = Terminal { path: Some(fake_dot("key")), ..KITTY };
+    let command = format!("exec '{BIN}' '{}' --pager --config '{config}'", graph.display());
+    let mut view = Session::start_command(terminal, &command, 80, 40);
+    view.wait_until("the bound key", |t| t.contains("Press \"z\" to allow clv to use \"dot\""));
+    view.press("z");
+    view.wait_until("approved", |t| t.contains("Graphviz approved"));
+    view.press("q");
+    assert!(view.finish().success());
+    // Narrow enough that the line cuts the words in their middle: their end, the program, stays.
+    let mut view = Session::start_command(terminal, &command, 64, 40);
+    view.wait_until("cut", |t| last_bar(t).contains("…") && last_bar(t).contains("use \"dot\""));
     view.press("q");
     assert!(view.finish().success());
 }
@@ -6951,6 +6978,8 @@ fn approve_tool_a_shows_a_file_held_in_a_zip() {
     let before = view.text().len();
     view.press("\r");
     view.wait_until("the page that asks", |t| t.get(before..).is_some_and(|t| t.contains("page 1/1") && transmitted(t) > 0));
+    // Opened from the list's tile, the card says what `A` does, the program kept where it is cut.
+    view.wait_until("what A does", |t| t.get(before..).is_some_and(|t| t.contains("use \"dot\"")));
     let before = view.text().len();
     view.press("A");
     view.wait_until("allowed", |t| t.get(before..).is_some_and(|t| t.contains("Graphviz approved")));
@@ -7081,7 +7110,7 @@ fn approve_tool_a_block_stays_code_until_a() {
     let md = crate::view::tmp("approve-tool-block", "a.md");
     std::fs::write(&md, format!("# A graph\n\n```dot\n{}\n```\n", filled("red"))).unwrap();
     let mut view = Session::start_command(terminal, &format!("exec '{BIN}' '{}' --pager", md.display()), 80, 40);
-    view.wait_until("said", |t| t.contains("Graphviz not run: press A to approve it"));
+    view.wait_until("said", |t| t.contains("Graphviz not run: press \"A\" to allow \"dot\""));
     let red = |text: &str| pages_sent(text).last().map_or(0, |page| page.pixels().filter(|pixel| pixel.0 == [255, 0, 0]).count());
     assert_eq!(red(&view.text()), 0, "code");
     let before = transmitted(&view.text());
@@ -7139,7 +7168,7 @@ fn not_installed_a_block_stays_code_and_the_status_line_says_so_once() {
     std::fs::write(&md, format!("# A graph\n\n```dot\n{}\n```\n", filled("red"))).unwrap();
     let command = format!("exec '{BIN}' '{}' --pager --no-config --approve-tools graphviz", md.display());
     let mut view = Session::start_command(terminal, &command, 80, 40);
-    let said = "Graphviz not run: `dot` is not installed";
+    let said = "Graphviz not run: \"dot\" is not installed";
     view.wait_until("said", |t| t.contains(said));
     let red = |text: &str| pages_sent(text).last().map_or(0, |page| page.pixels().filter(|pixel| pixel.0 == [255, 0, 0]).count());
     assert_eq!(red(&view.text()), 0, "code");

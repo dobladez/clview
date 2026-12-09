@@ -932,6 +932,7 @@ impl Converter {
         let (allowing, given) = (key.clone(), key.clone());
         Consent {
             name: self.name.to_owned(),
+            subject: self.quoted(),
             option: ALLOW,
             value: key,
             allow: Arc::new(move || allow(&allowing)),
@@ -945,26 +946,30 @@ impl Converter {
         self.program.rsplit('/').next().unwrap_or(self.program)
     }
 
+    /// Its program's name as the reader is shown it: in straight double quotes, `"dot"`.
+    fn quoted(&self) -> String {
+        format!("\"{}\"", self.short())
+    }
+
     /// What it shows, as a card says it: "a Graphviz file", and the program that shows it.
     fn a_file(&self) -> Vec<Run> {
         let article = if self.name.starts_with(['A', 'E', 'I', 'O', 'U', 'a', 'e', 'i', 'o', 'u']) { "an" } else { "a" };
         vec![
-            words(format!("This is {article} {} file. {} can show it by running ", self.name, crate::NAME)),
-            code(self.short()),
-            words(", an external program."),
+            words(format!("This is {article} {} file. {} can show it by running the ", self.name, crate::NAME)),
+            code(self.quoted()),
+            words(" command, an external program."),
         ]
     }
 
-    /// The card that asks for it ([`Notice`]). A program's name is code on the card, and in
-    /// backticks in its one line.
+    /// The card that asks for it ([`Notice`]). A program's name is quoted, and code on the card.
     fn unapproved(&self) -> Notice {
         let program = self.short();
         Notice {
-            title: vec![code(program), words(" is not approved yet")],
+            title: vec![code(self.quoted()), words(" is not approved yet")],
             paragraphs: vec![
                 self.a_file(),
                 // The key bound by default: a backend can't see the keymap.
-                vec![words(format!("Press A to approve {} as an external tool.", self.name))],
+                vec![words(format!("Press \"A\" to allow {} to use the ", crate::NAME)), code(self.quoted()), words(" command to show it.")],
                 vec![
                     words(format!("{} remembers it as ", crate::NAME)),
                     code(format!("{} = [\"{}\"]", ALLOW.trim_start_matches('-'), self.key())),
@@ -972,7 +977,12 @@ impl Converter {
                 ],
             ],
             tile: vec![code(program), words(" not approved")],
-            line: format!("`{program}` is not approved yet. It shows {} files: give {ALLOW} {}, or press A in the pager.", self.name, self.key()),
+            line: format!(
+                "{} is not approved yet. It shows {} files: give {ALLOW} {}, or press A in the pager.",
+                self.quoted(),
+                self.name,
+                self.key()
+            ),
         }
     }
 
@@ -985,27 +995,28 @@ impl Converter {
     /// The card that says its program isn't there ([`Notice`]). It asks for nothing.
     fn uninstalled(&self) -> Notice {
         let program = self.short();
+        let path = format!("\"{}\"", self.program);
         let (where_not, on_path) = match self.program.contains('/') {
-            true => (vec![words(format!("{} can't find ", crate::NAME)), code(self.program), words(".")], ""),
-            false => (vec![words(format!("{} can't find ", crate::NAME)), code(program), words(" on your PATH.")], " on your PATH"),
+            true => (vec![words(format!("{} can't find ", crate::NAME)), code(path.clone()), words(".")], ""),
+            false => (vec![words(format!("{} can't find ", crate::NAME)), code(self.quoted()), words(" on your PATH.")], " on your PATH"),
         };
         Notice {
-            title: vec![code(program), words(" is not installed")],
+            title: vec![code(self.quoted()), words(" is not installed")],
             // The key bound by default, as for `A`.
-            paragraphs: vec![self.a_file(), where_not, vec![words("Install it, then press r to open the file again.")]],
+            paragraphs: vec![self.a_file(), where_not, vec![words("Install it, then press \"r\" to open the file again.")]],
             tile: vec![code(program), words(" not installed")],
             line: format!(
-                "`{program}` is not installed. {} shows {} files by running `{}`, and can't find it{on_path}.",
+                "{} is not installed. {} shows {} files by running {path}, and can't find it{on_path}.",
+                self.quoted(),
                 crate::NAME,
-                self.name,
-                self.program
+                self.name
             ),
         }
     }
 
     /// What is said of a document's block or picture that it didn't draw, its program missing.
     fn not_run(&self) -> String {
-        format!("{} not run: `{}` is not installed", self.name, self.short())
+        format!("{} not run: {} is not installed", self.name, self.quoted())
     }
 }
 
@@ -2207,6 +2218,30 @@ mod tests {
             panic!("no command started");
         }
         assert_eq!(sleeping(), 0);
+    }
+
+    /// The cards and their lines name the program in straight double quotes, `"dot"`: as code on a
+    /// card, escaped for SVG, and as they are in a line. The card says what `A` allows, and the
+    /// card for a program not installed says to press `"r"`.
+    #[test]
+    fn the_cards_quote_the_program_and_the_key() {
+        let presets = presets();
+        let Some(graphviz) = presets.first() else { panic!("Graphviz") };
+        let svg = |notice: &Notice| String::from_utf8(card::page(&notice.title, &notice.paragraphs)).unwrap();
+        let asks = svg(&graphviz.unapproved());
+        for said in [
+            "&quot;dot&quot;</tspan> is not approved yet",
+            "running the <tspan",
+            "Press &quot;A&quot; to allow clv to use the",
+            "&quot;dot&quot;</tspan> command to show it.",
+        ] {
+            assert!(asks.contains(said), "{said}: {asks}");
+        }
+        assert!(graphviz.unapproved().line.starts_with("\"dot\" is not approved yet. It shows Graphviz files"));
+        let missing = svg(&graphviz.uninstalled());
+        assert!(missing.contains("Install it, then press &quot;r&quot; to open the file again."), "{missing}");
+        assert_eq!(graphviz.not_run(), "Graphviz not run: \"dot\" is not installed");
+        assert_eq!(graphviz.consent(None).subject, "\"dot\"");
     }
 
     /// The presets each read as a converter would from the config, each run only once allowed; and

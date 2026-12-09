@@ -14,7 +14,8 @@ works today. A version's section becomes the notes of its
   external tools for Graphviz, PlantUML and Typst. Each runs once you approve it: `A` on the
   notice card that asks, or `--approve-tools graphviz,typst`. The card has a blue-gray band, so
   that it never looks like the file. Where a tool's program isn't installed, its files show a
-  notice card that says so: install it, then press `r`.
+  notice card that says so: install it, then press `r`. The cards and the messages quote the
+  program's name: `"dot" is not approved yet`.
 
 - `L` and `H` in a file opened from a list show the list's next file and its previous one, from
   any page. They pass over folders, and over files that did not open, and say so. Esc goes back to

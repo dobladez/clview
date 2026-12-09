@@ -544,3 +544,28 @@ approve a tool that you installed is normally safe.
   blue-gray), the two pager tests of a missing tool, and the four tests of the one-line messages
   (no backticks). `code_is_a_monospace_span`, a new unit test, failed with code written in
   backticks instead of a `tspan`.
+
+### Notice cards, quoted names
+
+Two more owner changes, in one commit.
+
+- **Quoted names.** A program's name is in straight double quotes (`Converter::quoted`): on the
+  card, inside the monospace `tspan` and escaped as `&quot;`; in the one-line messages instead of
+  the backticks: `"dot" is not approved yet`, `Graphviz not run: "dot" is not installed`. A path
+  from the reader's table is quoted the same way. The tile stays as it was, `dot not approved`, as
+  the owner asked.
+- **What `A` does.** The card says: `This is a Graphviz file. clv can show it by running the "dot"
+  command, an external program.`, `Press "A" to allow clv to use the "dot" command to show it.`,
+  and what the config keeps. The not-installed card says `Install it, then press "r" to open the
+  file again.`
+- **The status line.** When such a card was first shown, the status line said nothing of `A`: only
+  the name and the key reminder. `Consent::subject` now carries `"dot"`, and the pager says `Press
+  "A" to allow clv to use "dot"` with the key bound to `approve-tool` (`Nav::allows`), when the file
+  opens alone or from a list's tile. The pager's start overwrote a level's message with what
+  opening said: it now keeps the level's where opening said nothing. Cut in a narrow line, the end
+  of the words, the program, stays. A fence's refusal says `Graphviz not run: press "A" to allow
+  "dot"`, its name first.
+- **Seen failing**, on the code before (the source stashed): 10 tests of the one-line messages,
+  the status line and the cards, among them the new `approve_tool_the_status_line_names_the_key_bound`
+  (the key `z` bound, and a cut at 64 columns). The new unit test
+  `the_cards_quote_the_program_and_the_key` failed with the name in backticks.

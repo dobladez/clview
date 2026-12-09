@@ -178,7 +178,8 @@ pub(super) fn run(
     // The window's room; the count to a row a document is laid out in is the reader's ([`Nav::columns`]).
     let room = Room { per_row: None, ..room };
     let mut level = Level::new(0, shown, zoom, false, settings.clone(), room);
-    level.nav.message = note;
+    // What opening said first; else what the level says of itself.
+    level.nav.message = note.or(level.nav.message.take());
     let mut pager = Pager {
         screen: Screen::enter(tty)?,
         tty,
@@ -1430,6 +1431,14 @@ impl Nav {
         Step::Continue
     }
 
+    /// What the status line says when a page that asks for `consent` opens: the key bound to
+    /// `approve-tool`, and what it allows (`Press "A" to allow clv to use "dot"`). Nothing where no
+    /// key is bound to it.
+    fn allows(&self, consent: &Consent) -> Option<String> {
+        let key = self.keymap().first(Command::Allow);
+        (!key.is_empty()).then(|| format!("Press \"{key}\" to allow {} to use {}", crate::NAME, printable(&consent.subject)))
+    }
+
     /// What the status line says, whole and for a moment, when what is shown has a place where its
     /// contents are listed: what the source calls the place, and the key that goes there (`Contents:
     /// T`). Nothing where it has none, or no key is bound to the command here, as in a list.
@@ -2424,6 +2433,10 @@ impl Level {
         let mut nav =
             Nav { list, nested, hint: !(list && nested), names, settings, has, picked, contents, asks, ..Nav::new(pages, source.pages(), zoom) };
         nav.notice = nav.offer();
+        // A page that asks says what its key allows, where a key is bound to it.
+        if let Some(consent) = source.consent().filter(|_| !list) {
+            nav.message = nav.allows(&consent);
+        }
         if nav.reflows() && nav.zoom == Zoom::Width {
             nav.zoom_to(Some(Zoom::PerRow(1)), "");
         }
@@ -4340,7 +4353,7 @@ impl Pager<'_> {
     fn say_refused(&mut self, consent: Consent) {
         self.level.nav.asks = true;
         let key = self.level.nav.keymap().first(Command::Allow);
-        let allows = if key.is_empty() { String::new() } else { format!(": press {key} to approve it") };
+        let allows = if key.is_empty() { String::new() } else { format!(": press \"{key}\" to allow {}", printable(&consent.subject)) };
         // Its name first, which a narrow status line keeps.
         let said = format!("{} not run{allows}", printable(&consent.name));
         self.level.nav.message = Some(said.clone());

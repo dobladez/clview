@@ -230,7 +230,7 @@ pub(crate) trait Backend: Sync {
         Vec::new()
     }
     /// What it couldn't run for a document's pictures for want of a program, each said once in a
-    /// whole message (``Graphviz not run: `dot` is not installed``). None by default.
+    /// whole message (`Graphviz not run: "dot" is not installed`). None by default.
     fn not_run(&self) -> Vec<String> {
         Vec::new()
     }
@@ -253,6 +253,8 @@ pub(crate) trait Backend: Sync {
 pub(crate) struct Consent {
     /// What is allowed, as the reader is told: `Graphviz`.
     pub(crate) name: String,
+    /// What the reader allows clv to use, as the status line names it: `"dot"`.
+    pub(crate) subject: String,
     pub(crate) option: &'static str,
     pub(crate) value: String,
     /// Allows it, for this run.

@@ -1775,18 +1775,18 @@ says why, with the first lines that the command wrote to stderr:
 ```
 clv: a.bad: sh failed (exit status 3): broken input
 clv: a.slow: sleep took more than 1 s, and was stopped
-clv: a.gone: `no-such-program-x` is not installed. clv shows Gone files by running `no-such-program-x`, and can't find it on your PATH.
+clv: a.gone: "no-such-program-x" is not installed. clv shows Gone files by running "no-such-program-x", and can't find it on your PATH.
 ```
 
 **When its program is missing.** clv looks for the program each time it opens a file. When the
 program isn't there, the file shows a notice card in place of the file, as for a tool not approved
 (below). The band says `typst is not installed`. The card says which format the file is and which
 program shows it, that clv can't find the program on your `PATH` (or at the path that `run` gives),
-and to install it, then press `r`. `r` opens the file again, though it did not change. The card
+and to install it, then press `"r"`. `r` opens the file again, though it did not change. The card
 asks for nothing, so `A` does nothing on it. A list's tile shows the band alone: the sign, then
 `typst not installed`. Without the pager, clv refuses the file in one line, as above. A fenced block
-or a picture stays code, and the status line says once ``Graphviz not run: `dot` is not
-installed``.
+or a picture stays code, and the status line says once `Graphviz not run: "dot" is not
+installed`.
 
 **In a document.** A fenced block in one of an external tool's `fences` is drawn as the picture of
 its output, as a ` ```mermaid ` block is ([Documents](#documents)). A picture by path is drawn too:
@@ -1805,17 +1805,25 @@ not:
 clv runs one only once you approve it, because its program can read more than the file: PlantUML's
 `!include`, and Typst's files under its root. Until you approve it:
 
-- A file shows a notice card in place of the file. The card has a blue-gray band at the top, with
-  a blue `!` sign and the title `dot is not approved yet`. Under the band, a gray card says which
-  format the file is and which program shows it, that `A` approves it, and what the config keeps.
-  The card writes a program's name and the config's line in a monospace font, as code. The card
-  always says `A`, the key bound by default, even if you bound `approve-tool` to another key.
+- A file shows a notice card in place of the file, whether you open it alone or from a list's
+  tile. The card has a blue-gray band at the top, with a blue `!` sign and the title `"dot" is not
+  approved yet`. Under the band, a gray card says:
+
+  ```
+  This is a Graphviz file. clv can show it by running the "dot" command, an external program.
+  Press "A" to allow clv to use the "dot" command to show it.
+  clv remembers it as approve-tools = ["graphviz"].
+  ```
+
+  The card writes the program's name, in quotes, and the config's line in a monospace font, as
+  code. The card always says `"A"`, the key bound by default, even if you bound `approve-tool` to
+  another key. The status line names the key that is bound: `Press "A" to allow clv to use "dot"`.
 - A list's tile shows the band alone, larger: the sign, then `dot not approved`.
 - A fenced block stays code. The status line says once which key approves its external tool:
-  `Graphviz not run: press A to approve it`.
-- When clv prints without the pager, into a pipe too, it refuses the file in one line, the
-  program's name in backticks: ``g.dot: `dot` is not approved yet. It shows Graphviz files: give
-  --approve-tools graphviz, or press A in the pager.`` A block stays code, and a warning names each external tool that did not run, with the
+  `Graphviz not run: press "A" to allow "dot"`.
+- When clv prints without the pager, into a pipe too, it refuses the file in one line: `g.dot:
+  "dot" is not approved yet. It shows Graphviz files: give --approve-tools graphviz, or press A in
+  the pager.` A block stays code, and a warning names each external tool that did not run, with the
   option: `Graphviz not run: give --approve-tools graphviz, or set approve-tools in the config`.
 
 `A` (`approve-tool`) approves the external tool that the card or the tile asks for, and shows the
