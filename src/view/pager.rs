@@ -51,7 +51,8 @@ use super::search::{self, Search, fold};
 use super::tty::{RawMode, Tty, WindowSize};
 use super::{
     FALLBACK_SIZE, Found, Item, Made, Making, OnDisk, Opener, Output, PROGRESS_AFTER, PROGRESS_EVERY, Pages, Place, QUIET, Recipe, Shown, Stamp,
-    Terminal, Watched, cell_lines, chars, checked, cut, label, left_out_note, opened, page_layout, page_size, png, printable, reading, request, tmux,
+    Terminal, Watched, cell_lines, chars, checked, cut, label, left_out_note, opened, page_layout, page_size, png, printable, reading, request,
+    shown_of, tmux,
 };
 
 /// How often the window size is checked while no key comes.
@@ -589,11 +590,12 @@ struct Nav {
     /// Where what is shown lists its contents, if it says ([`Source::contents`]): where the
     /// `contents` command goes, offered only with one.
     contents: Option<Landmark>,
-    /// The message the status line was last drawn with, until a key comes ([`Nav::painted`]).
-    drawn: std::cell::RefCell<Option<String>>,
+    /// The message the status line was last drawn with, until a key comes ([`Nav::painted`]), and
+    /// what the line showed of it, which may be cut.
+    drawn: std::cell::RefCell<Option<Said>>,
     /// The message drawn on the status line when the last key came: what `A` goes by for a
     /// refusal ([`Pager::allow`]). None where a key came after it, or it was set and not yet drawn.
-    was: Option<String>,
+    was: Option<Said>,
     /// Whether something here asks the reader to allow it ([`Source::consent`], [`Opener::refused`]):
     /// `?` lists `allow-converter` only then.
     asks: bool,
@@ -2020,8 +2022,8 @@ impl Nav {
     /// warning that the file changed on disk, if there is one, black on yellow.
     /// The message it holds is taken as drawn ([`Nav::drawn`]).
     fn painted(&self, name: &str, cols: u16, rendering: bool) -> Vec<u8> {
-        self.drawn.replace(self.message.clone());
-        let (line, warning) = self.status_warned(name, cols, rendering);
+        let (line, warning, shown) = self.status_warned(name, cols, rendering);
+        self.drawn.replace(self.message.clone().map(|message| Said { message, shown: shown.unwrap_or_default() }));
         let byte = |at: usize| line.char_indices().nth(at).map_or(line.len(), |(byte, _)| byte);
         let mut out = b"\x1b[7m".to_vec();
         match warning {
@@ -2052,18 +2054,18 @@ impl Nav {
         reloads.into_iter().chain([said.to_owned(), short.to_owned()]).collect()
     }
 
-    /// [`Nav::status`], and where in it the warning that the file changed on disk is, in
-    /// characters from its start to its end, if it is there.
-    fn status_warned(&self, name: &str, cols: u16, rendering: bool) -> (String, Option<(usize, usize)>) {
+    /// [`Nav::status`], where in it the warning that the file changed on disk is, in characters
+    /// from its start to its end, if it is there, and what it shows of the message, if anything.
+    fn status_warned(&self, name: &str, cols: u16, rendering: bool) -> (String, Option<(usize, usize)>, Option<String>) {
         let width = usize::from(cols);
         // A number being typed is all the line says: the number, and the keys that take it here.
         if !self.typed.is_empty() {
-            return (self.typing(width), None);
+            return (self.typing(width), None, None);
         }
         // A message that takes the whole line is all it says, as much of it as fits.
         if let Some(notice) = &self.notice {
             let line = format!(" {}", cut(notice, width.saturating_sub(2)));
-            return (printable(&line.chars().chain(std::iter::repeat(' ')).take(width).collect::<String>()), None);
+            return (printable(&line.chars().chain(std::iter::repeat(' ')).take(width).collect::<String>()), None, None);
         }
         let (place, widest) = self.place();
         let zoom = if self.zoom == Zoom::Width { "width".to_owned() } else { format!("{} per row", self.per_row) };
@@ -2093,6 +2095,8 @@ impl Nav {
         let shortest = rights.last().cloned().unwrap_or_default();
         let right = rights.iter().find(|r| chars(r) <= width).cloned().unwrap_or_else(|| shortest.chars().take(width).collect());
         let room = width.saturating_sub(chars(&right));
+        // Where the message starts in what the line says, while it is there.
+        let mut at = self.message.as_ref().map(|_| 0usize);
         let said = match &self.message {
             Some(message) => message.clone(),
             // The keys leave the name room for its first characters at least.
@@ -2111,11 +2115,15 @@ impl Nav {
             None => String::new(),
         };
         // The links' labels, waited for or shown, are what the line says.
+        if self.hints.is_some() {
+            at = None;
+        }
         let said = self.hints.as_ref().map_or(said, Hints::status);
         // A filter being typed is what the line says, with how to keep it or not when there is
         // room; one kept, when there is nothing else to say.
         let said = match &self.filter {
             Some(filter) if filter.typing => {
+                at = None;
                 let (typed, keys) = (format!("/{}", filter.text), format!("/{}  {FILTER_KEYS}", filter.text));
                 let fits = chars(&keys).saturating_add(chars(name).min(16)).saturating_add(5) <= room;
                 if fits { keys } else { typed }
@@ -2127,21 +2135,33 @@ impl Nav {
         // comes as it is typed; one kept is always said, with its matches, before anything else
         // there is to say.
         let said = match self.search.as_ref().map(|search| (search.typing(), search.status())) {
-            Some((true, typed)) if !said.is_empty() => format!("{typed}  {said}"),
+            Some((true, typed)) if !said.is_empty() => {
+                at = at.map(|at| at.saturating_add(chars(&typed)).saturating_add(2));
+                format!("{typed}  {said}")
+            }
             Some((true, typed)) => {
+                at = None;
                 let keys = format!("{typed}  {SEARCH_KEYS}");
                 let fits = chars(&keys).saturating_add(chars(name).min(16)).saturating_add(5) <= room;
                 if fits { keys } else { typed }
             }
-            Some((false, kept)) if said.is_empty() => kept,
-            Some((false, kept)) => format!("{kept}  {said}"),
+            Some((false, kept)) if said.is_empty() => {
+                at = None;
+                kept
+            }
+            Some((false, kept)) => {
+                at = at.map(|at| at.saturating_add(chars(&kept)).saturating_add(2));
+                format!("{kept}  {said}")
+            }
             None => said,
         };
         // A space at the start; the message, then two spaces; and at least two spaces between the
         // name and the message, or one after the name alone. The warning comes first, and is cut last.
         let warning = self.warnings().into_iter().find(|warning| chars(warning) <= room.saturating_sub(3));
         let warned = warning.as_ref().map_or(0, |warning| chars(warning).saturating_add(2));
-        let said = cut(&said, room.saturating_sub(3).saturating_sub(warned));
+        let fits = room.saturating_sub(3).saturating_sub(warned);
+        let shown = at.zip(self.message.as_ref()).map(|(at, message)| shown_of(&said, fits, at, at.saturating_add(chars(message))));
+        let said = cut(&said, fits);
         let said = match &warning {
             Some(warning) if said.is_empty() => warning.clone(),
             Some(warning) => format!("{warning}  {said}"),
@@ -2156,7 +2176,7 @@ impl Nav {
             let start = room.saturating_sub(chars(&tail));
             (start, start.saturating_add(chars(&warning)))
         });
-        (printable(&format!("{left}{right}")), span)
+        (printable(&format!("{left}{right}")), span, shown)
     }
 
     /// The status line while a number is typed, exactly `width` characters, none a control character:
@@ -4222,7 +4242,11 @@ impl Pager<'_> {
         // A refusal only as the status line said it when `A` came, so that `A` allows what the
         // reader saw named; where none was, the first not yet allowed is said, for `A` again.
         let was = self.level.nav.was.take();
-        let prompted = self.prompt.as_ref().filter(|(said, _)| was.as_ref() == Some(said)).map(|(_, consent)| consent.clone());
+        // Its name too, as the line showed it, where it was cut.
+        let named = |said: &String, consent: &Consent| {
+            was.as_ref().is_some_and(|was| was.message == *said && was.shown.contains(printable(&consent.name).as_str()))
+        };
+        let prompted = self.prompt.as_ref().filter(|(said, consent)| named(said, consent)).map(|(_, consent)| consent.clone());
         let Some(consent) = own.or(prompted).filter(|consent| !(consent.given)()) else {
             match opener.refused().into_iter().find(|consent| !(consent.given)()) {
                 Some(consent) => self.say_refused(consent),
@@ -5063,6 +5087,14 @@ impl Pager<'_> {
 /// it, in points, by the page's height from `height_of`. The rows come from the last draw (`drawn`:
 /// the first view it placed, and its rows), and count only when it drew this page of level `level`: a
 /// key read in the same pass may have moved the reader since, and then the place is that page's top.
+/// A message as the status line was drawn with it: the message, and what the line showed of it, cut
+/// in its middle where it didn't fit ([`cut`]).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+struct Said {
+    message: String,
+    shown: String,
+}
+
 fn place(nav: &Nav, level: u64, drawn: Option<(View, u16)>, height_of: impl Fn(usize) -> f32) -> Option<(usize, f32)> {
     let page = nav.pages.get(nav.first()).copied()?;
     let rows = drawn.filter(|(view, rows)| view.level == level && view.page == page && *rows > 0).map(|(_, rows)| rows);

@@ -390,3 +390,38 @@ option that a run would refuse is refused. `--help` still works only as the firs
 
 - **Seen failing**: `convert_help_reads_the_config_given`, on the commit before, listed the
   reader's own `Sketch` and not `--config`'s `Given`.
+
+## Codex review, round 3
+
+Six findings on `2d7212d`, all fixed in one commit.
+
+- **1. clv killed after its tool ended.** The supervisor exited once the program ended, and clv
+  held the directory until it had read `{out}`. Killed in between, clv left the directory and the
+  output. Now the supervisor, before it exits with the program's status, starts a cleaner,
+  `clv --run-capped <dir>`, which gets the lifeline alone and removes the directory at its end.
+  `Group::reap` moves the lifeline's writer to the `Private` directory's entry in `ACTIVE`, so it
+  closes once clv has removed the directory, or when clv dies. When the command ends, clv no
+  longer closes the lifeline (`Group::ended_by_itself`).
+- **2. A FIFO for stdin.** The supervisor watches its lifeline first, then opens the file for the
+  program's stdin with `O_NOFOLLOW` and `O_NONBLOCK`, and only if `fstat` says it is a regular
+  file (`regular`).
+- **3. A tool's gzip.** The tar backend keeps `Input::made` on a file compressed alone. Without it,
+  a gzip of HTML whose block was in the tool's language ran the tool until the stack overflowed.
+- **4. A prompt cut off.** `Nav::drawn` records what the line showed of the message (`Said`), as
+  `cut` cut it (`shown_of`, with `cut_at`, which `cut` shares). `A` takes the prompt only if the
+  consent's name is in what was shown.
+- **5. A long program.** `laid_out` narrows the widest of the leading columns, one at a time, to 6
+  at least, until the last has its 20 columns, and cuts a longer cell to its end after a `…`.
+- **6. "converted formats".** `tests/it/view.rs` expected the old words where a preset's program
+  is in `/usr/bin`. I can't make that true here, so I didn't see it fail. A grep of the tests and
+  the reader's docs found no other "converter" or "allow". Two thread names said "converter's"
+  and now say "a tool's".
+- **Seen failing**, each change reverted and copied back (`cmp`), or on the commit before:
+  - 1: `convert_clv_killed_after_its_tool_ended_leaves_no_directory`, on the commit before, and
+    without the cleaner;
+  - 2: `convert_run_capped_feeds_a_regular_file_alone`, the supervisor waiting on the FIFO;
+  - 3: `convert_fence_a_document_a_tool_wrote_gzipped_runs_no_tool`, a stack overflow;
+  - 4: `approve_tool_a_approves_nothing_whose_name_was_cut`, at 16 columns, the block drawn;
+    with `A` going by the message alone, too. `a_messages_part_shown_is_what_cut_keeps_of_it`
+    is new, a unit test of `shown_of`;
+  - 5: `convert_help_cuts_a_long_program_within_80_columns`, the table 125 columns wide.

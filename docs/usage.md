@@ -1813,7 +1813,8 @@ A table of yours with a preset's name, in any case, takes its place and runs wit
 `--generate-config` writes the presets as tables, commented out, for you to copy. `clv --help` lists
 the external tools last, in a table: for each, its format, its program, whether clv found the
 program on `PATH` (`Installed`), whether you approved it (`yes`, `not yet`, or `your config` for a
-table of yours), and its files, the extensions then the fences. `--help` reads the config as a
+table of yours), and its files, the extensions then the fences. A long program's path is cut, its
+end kept after a `…`, so that the table fits 80 columns. `--help` reads the config as a
 run does: `clv --help --config FILE` lists that file's tools, and `clv --help --no-config` lists
 none of yours.
 

@@ -687,7 +687,7 @@ impl Input {
     /// This file, made by a program of the machine if `made`, or from a file that was
     /// ([`Backend::runs_programs`]).
     #[cfg_attr(
-        not(any(feature = "convert", feature = "org", feature = "epub", test)),
+        not(any(feature = "convert", feature = "org", feature = "epub", feature = "tar", test)),
         expect(dead_code, reason = "only what a program made, and what is made from it, is told")
     )]
     pub(crate) fn made_by_a_program(self, made: bool) -> Self {
@@ -696,7 +696,10 @@ impl Input {
 
     /// Whether a program of the machine made this file, or the file it was made from: what it refers
     /// to is never shown through one.
-    #[cfg_attr(not(any(feature = "word", feature = "org", feature = "epub", test)), expect(dead_code, reason = "only documents draw blocks"))]
+    #[cfg_attr(
+        not(any(feature = "word", feature = "org", feature = "epub", feature = "tar", test)),
+        expect(dead_code, reason = "only documents draw blocks, and what unpacks to one keeps the mark")
+    )]
     pub(crate) fn made(&self) -> bool {
         self.made
     }

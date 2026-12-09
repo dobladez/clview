@@ -49,19 +49,26 @@ const STDERR_GRACE: Duration = Duration::from_millis(100);
 /// the file `stdin` (`/dev/null` where it is empty), its stdout and stderr the supervisor's. The
 /// supervisor's own stdin is the lifeline ([`Lifeline`]), which the program never gets. When the
 /// program ends, its group is killed, so that nothing it left goes on, and then it is reaped. The
-/// supervisor then exits as the program did: with its status, or by its signal. Returns only when
+/// supervisor then exits as the program did: with its status, or by its signal. Before that, where
+/// clv still holds the lifeline, it hands `dir` to a cleaner ([`cleaned`]), so that clv can read
+/// the program's output there and still leave nothing behind if it is killed. Returns only when
 /// the program can't be started.
+///
+/// `clv --run-capped <dir>`, with no program, is that cleaner.
 pub(crate) fn run_capped(args: &[String]) -> Result<(), String> {
     use std::os::unix::process::CommandExt as _;
+    if let [dir] = args {
+        return cleaned(Path::new(dir));
+    }
     let [dir, stdin, program, rest @ ..] = args else { return Err("--run-capped needs a directory, a file for stdin and a program".into()) };
     rustix::process::setsid().map_err(|e| format!("{program}: no session of its own ({e})"))?;
     capped_files().map_err(|e| format!("{program}: its files can't be capped ({e})"))?;
-    let stdin = match stdin.is_empty() {
-        true => Stdio::null(),
-        false => Stdio::from(std::fs::File::open(stdin).map_err(|e| format!("{stdin}: {e}"))?),
-    };
     let lifeline: &'static Lifeline = Box::leak(Box::new(Lifeline { watched: Mutex::new(Watched::default()), dir: PathBuf::from(dir) }));
     std::thread::Builder::new().name("lifeline".into()).spawn(move || lifeline.watch()).map_err(|e| format!("{program}: no lifeline ({e})"))?;
+    let stdin = match stdin.is_empty() {
+        true => Stdio::null(),
+        false => Stdio::from(regular(Path::new(stdin)).map_err(|e| format!("{stdin}: {e}"))?),
+    };
     let mut child = {
         let mut watched = lifeline.lock();
         if watched.gone {
@@ -85,11 +92,36 @@ pub(crate) fn run_capped(args: &[String]) -> Result<(), String> {
     };
     if gone {
         lifeline.clean();
+    } else if !dir.is_empty() {
+        // The cleaner gets the lifeline, the supervisor's stdin, and nothing else. Where it can't
+        // start, clv removes the directory itself, unless it is killed first.
+        let exe = std::env::current_exe().unwrap_or_else(|_| PathBuf::from(crate::NAME));
+        let _ = Command::new(exe).arg("--run-capped").arg(dir).stdout(Stdio::null()).stderr(Stdio::null()).spawn();
     }
     match status {
         Ok(status) => exit_as(status),
         Err(e) => Err(format!("{program}: {e}")),
     }
+}
+
+/// The regular file at `path`, opened for reading: never through a link, and never a FIFO, whose
+/// open would wait for a writer, or a device. Checked once it is open, so that it can't be swapped.
+fn regular(path: &Path) -> Result<std::fs::File, String> {
+    use rustix::fs::{Mode, OFlags};
+    let how = OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::NONBLOCK | OFlags::CLOEXEC;
+    let file = std::fs::File::from(rustix::fs::open(path, how, Mode::empty()).map_err(|e| format!("no regular file to read ({e})"))?);
+    match file.metadata().is_ok_and(|m| m.is_file()) {
+        true => Ok(file),
+        false => Err("no regular file to read".into()),
+    }
+}
+
+/// The cleaner: its stdin, the lifeline, read to its end, which comes once clv has let go of `dir`
+/// or is gone; then `dir` removed, if it is still there.
+fn cleaned(dir: &Path) -> Result<(), String> {
+    let _ = std::io::copy(&mut std::io::stdin().lock(), &mut std::io::sink());
+    let _ = std::fs::remove_dir_all(dir);
+    Ok(())
 }
 
 /// Until the process `pid` has exited, left unreaped.
@@ -344,7 +376,7 @@ fn run_now(job: Job<'_>) -> Result<Vec<u8>, Failure> {
         None => Stdio::piped(),
     };
     command.current_dir(job.dir).envs(job.env.iter().map(|(key, value)| (key, value))).stdout(stdout).stderr(Stdio::piped());
-    let (mut child, group) = Group::spawned(&mut command, line, &ACTIVE)?;
+    let (mut child, group) = Group::spawned(&mut command, line, job.private, &ACTIVE)?;
     let stderr = child.stderr.take().map(read_stderr);
     let stdout = child.stdout.take().map(|stdout| read_stdout(stdout, job.most));
     let deadline = Instant::now().checked_add(job.time);
@@ -414,7 +446,9 @@ const GRACE: Duration = Duration::from_secs(1);
 /// another process's when it is signalled from here.
 struct Active {
     groups: Vec<(rustix::process::Pid, std::io::PipeWriter)>,
-    dirs: Vec<PathBuf>,
+    /// Each private directory, with the lifelines of the commands that ran for it and ended: held
+    /// until the directory is removed, so that their cleaners wait for it.
+    dirs: Vec<(PathBuf, Vec<std::io::PipeWriter>)>,
     /// Whether clv is exiting: no command is started from now on, and no directory made.
     stopped: bool,
 }
@@ -440,18 +474,24 @@ fn stop_all(active: &Mutex<Active>) {
     for pid in pids {
         stopped(pid, deadline);
     }
-    for dir in std::mem::take(&mut active.dirs) {
+    for (dir, _lifelines) in std::mem::take(&mut active.dirs) {
         let _ = std::fs::remove_dir_all(dir);
     }
 }
 
-/// A command: its supervisor's id, and the list it is in with its lifeline.
-struct Group(rustix::process::Pid, &'static Mutex<Active>);
+/// A command: its supervisor's id, the list it is in with its lifeline, and its private directory,
+/// which holds the lifeline once the command has ended.
+struct Group(rustix::process::Pid, &'static Mutex<Active>, Option<PathBuf>);
 
 impl Group {
     /// `command` started, and listed in `active` with `lifeline`, the writer of its lifeline, under
     /// the same lock; or refused, once clv is exiting.
-    fn spawned(command: &mut Command, lifeline: std::io::PipeWriter, active: &'static Mutex<Active>) -> Result<(Child, Self), Failure> {
+    fn spawned(
+        command: &mut Command,
+        lifeline: std::io::PipeWriter,
+        private: Option<&Path>,
+        active: &'static Mutex<Active>,
+    ) -> Result<(Child, Self), Failure> {
         let mut list = locked(active);
         if list.stopped {
             return Err(Failure::Broken(STOPPED.into()));
@@ -459,16 +499,39 @@ impl Group {
         let child = command.spawn().map_err(|e| Failure::Broken(e.to_string()))?;
         let pid = rustix::process::Pid::from_child(&child);
         list.groups.push((pid, lifeline));
-        Ok((child, Self(pid, active)))
+        Ok((child, Self(pid, active, private.map(Path::to_path_buf))))
     }
 
-    /// `child`, this command, reaped, once it is let go of as running.
+    /// `child`, this command, reaped, once it is let go of as running. Its lifeline, if it is still
+    /// open, goes to its private directory, and is closed once the directory is removed: its
+    /// supervisor's cleaner waits for that ([`run_capped`]).
     fn reap(&self, child: &mut Child) -> std::io::Result<ExitStatus> {
-        locked(self.1).groups.retain(|(group, _)| *group != self.0);
+        let lifeline = {
+            let mut list = locked(self.1);
+            let at = list.groups.iter().position(|(group, _)| *group == self.0);
+            let lifeline = at.map(|at| list.groups.swap_remove(at).1);
+            let dir = self.2.as_ref().and_then(|private| list.dirs.iter_mut().find(|(dir, _)| dir == private));
+            match (lifeline, dir) {
+                (Some(lifeline), Some((_, lifelines))) => {
+                    lifelines.push(lifeline);
+                    None
+                }
+                (lifeline, _) => lifeline,
+            }
+        };
+        drop(lifeline);
         child.wait()
     }
 
-    /// The command stopped ([`stopped`]), or, where it has ended, its lifeline closed.
+    /// The command ended by itself: its supervisor has killed its group. Unsupervised, in the unit
+    /// tests, clv kills the group itself, so that nothing the command left goes on.
+    fn ended_by_itself(&self) {
+        if !SUPERVISED {
+            kill(self.0);
+        }
+    }
+
+    /// The command stopped: its lifeline closed, and its supervisor waited for ([`stopped`]).
     fn kill(&self) {
         let lifeline = {
             let mut list = locked(self.1);
@@ -538,9 +601,9 @@ enum Output {
 
 /// `child` waited for: until it ends and its `stdout` is read, if it is read; or until `deadline`,
 /// its stdout or its `{out}` past `most`, where it is stopped ([`Group::kill`]). When it ends, its
-/// lifeline is closed too, before it is reaped. Its supervisor has killed the program's group by
-/// then, so that a process the program left can't go on writing. It is reaped either way. How it
-/// ended, and what its stdout came to, if it came to anything.
+/// supervisor has killed the program's group, so that a process the program left can't go on
+/// writing, and its lifeline stays open until its private directory is removed ([`Group::reap`]).
+/// It is reaped either way. How it ended, and what its stdout came to, if it came to anything.
 fn waited(
     child: &mut Child,
     group: &Group,
@@ -564,7 +627,7 @@ fn waited(
             match group.ended() {
                 Ok(false) => {}
                 Ok(true) => {
-                    group.kill();
+                    group.ended_by_itself();
                     match group.reap(child) {
                         Ok(ended) => status = Some(ended),
                         Err(e) => return (Ended::Broken(e.to_string()), read),
@@ -612,7 +675,7 @@ fn read_stdout(stdout: std::process::ChildStdout, most: u64) -> Receiver<Output>
         };
         let _ = give.send(output);
     };
-    if let Err(e) = std::thread::Builder::new().name("converter's output".into()).spawn(read) {
+    if let Err(e) = std::thread::Builder::new().name("a tool's output".into()).spawn(read) {
         let (give, take) = channel();
         let _ = give.send(Output::Failed(e.to_string()));
         return take;
@@ -630,7 +693,7 @@ fn read_stderr(mut stderr: std::process::ChildStderr) -> Receiver<Vec<u8>> {
         let _ = std::io::copy(&mut stderr, &mut std::io::sink());
         let _ = give.send(kept);
     };
-    let _ = std::thread::Builder::new().name("converter's stderr".into()).spawn(read);
+    let _ = std::thread::Builder::new().name("a tool's stderr".into()).spawn(read);
     take
 }
 
@@ -740,7 +803,7 @@ impl Private {
             let dir = base.join(format!("clv-convert-{}-{n}", std::process::id()));
             match std::fs::DirBuilder::new().mode(0o700).create(&dir) {
                 Ok(()) => {
-                    list.dirs.push(dir.clone());
+                    list.dirs.push((dir.clone(), Vec::new()));
                     return Ok(Self(dir, active));
                 }
                 Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists && tries < 100 => tries = tries.saturating_add(1),
@@ -757,7 +820,7 @@ impl Private {
 impl Drop for Private {
     fn drop(&mut self) {
         let _ = std::fs::remove_dir_all(&self.0);
-        locked(self.1).dirs.retain(|dir| *dir != self.0);
+        locked(self.1).dirs.retain(|(dir, _)| *dir != self.0);
     }
 }
 
@@ -2019,7 +2082,7 @@ mod tests {
     fn once_stopped_nothing_is_started_or_made() {
         let active: &'static Mutex<Active> = Box::leak(Box::new(Mutex::new(Active { groups: Vec::new(), dirs: Vec::new(), stopped: false })));
         let dir = Private::listed_in(active).unwrap();
-        let (mut child, _group) = Group::spawned(Command::new("sleep").arg("1000044"), std::io::pipe().unwrap().1, active).unwrap();
+        let (mut child, _group) = Group::spawned(Command::new("sleep").arg("1000044"), std::io::pipe().unwrap().1, None, active).unwrap();
         stop_all(active);
         assert!(!dir.path().exists());
         assert!(!child.wait().unwrap().success(), "killed");
@@ -2029,7 +2092,7 @@ mod tests {
         };
         assert!(Private::listed_in(active).is_err(), "no directory made");
         // Killed if it started, so that it can't hold the tests' output open.
-        if let Ok((mut started, _)) = Group::spawned(Command::new("sleep").arg("1000045"), std::io::pipe().unwrap().1, active) {
+        if let Ok((mut started, _)) = Group::spawned(Command::new("sleep").arg("1000045"), std::io::pipe().unwrap().1, None, active) {
             let _ = started.kill();
             let _ = started.wait();
             panic!("no command started");

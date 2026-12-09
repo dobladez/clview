@@ -1184,25 +1184,40 @@ const TABLE_WIDTH: usize = 80;
 /// The least a table's last column is given, however wide the others.
 const LAST_COLUMN: usize = 20;
 
+/// The narrowest a column before the last is cut to ([`laid_out`]).
+const NARROWEST: usize = 6;
+
 /// `table` as `--help` shows it: its heading, then its columns' titles and its rows, each two
 /// spaces in, every cell made printable. Each column is as wide as its widest cell, with two
-/// spaces between columns. The last column's cells are wrapped at their spaces within what is left
-/// of [`TABLE_WIDTH`], and a word longer than that stands on a line of its own.
+/// spaces between columns. Where the columns before the last leave it less than [`LAST_COLUMN`],
+/// the widest of them is narrowed, one at a time, to [`NARROWEST`] at least, and a cell wider than
+/// its column is cut: its end kept, after a `…`, as a path's program is. The last column's cells
+/// are wrapped at their spaces within what is left of [`TABLE_WIDTH`], and a word longer than that
+/// stands on a line of its own.
 fn laid_out(table: &crate::source::Tabled) -> String {
     let titles: Vec<String> = table.columns.iter().map(|title| printable(title)).collect();
     let rows: Vec<Vec<String>> =
         std::iter::once(titles).chain(table.rows.iter().map(|row| row.iter().map(|cell| printable(cell)).collect())).collect();
     let count = table.columns.len();
-    let widths: Vec<usize> = (0..count.saturating_sub(1))
+    let mut widths: Vec<usize> = (0..count.saturating_sub(1))
         .map(|column| rows.iter().filter_map(|row| row.get(column)).map(|cell| cell.chars().count()).max().unwrap_or(0))
         .collect();
-    let start = widths.iter().fold(2usize, |start, width| start.saturating_add(*width).saturating_add(2));
+    let starting = |widths: &[usize]| widths.iter().fold(2usize, |start, width| start.saturating_add(*width).saturating_add(2));
+    while starting(&widths) > TABLE_WIDTH.saturating_sub(LAST_COLUMN) {
+        let Some(widest) = widths.iter_mut().filter(|width| **width > NARROWEST).max_by_key(|width| **width) else { break };
+        *widest = widest.saturating_sub(1);
+    }
+    let start = starting(&widths);
     let room = TABLE_WIDTH.saturating_sub(start).max(LAST_COLUMN);
     let mut out = format!("{}\n", printable(&table.heading));
     for row in &rows {
         let mut line = String::from("  ");
         for (column, width) in widths.iter().enumerate() {
             let cell = row.get(column).map_or("", String::as_str);
+            let cell = match cell.chars().count().checked_sub(*width) {
+                None | Some(0) => cell.to_owned(),
+                Some(over) => std::iter::once('…').chain(cell.chars().skip(over.saturating_add(1))).collect(),
+            };
             line.push_str(&format!("{cell:<width$}  "));
         }
         let mut last = Vec::new();
@@ -2624,14 +2639,37 @@ fn chars(text: &str) -> usize {
 /// `text` in at most `room` characters: whole, or its start and its end around `…`, the end the
 /// longer, so names that differ only at the end (`IMG_2041.jpg`, `IMG_2042.jpg`) still differ.
 fn cut(text: &str, room: usize) -> String {
-    let count = chars(text);
-    if count <= room {
-        return text.to_owned();
+    match cut_at(chars(text), room) {
+        None => text.to_owned(),
+        Some(_) if room == 0 => String::new(),
+        Some((start, end)) => text.chars().take(start).chain(['…']).chain(text.chars().skip(end)).collect(),
     }
-    let Some(kept) = room.checked_sub(1) else { return String::new() };
+}
+
+/// What [`cut`] keeps of `count` characters in `room`: `None` for all of them, else the characters
+/// before `start` and from `end` on, around the `…`. In no room at all, it keeps nothing.
+fn cut_at(count: usize, room: usize) -> Option<(usize, usize)> {
+    if count <= room {
+        return None;
+    }
+    let Some(kept) = room.checked_sub(1) else { return Some((0, count)) };
     let start = kept / 2;
-    let end = kept.saturating_sub(start);
-    text.chars().take(start).chain(['…']).chain(text.chars().skip(count.saturating_sub(end))).collect()
+    Some((start, count.saturating_sub(kept.saturating_sub(start))))
+}
+
+/// The characters `from` to `to` of `text`, as [`cut`] in `room` shows them: those it keeps, with a
+/// `…` where it left some out between them.
+fn shown_of(text: &str, room: usize, from: usize, to: usize) -> String {
+    let Some((start, end)) = cut_at(chars(text), room) else { return text.chars().skip(from).take(to.saturating_sub(from)).collect() };
+    let mut shown = String::new();
+    for (at, c) in text.chars().enumerate().skip(from).take(to.saturating_sub(from)) {
+        if at < start || at >= end {
+            shown.push(c);
+        } else if !shown.ends_with('…') {
+            shown.push('…');
+        }
+    }
+    shown
 }
 
 /// A tile's name as it goes under the tile, `cols` wide: cut to fit, in the middle of them.
@@ -2723,6 +2761,20 @@ fn png(p: &Frame, effort: PngEffort) -> Result<Vec<u8>, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// What the status line shows of a message cut in its middle: what `cut` keeps of it, a `…`
+    /// where it left some out.
+    #[test]
+    fn a_messages_part_shown_is_what_cut_keeps_of_it() {
+        let said = "/word 1/3  Graphviz not run: A approves it";
+        let message = (11, chars(said));
+        assert_eq!(cut(said, 20), "/word 1/3…pproves it");
+        assert_eq!(shown_of(said, 20, message.0, message.1), "…pproves it", "the name left out");
+        assert_eq!(shown_of(said, 40, message.0, message.1), "Graphviz…t run: A approves it");
+        assert_eq!(shown_of(said, 100, message.0, message.1), "Graphviz not run: A approves it", "whole");
+        assert_eq!(cut(said, 0), "");
+        assert_eq!(shown_of(said, 0, message.0, message.1), "…");
+    }
 
     /// A setting declared as the documents' paper is: `auto` by the background.
     static THEME: Setting = crate::source::tests::cycled("theme", 'D', "--theme");

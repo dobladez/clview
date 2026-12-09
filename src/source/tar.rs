@@ -86,6 +86,7 @@ impl Backend for Tar {
 
     fn open(&self, input: Input, options: &Parsed<'_>) -> Result<Opened, String> {
         let path = input.path.clone();
+        let made = input.made();
         let codec = Codec::of(&input.head).unwrap_or(Codec::None);
         let raw = match input.reopenable()? {
             // Opened again by its path, on whichever thread reads it.
@@ -101,7 +102,7 @@ impl Backend for Tar {
             })
             .map_err(|e| format!("{path}: {e}"))?;
             if !is_tar(&head) {
-                return alone(path, raw, codec, head, options);
+                return alone(path, raw, codec, head, made, options);
             }
         }
         let shared = Arc::new(Shared::new(path.clone(), raw, codec));
@@ -112,7 +113,7 @@ impl Backend for Tar {
 
 /// A file compressed alone, opened as what it unpacks to (`paper.pdf.gz` as a PDF) by the first
 /// other backend that opens it. It unpacks again, whole, every time it is read.
-fn alone(path: String, raw: Raw, codec: Codec, head: Vec<u8>, options: &Parsed<'_>) -> Result<Opened, String> {
+fn alone(path: String, raw: Raw, codec: Codec, head: Vec<u8>, made: bool, options: &Parsed<'_>) -> Result<Opened, String> {
     let bound = raw.clone();
     let again: Again = Arc::new(move || caught(|| unpack(&raw, codec, MAX_BYTES)));
     // Its compression is told by its signature, whatever its name: a gzip named `x.mmd` is a diagram,
@@ -123,7 +124,8 @@ fn alone(path: String, raw: Raw, codec: Codec, head: Vec<u8>, options: &Parsed<'
             false => unpack_within(&bound, codec, most),
         })
     });
-    let input = Input::held_bounded(path, head, again, bounded);
+    // A program's output stays one unpacked ([`Input::made`]): what it refers to runs no program.
+    let input = Input::held_bounded(path, head, again, bounded).made_by_a_program(made);
     // Not this one: a file compressed twice is left as it is.
     let backend = BACKENDS.iter().filter(|b| b.name() != Tar.name()).find(|b| b.opens(&input.path, &input.head));
     match backend {

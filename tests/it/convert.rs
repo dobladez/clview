@@ -297,6 +297,21 @@ fn convert_help_lists_the_external_tools_of_the_config() {
     assert!(!out.contains('\u{1b}') && !out.contains('\u{7}'), "{out:?}");
 }
 
+/// A program's long path in a reader's table is cut, its end kept after a `…`, so that the columns
+/// before the last stay within 80 columns with room for the last.
+#[test]
+fn convert_help_cuts_a_long_program_within_80_columns() {
+    let program = format!("/{}/cat", ["a-directory-with-a-long-name"; 3].join("/"));
+    let (out, err) = help(&home("convert-help-long", &sketch(&format!("[\"{program}\"]"))), None);
+    assert!(err.is_empty(), "{err}");
+    let table = out.get(out.find("External tools (").unwrap()..).unwrap();
+    let table = table.get(..table.find("\n\n").unwrap()).unwrap();
+    assert!(table.lines().all(|line| line.chars().count() <= 80), "{table}");
+    let cut = row(&out, "Sketch");
+    assert!(cut.get(1).is_some_and(|cell| cell.starts_with('…') && cell.ends_with("name/cat")), "{table}");
+    assert_eq!(cut.get(2..), Some(&["no", "your", "config", ".sketch"][..]), "{table}");
+}
+
 /// `--help` reads the config that `--config` names, and none with `--no-config`, as a run does: the
 /// table shows that file's tools, and not those of the reader's own config.
 #[test]
@@ -488,6 +503,59 @@ fn convert_fence_what_a_converter_wrote_runs_no_converter() {
     }
 }
 
+/// A document that a tool wrote compressed alone, a gzip of HTML, keeps the mark through its
+/// unpacking: its block in the tool's own language shows as code, and the command runs once.
+#[cfg(all(feature = "word", feature = "tar"))]
+#[test]
+fn convert_fence_a_document_a_tool_wrote_gzipped_runs_no_tool() {
+    let html = "<!DOCTYPE html><html><body><p>Made.</p><pre><code class=\"language-loop\">again</code></pre></body></html>";
+    let made = written("convert-fence-gzip", "made.html", html);
+    let counter = made.with_file_name("counter");
+    let _ = std::fs::remove_file(&counter);
+    let config = format!(
+        "[tool.Loop]\nextensions = [\"loop\"]\nfences = [\"loop\"]\nrun = [\"sh\", \"-c\", \"echo run >> '{}'; gzip -c '{}'\"]\n",
+        counter.display(),
+        made.display()
+    );
+    let file = written("convert-fence-gzip", "a.loop", "anything");
+    let out = shown(&home("convert-fence-gzip", &config), &file, &[]);
+    assert!(out.status.success(), "{}", text(&out.stderr));
+    assert_eq!(images(&out.stdout).len(), 1, "the document's page");
+    assert_eq!(std::fs::read_to_string(&counter).unwrap().lines().count(), 1, "one run");
+}
+
+/// The supervisor opens the file it feeds a tool only if it is a regular file, never through a link
+/// and never waiting on a FIFO, whose open would block until a writer came.
+#[test]
+fn convert_run_capped_feeds_a_regular_file_alone() {
+    let fifo = tmp("convert-run-capped-fifo", "in.fifo");
+    let _ = std::fs::remove_file(&fifo);
+    assert!(std::process::Command::new("mkfifo").arg(&fifo).status().unwrap().success());
+    let link = fifo.with_file_name("in.link");
+    let _ = std::fs::remove_file(&link);
+    let file = written("convert-run-capped-fifo", "in.svg", drawing("red"));
+    std::os::unix::fs::symlink(&file, &link).unwrap();
+    for refused in [&fifo, &link] {
+        // Its lifeline held open, as clv holds it.
+        let mut supervisor = crate::bin::clv()
+            .args(["--run-capped", "", refused.to_str().unwrap(), "cat"])
+            .stdin(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::piped())
+            .spawn()
+            .unwrap();
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        while supervisor.try_wait().unwrap().is_none() {
+            if std::time::Instant::now() > deadline {
+                let _ = supervisor.kill();
+                panic!("{}: the supervisor waits on it", refused.display());
+            }
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        let out = supervisor.wait_with_output().unwrap();
+        assert!(!out.status.success() && text(&out.stderr).contains("no regular file"), "{}", text(&out.stderr));
+    }
+}
+
 /// A program that `--run-capped` can't run is named on stderr made printable: an ESC in its name
 /// never reaches the terminal.
 #[test]
@@ -537,6 +605,47 @@ fn convert_clv_killed_leaves_no_command_and_no_directory() {
     clv.kill().unwrap();
     let _ = clv.wait();
     waited("no sleep left", &|| sleeping() == 0);
+    waited("no directory left", &|| std::fs::read_dir(&temp).unwrap().next().is_none());
+}
+
+/// clv killed after its tool has ended, before it has read `{out}` and removed its private
+/// directory: stopped with SIGSTOP while the tool runs, then killed once the tool is done. The
+/// directory goes all the same.
+#[test]
+fn convert_clv_killed_after_its_tool_ended_leaves_no_directory() {
+    let file = written("convert-killed-after", "a.sketch", drawing("red"));
+    let temp = file.with_file_name("temp");
+    let _ = std::fs::remove_dir_all(&temp);
+    std::fs::create_dir_all(&temp).unwrap();
+    let (started, done) = (file.with_file_name("started"), file.with_file_name("done"));
+    let _ = std::fs::remove_file(&started);
+    let _ = std::fs::remove_file(&done);
+    let script = format!("echo \\\"$1\\\" > '{}'; sleep 1; cat > \\\"$1\\\"; touch '{}'", started.display(), done.display());
+    let home = home("convert-killed-after", &sketch(&format!(r#"["sh", "-c", "{script}", "sh", "{{out}}"]"#)));
+    let mut clv = crate::bin::clv()
+        .args([file.to_str().unwrap(), "--protocol", "kitty"])
+        .env("XDG_CONFIG_HOME", &home)
+        .env("TMPDIR", &temp)
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .spawn()
+        .unwrap();
+    let waited = |what: &str, done: &dyn Fn() -> bool| {
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
+        while !done() {
+            assert!(std::time::Instant::now() < deadline, "{what} never happened");
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+    };
+    waited("the tool started", &|| std::fs::read_to_string(&started).is_ok_and(|s| s.ends_with('\n')));
+    let signal = |name: &str| assert!(std::process::Command::new("kill").args([name, &clv.id().to_string()]).status().unwrap().success());
+    signal("-STOP");
+    waited("the tool done", &|| done.exists());
+    std::thread::sleep(std::time::Duration::from_millis(300));
+    let out = PathBuf::from(std::fs::read_to_string(&started).unwrap().trim());
+    assert!(out.exists(), "its output, unread: {}", out.display());
+    clv.kill().unwrap();
+    let _ = clv.wait();
     waited("no directory left", &|| std::fs::read_dir(&temp).unwrap().next().is_none());
 }
 

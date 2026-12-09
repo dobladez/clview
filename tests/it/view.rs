@@ -1232,8 +1232,8 @@ fn a_directory_with_nothing_to_show_says_so() {
 
 fn shows() -> String {
     let backends = [
-        // The converters show formats where a program of theirs is found.
-        ("converted formats", cfg!(feature = "convert") && crate::bin::presets_found()),
+        // The external tools show formats where a program of theirs is found.
+        ("external tools", cfg!(feature = "convert") && crate::bin::presets_found()),
         ("SVG drawings", cfg!(feature = "svg")),
         ("Mermaid diagrams", cfg!(feature = "mermaid")),
         ("tar archives and compressed files", cfg!(feature = "tar")),

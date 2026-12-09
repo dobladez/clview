@@ -1034,7 +1034,9 @@ case. A command is a list of arguments, each cut into `Piece`s at its placeholde
   `{dir}` too, where `PATH` has `.`. The supervisor (`run_capped`, from `main` through
   `source::run_capped`) calls rustix's `setsid` and sets `RLIMIT_FSIZE` to `MAX_OUTPUT` and a byte
   (`capped_files`). Then it starts the program with `process_group(0)`, its stdin the file
-  `<stdin>` or `/dev/null`. So the program has a process group of its own, in a session with no
+  `<stdin>` or `/dev/null`. It opens `<stdin>` once it watches its lifeline, with `O_NOFOLLOW` and
+  `O_NONBLOCK`, and only if `fstat` says it is a regular file (`regular`): a FIFO put in its place
+  would make the open wait. So the program has a process group of its own, in a session with no
   controlling terminal. `pre_exec` would need `unsafe`, which the crate forbids.
 - **The lifeline.** The supervisor's stdin is a pipe from `std::io::pipe` (`Lifeline`), whose one
   writer clv keeps in `ACTIVE`, close-on-exec. The program never gets it: its stdin is its own,
@@ -1044,7 +1046,12 @@ case. A command is a list of arguments, each cut into `Piece`s at its placeholde
   directory for it. When the program ends first, the supervisor waits for it with `waitid` and
   `NOWAIT`, kills its group before the reap, so that no other process can take its id, and exits
   as the program did (`exit_as`): with its code, or by its signal, raised on itself. A signal that
-  Rust's runtime handles, as `SIGPIPE`, gives 128 and the signal. Only std's pipe on macOS sets
+  Rust's runtime handles, as `SIGPIPE`, gives 128 and the signal. Before it exits, while the
+  lifeline is open, it starts a cleaner, `clv --run-capped <dir>` (`cleaned`), which gets the
+  lifeline alone, waits for its end, and removes `<dir>`. clv still reads `{out}` there: when the
+  command is reaped, `Group::reap` moves its lifeline's writer to its `Private` directory's entry
+  in `ACTIVE`, and the writer closes once that directory is removed. So clv killed between the
+  command's end and its `Private`'s drop leaves nothing. Only std's pipe on macOS sets
   close-on-exec after it makes the pipe: a command started on another thread in that moment could
   hold the writer too.
 - **Its limits.** `waited` reads stdout on a thread (`read_stdout`, at most `MAX_OUTPUT`, 128 MiB,
@@ -1084,7 +1091,10 @@ case. A command is a list of arguments, each cut into `Piece`s at its placeholde
   (`running_no_program`) leave out every backend whose `runs_programs` is true, for its blocks and
   for its pictures by path (`Origin::Path` and `Origin::Near` carry `programs`), whatever reads
   them: a directory, or the book that holds the document. Without that, a document whose block was
-  in its external tool's own language converted it until the stack ran out.
+  in its external tool's own language converted it until the stack ran out. The tar backend keeps
+  the mark on a file compressed alone that it unpacks (`alone`): a gzip of HTML that a tool wrote
+  ran its own blocks through the tool until the stack ran out. An archive's files are another
+  matter: the reader opens them.
 - **A fenced block.** `picture.rs` opens a block under a name of its format (`block.dot`), and
   gives it the block's language (`Input::fenced_in`). `converted` then takes the first external tool
   whose `fences` list it, as `source::fenced` chose its backend, not the external tool of the name.
@@ -1105,9 +1115,11 @@ case. A command is a list of arguments, each cut into `Piece`s at its placeholde
   page, so `asked` records the key in `REFUSED` and fails it, and `Backend::refused` gives the
   consent to the pager, which says its key once (`Pager::refused_on`, `say_refused`) and keeps it
   with the words it said (`Pager::prompt`). `Nav::painted` records the message that it draws
-  (`Nav::drawn`), and a key takes that record into `Nav::was`. `approve-tool` (`Pager::allow`)
+  (`Nav::drawn`), with what the line showed of it (`Said`, from `shown_of`, as `cut` cuts it), and
+  a key takes that record into `Nav::was`. `approve-tool` (`Pager::allow`)
   approves the consent of the page or the tile, or else the one in `prompt`, only where `was` holds
-  its words: drawn, and no key since. Two `A`s in one read find none drawn. Otherwise it says the
+  its words, and the line showed the consent's name in them: drawn, and no key since. Two `A`s in
+  one read find none drawn, and a pane too narrow for the name approves nothing. Otherwise it says the
   first one not yet approved, for the next `A`. The words name the external tool first
   (`Graphviz not run: A approves it`), so a status line cut at 80 columns keeps the name. It calls
   the consent's `allow`, keeps the value for the autosave file

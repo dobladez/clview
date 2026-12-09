@@ -7008,6 +7008,33 @@ fn approve_tool_on_a_tile_shows_each_tile_that_asked() {
     assert!(view.finish().success());
 }
 
+/// In a pane too narrow for the status line to show the preset's name, `A` approves nothing: the
+/// reader never saw what it would approve.
+#[cfg(all(feature = "convert", feature = "svg", feature = "word"))]
+#[test]
+fn approve_tool_a_approves_nothing_whose_name_was_cut() {
+    if !pty_works() {
+        return;
+    }
+    let terminal = Terminal { path: Some(fake_dot("allow-narrow")), ..KITTY };
+    let md = crate::view::tmp("approve-tool-narrow", "a.md");
+    std::fs::write(&md, format!("# A graph\n\n```dot\n{}\n```\n", filled("red"))).unwrap();
+    let mut view = Session::start_command(terminal, &format!("exec '{BIN}' '{}' --pager --no-config", md.display()), 16, 40);
+    // The status line says ` …t    page 1/1 `: the message cut in its middle, its name gone.
+    view.wait_until("drawn", |t| transmitted(t) > 0 && t.contains("page 1/1"));
+    std::thread::sleep(Duration::from_millis(500));
+    assert!(!view.text().contains("Graph"), "the name cut");
+    let before = view.text().len();
+    view.press("A");
+    std::thread::sleep(Duration::from_millis(800));
+    let after = view.text().get(before..).unwrap_or_default().to_owned();
+    assert!(!after.contains("approv"), "nothing approved: {after:?}");
+    let red = |text: &str| pages_sent(text).last().map_or(0, |page| page.pixels().filter(|pixel| pixel.0 == [255, 0, 0]).count());
+    assert_eq!(red(&view.text()), 0, "still code");
+    view.press("q");
+    assert!(view.finish().success());
+}
+
 /// A ` ```dot ` block stays code until Graphviz is approved, and the status line says which key
 /// approves it; `A` then draws it.
 #[cfg(all(feature = "convert", feature = "svg", feature = "word"))]

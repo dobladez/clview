@@ -33,7 +33,9 @@ decision:
   writer is clv, close-on-exec. The pipe ends when clv closes it, or when clv ends, however it
   ended: SIGKILL, or a Ctrl-C before the pager. Then the supervisor kills the program's group and
   removes clv's private directory for the command. clv stops a command the same way, by closing its
-  lifeline. The supervisor exits as the program did, with its code or by its signal.
+  lifeline. The supervisor exits as the program did, with its code or by its signal. Before that,
+  it hands the directory to a cleaner process that waits on the same lifeline, which clv holds
+  until it has read the output and removed the directory itself.
 - **The presets ask first.** Graphviz, PlantUML and Typst are active when their programs are on
   `PATH`. Each runs only once the option `approve-tools` names it. A file shows a page that asks for
   it, and `A` approves it and keeps the choice in the autosave file. An external tool that the
@@ -69,6 +71,9 @@ On macOS 26 (arm64), with Homebrew's graphviz 16.1.2 and plantuml 1.2026.10, on
 - **The lifeline.** `convert_clv_killed_leaves_no_command_and_no_directory` kills clv with SIGKILL
   while a command and a child it left sleep. Both end, and the private directory goes. With the
   supervisor deaf to its lifeline, both `sleep`s stayed; with the directory left alone, it stayed.
+  `convert_clv_killed_after_its_tool_ended_leaves_no_directory` stops clv with SIGSTOP while the
+  command runs, and kills it once the command has written `{out}` and ended. Without the cleaner,
+  the directory and the output stayed.
 - **PlantUML's `!include`.** Homebrew's `plantuml` is a script that runs `java -jar plantuml.jar
   "$@"`, so a `-D` argument goes to PlantUML as a preprocessor variable, never to the JVM. The
   security profile is read from the environment. With a diagram that includes a file:
