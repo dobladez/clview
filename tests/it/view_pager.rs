@@ -4638,7 +4638,9 @@ fn next_file_is_listed_in_the_keys_of_a_file_from_a_list_and_faint_in_one_a_link
     let pdf = linked("next-file-keys");
     let other = pdf.with_file_name("other.pdf");
     std::fs::write(&other, crate::fixtures::linked()).unwrap();
-    let mut view = Session::start_on(KITTY, &pdf, &[other.to_str().unwrap()], 80, 40);
+    // 44 rows: the keys wrapped take 43, the presentations' `a` and `m` among them. With fewer, `?`
+    // gives each key one line, cut.
+    let mut view = Session::start_on(KITTY, &pdf, &[other.to_str().unwrap()], 80, 44);
     view.wait_until("the list", |t| drawn(t, "1/2"));
     view.press("\r");
     view.wait_until("the file", |t| drawn(t, "page 1/3"));
