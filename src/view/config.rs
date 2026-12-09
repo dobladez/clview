@@ -417,7 +417,7 @@ fn data(value: &DeValue<'_>, written: &str, text: &str, lines: &Lines, depth: us
     }
 }
 
-/// The table `table`, called `path` (`convert.Graphviz`), as a config writes it: a line for its
+/// The table `table`, called `path` (`tool.Graphviz`), as a config writes it: a line for its
 /// header and one for each of its values, then each table in it, under its own header; each line
 /// after `# ` where `commented`. A table of nothing but tables has no header of its own.
 pub(super) fn table_written(path: &str, table: &Table, commented: bool) -> String {

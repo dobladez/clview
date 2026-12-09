@@ -306,3 +306,25 @@ the lead: it needs a choice of design.
   - 9: `a_converters_table_is_read_and_its_mistakes_said_with_their_lines`, `é.gz` taken.
 - **No test for 5.** The race is between a cancel and the trampoline's `setsid`, which no test can
   hold still without a hook in the trampoline.
+
+## External tools, approved
+
+The owner chose the words that a reader sees: "external tool" and "approve", never "converter",
+"allow" or "external command". The sections above keep the old words, as they were written.
+
+- **Renamed.** `--allow-converters` is now `--approve-tools`, and the config's key
+  `approve-tools`. The table `[convert.<Name>]` is now `[tool.<Name>]`, and the command
+  `allow-converter` is now `approve-tool`, still on `A`. The status line says
+  `Graphviz not run: A approves it`, `Graphviz approved` and `Graphviz approved, not saved`. clv
+  reads no old name, since no reader's config has one yet. The code keeps its own names:
+  `convert.rs`, the feature `convert`, `Converter`.
+- **Tests renamed.** `allow_converter_…` is now `approve_tool_…`, in `tests/it/convert.rs` and
+  `tests/it/view_pager.rs`.
+- **`--help`'s table.** `Backend::notes` (lines) became `Backend::tabled`, which gives a `Tabled`:
+  a heading, the columns' titles and the rows. The core lays it out (`view::laid_out`). Each
+  column but the last is as wide as its widest cell. The last wraps at its spaces within 80
+  columns, and at least 20. Every cell goes through `printable`. In the list of formats, a group
+  with a table names its formats and says `(see below)`.
+- **Seen failing**, each change reverted and copied back (`cmp`):
+  - `convert_help_tables_the_external_tools_in_80_columns`, with the last column not wrapped;
+  - `convert_help_lists_the_external_tools_of_the_config`, with the cells not made printable.

@@ -107,7 +107,7 @@ pub(crate) fn run_capped(args: &[String]) -> Result<(), String> {
     #[cfg(not(feature = "convert"))]
     {
         let _ = args;
-        Err("--run-capped: this build runs no converters".into())
+        Err("--run-capped: this build runs no external tools".into())
     }
 }
 
@@ -200,7 +200,7 @@ pub(crate) trait Backend: Sync {
     fn runs_programs(&self) -> bool {
         false
     }
-    /// The name of the table of the config that it reads (`convert`, for `[convert.<Name>]`), if it
+    /// The name of the table of the config that it reads (`tool`, for `[tool.<Name>]`), if it
     /// reads one: the viewer reads that table from the reader's config and hands it over
     /// ([`Backend::configure`]). None by default.
     fn table(&self) -> Option<&'static str> {
@@ -227,10 +227,10 @@ pub(crate) trait Backend: Sync {
     /// converter's program, which has a session of its own and would outlive clv, and its temporary
     /// files. Nothing by default.
     fn stop(&self) {}
-    /// What `--help` says of it beyond its formats, a line each, with the options `options` that the
-    /// config sets. None by default.
-    fn notes(&self, _options: &Parsed<'_>) -> Vec<String> {
-        Vec::new()
+    /// What `--help` shows of it beyond its formats, as a table, with the options `options` that
+    /// the config sets. `--help` then lists its formats by name alone. None by default.
+    fn tabled(&self, _options: &Parsed<'_>) -> Option<Tabled> {
+        None
     }
 }
 
@@ -256,6 +256,16 @@ pub(crate) struct Consent {
 
 /// How a file that asked is opened again ([`Consent::again`]).
 pub(crate) type Reopener = Arc<dyn Fn(&Parsed<'_>, Room) -> Result<Box<dyn Source + Send>, String> + Send + Sync>;
+
+/// A table that `--help` shows of a backend ([`Backend::tabled`]): a heading, the titles of its
+/// columns, and its rows, a cell for each column. The viewer lays it out: every cell made printable,
+/// each column as wide as its widest cell, and the last column's cells wrapped within it.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct Tabled {
+    pub(crate) heading: String,
+    pub(crate) columns: Vec<&'static str>,
+    pub(crate) rows: Vec<Vec<String>>,
+}
 
 /// A table of the config, as the viewer hands it to the backend that declares it
 /// ([`Backend::configure`]): each key, in the order of the file, with its line and its value. Never

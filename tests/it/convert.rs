@@ -49,7 +49,7 @@ fn refused(out: &Output) -> String {
 
 /// A config's converter of `.sketch` files, which run `run`.
 fn sketch(run: &str) -> String {
-    format!("[convert.Sketch]\nextensions = [\"sketch\"]\nrun = {run}\n")
+    format!("[tool.Sketch]\nextensions = [\"sketch\"]\nrun = {run}\n")
 }
 
 const RED: [u8; 4] = [255, 0, 0, 255];
@@ -75,7 +75,7 @@ fn convert_a_readers_converter_wins_over_a_backend_built_in() {
     let blue = written("convert-wins", "blue.out", drawing("blue"));
     assert_eq!(colours(&shown(crate::bin::shared_config_home(), &file, &[])), [RED]);
     let run = format!(r#"["cat", "{}"]"#, blue.display());
-    let home = home("convert-wins", &format!("[convert.Inverted]\nextensions = [\"svg\"]\nrun = {run}\n"));
+    let home = home("convert-wins", &format!("[tool.Inverted]\nextensions = [\"svg\"]\nrun = {run}\n"));
     assert_eq!(colours(&shown(&home, &file, &[])), [BLUE]);
 }
 
@@ -92,12 +92,12 @@ fn convert_starts_with_is_a_list_of_which_one_must_match() {
     assert_eq!(colours(&shown(&home, &other, &[])), [RED], "none matches: the SVG backend's");
     let string = home_starting("convert-starts-string", &run, r#""<svg xmlns""#);
     let said = refused(&shown(&string, &file, &[]));
-    assert!(said.contains("config.toml:4: convert.Inverted: starts-with: expected an array of 1 to 64 strings"), "{said}");
+    assert!(said.contains("config.toml:4: tool.Inverted: starts-with: expected an array of 1 to 64 strings"), "{said}");
 }
 
 /// [`home`] for `.svg` files that start with `starts`, as TOML writes it, run through `run`.
 fn home_starting(test: &str, run: &str, starts: &str) -> PathBuf {
-    home(test, &format!("[convert.Inverted]\nextensions = [\"svg\"]\nstarts-with = {starts}\nrun = {run}\n"))
+    home(test, &format!("[tool.Inverted]\nextensions = [\"svg\"]\nstarts-with = {starts}\nrun = {run}\n"))
 }
 
 /// `drawing(fill)` gzipped, as `name` in the test's own directory.
@@ -119,11 +119,11 @@ fn gzipped(test: &str, name: &str, fill: &str) -> PathBuf {
 fn convert_the_longest_extension_wins_over_tar_and_a_shorter_one() {
     let (page, plain) = (gzipped("convert-longest", "ls.1.gz", "red"), gzipped("convert-longest", "notes.gz", "red"));
     let cat = |fill: &str| format!(r#"["cat", "{}"]"#, written("convert-longest", &format!("{fill}.out"), drawing(fill)).display());
-    let man = format!("[convert.man]\nextensions = [\"1.GZ\"]\nrun = {}\n", cat("blue"));
+    let man = format!("[tool.man]\nextensions = [\"1.GZ\"]\nrun = {}\n", cat("blue"));
     let home_man = home("convert-longest", &man);
     assert_eq!(colours(&shown(&home_man, &page, &[])), [BLUE], "1.gz over tar");
     assert_eq!(colours(&shown(&home_man, &plain, &[])), [RED], "a lone .gz is tar's");
-    let both = home("convert-longest-both", &format!("[convert.gzip]\nextensions = [\"gz\"]\nrun = {}\n{man}", cat("lime")));
+    let both = home("convert-longest-both", &format!("[tool.gzip]\nextensions = [\"gz\"]\nrun = {}\n{man}", cat("lime")));
     assert_eq!(colours(&shown(&both, &page, &[])), [BLUE], "1.gz over gz");
     assert_eq!(colours(&shown(&both, &plain, &[])), [[0, 255, 0, 255]], "gz over tar");
 }
@@ -138,7 +138,7 @@ fn convert_the_file_for_in_keeps_the_extension_that_matched() {
     let _ = std::fs::remove_file(&named);
     let blue = written("convert-in-named", "blue.out", drawing("blue"));
     let run = format!(r#"["sh", "-c", "basename \"$0\" >> {}; cat {}", "{{in}}"]"#, named.display(), blue.display());
-    let home = home("convert-in-named", &format!("[convert.man]\nextensions = [\"gz\", \"1.gz\"]\nrun = {run}\n"));
+    let home = home("convert-in-named", &format!("[tool.man]\nextensions = [\"gz\", \"1.gz\"]\nrun = {run}\n"));
     let archive = tmp("convert-in-named", "pages.zip");
     let mut zip = ::zip::ZipWriter::new(std::fs::File::create(&archive).unwrap());
     zip.start_file("ls.1.gz", ::zip::write::SimpleFileOptions::default()).unwrap();
@@ -160,7 +160,7 @@ fn convert_a_failure_is_said_with_its_stderr() {
     let missing = said(r#"["clv-no-such-converter", "{in}"]"#);
     assert!(missing.contains("a.sketch: its program, clv-no-such-converter, isn't found"), "{missing}");
     let unknown = said(r#"["echo", "hello"]"#);
-    assert!(unknown.contains("what echo wrote is no format clv shows (the converter Sketch in [convert.Sketch])"), "{unknown}");
+    assert!(unknown.contains("what echo wrote is no format clv shows (the external tool Sketch in [tool.Sketch])"), "{unknown}");
 }
 
 /// A program named without a `/` is run from where clv found it on `PATH`'s absolute directories,
@@ -243,7 +243,7 @@ fn convert_a_list_converts_each_file_once() {
     assert_eq!(ran.lines().count(), 3, "{ran}");
 }
 
-/// A `[convert]` table is refused in a file that the config imports, which holds options only, with
+/// A `[tool]` table is refused in a file that the config imports, which holds options only, with
 /// that file and the line; and a table that is wrong is said with the config and the line.
 #[test]
 fn convert_a_table_in_an_imported_file_is_refused_with_its_line() {
@@ -251,39 +251,87 @@ fn convert_a_table_in_an_imported_file_is_refused_with_its_line() {
     let importing = home("convert-imported", "import = [\"more.toml\"]\n");
     std::fs::write(importing.join("clv/more.toml"), format!("theme = \"dark\"\n\n{}", sketch(r#"["cat"]"#))).unwrap();
     let said = refused(&shown(&importing, &file, &[]));
-    assert!(said.contains("more.toml:3: convert: an imported file holds options only"), "{said}");
-    let wrong = home("convert-wrong", "[convert.Sketch]\nextensions = [\"sketch\"]\n\n[convert.Other]\nextensions = [\".x\"]\nrun = [\"cat\"]\n");
+    assert!(said.contains("more.toml:3: tool: an imported file holds options only"), "{said}");
+    let wrong = home("convert-wrong", "[tool.Sketch]\nextensions = [\"sketch\"]\n\n[tool.Other]\nextensions = [\".x\"]\nrun = [\"cat\"]\n");
     let said = refused(&shown(&wrong, &file, &[]));
-    assert!(said.contains("config.toml:2: convert.Sketch: run is missing"), "{said}");
+    assert!(said.contains("config.toml:2: tool.Sketch: run is missing"), "{said}");
 }
 
-/// `--help` reads the config and lists its converters, with their programs; with the config wrong,
-/// it prints all the same, with a warning that names the file and the line.
+/// `clv --help` with the config at `home`, which must succeed: its stdout and its stderr.
+fn help(home: &Path, path: Option<&Path>) -> (String, String) {
+    let mut command = crate::bin::clv();
+    command.arg("--help").env("XDG_CONFIG_HOME", home).env("TERM", "dumb");
+    if let Some(path) = path {
+        command.env("PATH", path);
+    }
+    let out = command.output().unwrap();
+    assert!(out.status.success(), "{}", text(&out.stderr));
+    (text(&out.stdout), text(&out.stderr))
+}
+
+/// The cells of the row of the external tool `name` in `--help`'s table.
+fn row<'a>(help: &'a str, name: &str) -> Vec<&'a str> {
+    help.lines().find(|line| line.starts_with(&format!("  {name} "))).map(|line| line.split_whitespace().collect()).unwrap_or_default()
+}
+
+/// `--help` reads the config and lists its external tools, with their programs; with the config
+/// wrong, it prints all the same, with a warning that names the file and the line.
 #[test]
-fn convert_help_lists_the_converters_of_the_config() {
-    let help = |home: &Path| {
-        let out = crate::bin::clv().arg("--help").env("XDG_CONFIG_HOME", home).env("TERM", "dumb").output().unwrap();
-        assert!(out.status.success(), "{}", text(&out.stderr));
-        (text(&out.stdout), text(&out.stderr))
-    };
-    let (out, err) = help(&home("convert-help", &sketch(r#"["cat"]"#)));
-    assert!(out.contains("Sketch (.sketch)") && out.contains("Sketch: cat"), "{out}");
+fn convert_help_lists_the_external_tools_of_the_config() {
+    let (out, err) = help(&home("convert-help", &sketch(r#"["cat"]"#)), None);
+    assert!(out.contains("External tools: Sketch"), "{out}");
+    assert_eq!(row(&out, "Sketch"), ["Sketch", "cat", "yes", "your", "config", ".sketch"], "{out}");
     assert!(err.is_empty(), "{err}");
-    let (out, err) = help(&home("convert-help-missing", &sketch(r#"["clv-no-such-converter"]"#)));
-    assert!(out.contains("Sketch: clv-no-such-converter, which isn't found"), "{out}");
+    let (out, err) = help(&home("convert-help-missing", &sketch(r#"["clv-no-such-converter"]"#)), None);
+    assert_eq!(row(&out, "Sketch"), ["Sketch", "clv-no-such-converter", "no", "your", "config", ".sketch"], "{out}");
     assert!(err.is_empty(), "{err}");
-    let (out, err) = help(&home("convert-help-wrong", "[convert.Sketch]\nrun = [\"cat\"]\n"));
+    let (out, err) = help(&home("convert-help-wrong", "[tool.Sketch]\nrun = [\"cat\"]\n"), None);
     assert!(out.contains("General Options:") && !out.contains("Sketch"), "{out}");
-    assert!(err.contains("warning: ") && err.contains("config.toml:2: convert.Sketch: extensions is missing"), "{err}");
-    // A program's name is the config's, and reaches the terminal made printable, as its credit too.
-    let (out, _) = help(&home("convert-help-raw", &sketch(r#"["clv-\u001b]0;owned\u0007"]"#)));
-    assert!(out.contains("Converted formats, by clv-") && !out.contains('\u{1b}') && !out.contains('\u{7}'), "{out:?}");
+    assert!(err.contains("warning: ") && err.contains("config.toml:2: tool.Sketch: extensions is missing"), "{err}");
+    // A program's name is the config's, and reaches the terminal made printable.
+    let (out, _) = help(&home("convert-help-raw", &sketch(r#"["clv-\u001b]0;owned\u0007"]"#)), None);
+    assert!(row(&out, "Sketch").get(1).is_some_and(|program| program.starts_with("clv-")), "{out:?}");
+    assert!(!out.contains('\u{1b}') && !out.contains('\u{7}'), "{out:?}");
+}
+
+/// `--help`'s table of external tools fits 80 columns: one installed and approved, one installed
+/// and not yet approved, one not installed, one of the config's own, whose files wrap within their
+/// column.
+#[cfg(unix)]
+#[test]
+fn convert_help_tables_the_external_tools_in_80_columns() {
+    use std::os::unix::fs::PermissionsExt as _;
+    let bin = tmp("convert-help-table", "bin");
+    std::fs::create_dir_all(&bin).unwrap();
+    for program in ["dot", "plantuml"] {
+        std::fs::write(bin.join(program), "#!/bin/sh\nexec cat\n").unwrap();
+        std::fs::set_permissions(bin.join(program), std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    let extensions: Vec<String> = (1..=9).map(|n| format!("\"{n}\"")).chain((1..=9).map(|n| format!("\"{n}.gz\""))).collect();
+    let config = format!("approve-tools = [\"graphviz\"]\n[tool.man]\nextensions = [{}]\nrun = [\"/bin/cat\"]\n", extensions.join(", "));
+    let (out, err) = help(&home("convert-help-table", &config), Some(&bin));
+    assert!(err.is_empty(), "{err}");
+    assert!(out.contains("  External tools: man, Graphviz, PlantUML (see below)\n"), "{out}");
+    let table = out.get(out.find("External tools (").unwrap()..).unwrap();
+    let table = table.get(..table.find("\n\n").unwrap()).unwrap();
+    let wanted = "\
+External tools (A in the pager, or --approve-tools NAME, approves one):
+  Format    Program   Installed  Approved     Files
+  man       /bin/cat  yes        your config  .1 .2 .3 .4 .5 .6 .7 .8 .9 .1.gz
+                                              .2.gz .3.gz .4.gz .5.gz .6.gz
+                                              .7.gz .8.gz .9.gz
+  Graphviz  dot       yes        yes          .dot .gv ```dot ```graphviz
+  PlantUML  plantuml  yes        not yet      .puml .plantuml .pu ```plantuml
+                                              ```puml
+  Typst     typst     no         not yet      .typ";
+    assert_eq!(table, wanted);
+    assert!(table.lines().all(|line| line.chars().count() <= 80));
 }
 
 /// `--print-config` writes the converters as the config has them, and what it writes reads back.
 #[test]
 fn convert_print_config_writes_the_converters() {
-    let table = "[convert.Sketch]\nextensions = [\"sketch\", \"sk.gz\"]\nstarts-with = [\"<svg\", \"<?xml\"]\nrun = [\"sh\", \"-c\", \"cat \\\"$0\\\"\", \"{in}\"]\nfences = [\"sketch\"]\ntime = 5\n";
+    let table = "[tool.Sketch]\nextensions = [\"sketch\", \"sk.gz\"]\nstarts-with = [\"<svg\", \"<?xml\"]\nrun = [\"sh\", \"-c\", \"cat \\\"$0\\\"\", \"{in}\"]\nfences = [\"sketch\"]\ntime = 5\n";
     let home = home("convert-print", table);
     let printed = crate::bin::clv().arg("--print-config").env("XDG_CONFIG_HOME", &home).output().unwrap();
     assert!(printed.status.success(), "{}", text(&printed.stderr));
@@ -303,9 +351,9 @@ fn convert_print_config_writes_the_converters() {
 fn convert_what_a_converter_writes_is_never_opened_by_the_inputs_name() {
     let file = written("convert-named", "table.csv", "a,b\n1,2\n");
     let page = written("convert-named", "page.out", "<h1>Converted</h1>\n<p>words</p>\n");
-    let home = home("convert-named", &format!("[convert.Table]\nextensions = [\"csv\"]\nrun = [\"cat\", \"{}\"]\n", page.display()));
+    let home = home("convert-named", &format!("[tool.Table]\nextensions = [\"csv\"]\nrun = [\"cat\", \"{}\"]\n", page.display()));
     let said = refused(&shown(&home, &file, &[]));
-    assert!(said.contains("table.csv (converted): what cat wrote is no format clv shows (the converter Table in [convert.Table])"), "{said}");
+    assert!(said.contains("table.csv (converted): what cat wrote is no format clv shows (the external tool Table in [tool.Table])"), "{said}");
 }
 
 /// What `clv` printed of the document at `path` with the config at `home`: its pages, and what it said.
@@ -325,7 +373,7 @@ fn count(page: &image::RgbaImage, colour: [u8; 4]) -> usize {
 /// A config whose converter of `.sketch` files and ` ```sketch ` blocks runs `run`.
 #[cfg(feature = "word")]
 fn fenced(run: &str) -> String {
-    format!("[convert.Sketch]\nextensions = [\"sketch\"]\nfences = [\"sketch\"]\nrun = {run}\n")
+    format!("[tool.Sketch]\nextensions = [\"sketch\"]\nfences = [\"sketch\"]\nrun = {run}\n")
 }
 
 /// A Markdown document whose ` ```sketch ` block draws red and whose picture `g.sketch` draws blue.
@@ -404,7 +452,7 @@ fn convert_fence_what_a_converter_wrote_runs_no_converter() {
         let counter = made.with_file_name("counter");
         let _ = std::fs::remove_file(&counter);
         let config = format!(
-            "[convert.Loop]\nextensions = [\"loop\"]\nfences = [\"loop\"]\nrun = [\"sh\", \"-c\", \"echo run >> '{}'; cat '{}'\"]\n",
+            "[tool.Loop]\nextensions = [\"loop\"]\nfences = [\"loop\"]\nrun = [\"sh\", \"-c\", \"echo run >> '{}'; cat '{}'\"]\n",
             counter.display(),
             made.display()
         );
@@ -440,7 +488,7 @@ fn convert_an_epub_a_converter_wrote_runs_no_converter_for_its_pictures() {
     let _ = std::fs::remove_file(&book_runs);
     let _ = std::fs::remove_file(&sketch_runs);
     let config = format!(
-        "[convert.Book]\nextensions = [\"book\"]\nrun = [\"sh\", \"-c\", \"echo run >> '{}'; cat '{}'\"]\n[convert.Sketch]\nextensions = [\"sketch\"]\nfences = [\"sketch\"]\nrun = [\"sh\", \"-c\", \"echo run >> '{}'; cat\"]\n",
+        "[tool.Book]\nextensions = [\"book\"]\nrun = [\"sh\", \"-c\", \"echo run >> '{}'; cat '{}'\"]\n[tool.Sketch]\nextensions = [\"sketch\"]\nfences = [\"sketch\"]\nrun = [\"sh\", \"-c\", \"echo run >> '{}'; cat\"]\n",
         book_runs.display(),
         made.display(),
         sketch_runs.display()
@@ -461,7 +509,7 @@ fn convert_an_epub_a_converter_wrote_runs_no_converter_for_its_pictures() {
 fn convert_fence_a_block_goes_to_the_converter_of_its_language() {
     let cat = |fill: &str| format!(r#"["cat", "{}"]"#, written("convert-fence-which", &format!("{fill}.out"), drawing(fill)).display());
     let config = format!(
-        "[convert.Red]\nextensions = [\"sketch\"]\nfences = [\"red\"]\nrun = {}\n[convert.Blue]\nextensions = [\"sketch\"]\nfences = [\"blue\"]\nrun = {}\n",
+        "[tool.Red]\nextensions = [\"sketch\"]\nfences = [\"red\"]\nrun = {}\n[tool.Blue]\nextensions = [\"sketch\"]\nfences = [\"blue\"]\nrun = {}\n",
         cat("red"),
         cat("blue")
     );
@@ -495,19 +543,19 @@ fn with_dot(home: &Path, path: &Path, args: &[&str]) -> Output {
     view_with(path, &[&["--protocol", "kitty"], args].concat(), &env)
 }
 
-/// Through a pipe, a Graphviz file is refused until the preset is allowed, and the refusal names
-/// the option: allowed on the command line or in the config, it is shown. A reader's own table of
+/// Through a pipe, a Graphviz file is refused until the preset is approved, and the refusal names
+/// the option: approved on the command line or in the config, it is shown. A reader's own table of
 /// the preset's name takes its place, and runs without a question.
 #[test]
-fn allow_converter_through_a_pipe_a_preset_is_refused_until_it_is_allowed() {
+fn approve_tool_through_a_pipe_a_preset_is_refused_until_it_is_allowed() {
     let graph = written("allow-piped", "g.dot", drawing("red"));
     let said = refused(&with_dot(&home("allow-piped", ""), &graph, &[]));
-    let refusal = "g.dot: Graphviz runs a program that you haven't allowed: give --allow-converters graphviz, or set allow-converters in the config";
+    let refusal = "g.dot: Graphviz runs a program that you haven't allowed: give --approve-tools graphviz, or set approve-tools in the config";
     assert_eq!(said, format!("clv: {refusal}\n"));
-    assert_eq!(colours(&with_dot(&home("allow-piped", ""), &graph, &["--allow-converters", "Graphviz"])), [RED]);
-    assert_eq!(colours(&with_dot(&home("allow-config", "allow-converters = [\"plantuml\", \"graphviz\"]\n"), &graph, &[])), [RED]);
+    assert_eq!(colours(&with_dot(&home("allow-piped", ""), &graph, &["--approve-tools", "Graphviz"])), [RED]);
+    assert_eq!(colours(&with_dot(&home("allow-config", "approve-tools = [\"plantuml\", \"graphviz\"]\n"), &graph, &[])), [RED]);
     let blue = written("allow-piped", "blue.out", drawing("blue"));
-    let own = format!("[convert.graphviz]\nextensions = [\"dot\"]\nrun = [\"cat\", \"{}\"]\n", blue.display());
+    let own = format!("[tool.graphviz]\nextensions = [\"dot\"]\nrun = [\"cat\", \"{}\"]\n", blue.display());
     assert_eq!(colours(&with_dot(&home("allow-own", &own), &graph, &[])), [BLUE]);
     // Without its program on `PATH`, the preset is no converter: the file is no format clv shows.
     let text = written("allow-piped", "t.dot", "digraph { a -> b }\n");
@@ -516,10 +564,10 @@ fn allow_converter_through_a_pipe_a_preset_is_refused_until_it_is_allowed() {
     assert!(refused(&none).contains("t.dot: not a file clv shows"));
 }
 
-/// `--help` says of each preset whether its program is found and whether it is allowed; and the
+/// `--help` says of each preset whether its program is found and whether it is approved; and the
 /// template has the presets' tables, commented out, and the option.
 #[test]
-fn allow_converter_help_and_the_template_say_the_presets() {
+fn approve_tool_help_and_the_template_say_the_presets() {
     let fake = crate::view_pager::fake_dot("convert");
     let help = |config: &str| {
         let home = home("allow-help", config);
@@ -528,15 +576,15 @@ fn allow_converter_help_and_the_template_say_the_presets() {
         text(&out.stdout)
     };
     let said = help("");
-    assert!(said.contains("  Graphviz: dot, not allowed yet: A in the pager, or --allow-converters graphviz, allows it\n"), "{said}");
-    assert!(said.contains("  Typst: typst, which isn't found\n"), "{said}");
-    assert!(help("allow-converters = [\"graphviz\"]\n").contains("  Graphviz: dot, allowed\n"));
+    assert_eq!(row(&said, "Graphviz").get(..4), Some(&["Graphviz", "dot", "yes", "not"][..]), "{said}");
+    assert_eq!(row(&said, "Typst").get(..4), Some(&["Typst", "typst", "no", "not"][..]), "{said}");
+    assert_eq!(row(&help("approve-tools = [\"graphviz\"]\n"), "Graphviz").get(..4), Some(&["Graphviz", "dot", "yes", "yes"][..]));
     let config = crate::view::tmp("allow-template", "config.toml");
     let _ = std::fs::remove_file(&config);
     let out = crate::bin::clv().args(["--generate-config", "--config", config.to_str().unwrap()]).output().unwrap();
     assert!(out.status.success(), "{}", text(&out.stderr));
     let template = std::fs::read_to_string(&config).unwrap();
-    for line in ["# allow-converters = []", "# [convert.Graphviz]", "# run = [\"dot\", \"-Tsvg\"]", "# [convert.PlantUML]", "# [convert.Typst]"] {
+    for line in ["# approve-tools = []", "# [tool.Graphviz]", "# run = [\"dot\", \"-Tsvg\"]", "# [tool.PlantUML]", "# [tool.Typst]"] {
         assert!(template.lines().any(|l| l == line), "{line} in:\n{template}");
     }
 }

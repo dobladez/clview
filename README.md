@@ -56,10 +56,10 @@ Options such as `--no-pager`, `--per-row` and `--protocol ascii`, and every key,
 | Spreadsheets (xlsx, xlsm, xlsb, xls, ods, csv, tsv) | [gridcraft](https://github.com/storytold/gridcraft)'s engine, which prints a workbook to a PDF that clv then shows |
 | Ebooks (epub), as books: their chapters in order, with their pictures | [rbook](https://github.com/DevinSterling/rbook) for the book's package, then [wordcraft](https://github.com/storytold/wordcraft) as for HTML |
 | Zip archives (and what is a zip inside: jar, cbz…), as directories | the [`zip`](https://crates.io/crates/zip) crate |
-| Any format that a program of yours turns into one of these: Graphviz, PlantUML and Typst once you allow them, and those that you name in the config ([Converted formats](docs/usage.md#converted-formats)) | the program, run by clv without a terminal and under a time limit |
+| Any format that a program of yours turns into one of these: Graphviz, PlantUML and Typst once you approve them, and those that you name in the config ([External tools](docs/usage.md#external-tools)) | the program, run by clv without a terminal and under a time limit |
 | Tar archives, plain or compressed with gzip, bzip2 or xz (tgz, cbt…), as directories; and a file compressed alone (`paper.pdf.gz`) | [flate2](https://crates.io/crates/flate2), the [`bzip2`](https://crates.io/crates/bzip2) crate and [lzma-rust2](https://crates.io/crates/lzma-rust2), and a tar reader of clv's own |
 
-Missing a format you use? Name a converter for it in the config, or
+Missing a format you use? Name an external tool for it in the config, or
 [open an issue](https://github.com/dobladez/clview/issues) saying which.
 
 ## Installing

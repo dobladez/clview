@@ -722,7 +722,7 @@ fn asking(item: &Item) -> Option<Consent> {
 }
 
 /// What `A` says where nothing asks to be allowed.
-const NOTHING_TO_ALLOW: &str = "nothing here asks to be allowed";
+const NOTHING_TO_ALLOW: &str = "nothing here asks to be approved";
 
 /// What the reader set in a run that the pager quit, for the autosave file: each setting's value
 /// that its own command set last and that held, the list's zoom that a key set last, and auto-reload
@@ -4238,8 +4238,8 @@ impl Pager<'_> {
         drop(allowed);
         let name = printable(&consent.name);
         self.level.nav.message = Some(match self.settings.saves.get() {
-            true => format!("{name} allowed"),
-            false => format!("{name} allowed, not saved"),
+            true => format!("{name} approved"),
+            false => format!("{name} approved, not saved"),
         });
         match self.level.nav.list {
             true => self.asked_again(opener),
@@ -4306,7 +4306,7 @@ impl Pager<'_> {
     fn say_refused(&mut self, consent: Consent) {
         self.level.nav.asks = true;
         let key = self.level.nav.keymap().first(Command::Allow);
-        let allows = if key.is_empty() { String::new() } else { format!(": {key} allows it") };
+        let allows = if key.is_empty() { String::new() } else { format!(": {key} approves it") };
         // Its name first, which a narrow status line keeps.
         let said = format!("{} not run{allows}", printable(&consent.name));
         self.level.nav.message = Some(said.clone());

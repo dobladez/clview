@@ -21,18 +21,18 @@ ask merman for its dark theme.
 
 ### More diagram languages
 
-Graphviz (`dot`), D2, math, drawn from their files and from their fenced blocks as Mermaid's
-are: each a backend of its own, listing the fences it draws
+Graphviz (`dot`), D2, math, drawn from their files and from their fenced blocks as Mermaid's are:
+each a backend of its own, listing the fences it draws
 ([Spec-0009](specs/0009-draw-fenced-blocks-as-pictures.md)). PlantUML needs Java, which Rust only
-rules out. Graphviz and PlantUML show now through converters, where the reader has their programs
-([Converted formats](usage.md#converted-formats)). A backend in Rust would draw them without one.
+rules out. Graphviz and PlantUML show now through external tools, where the reader has their
+programs ([External tools](usage.md#external-tools)). A backend in Rust would draw them without one.
 
-Math could come through Typst's converter
+Math could come through Typst's external tool
 ([Spec-0022](specs/0022-show-a-format-through-a-command-from-the-config.md)). A ` ```math ` or
 ` ```typst ` block in Markdown would become a picture of the formula. The block's text alone is no
 Typst document: clv would put a preamble around it, with a page that fits its content
-(`#set page(width: auto, height: auto)`) and the paper's colors. The converter would then need text
-before and after the block, which a converter's `run` has no way to say.
+(`#set page(width: auto, height: auto)`) and the paper's colors. The external tool would then need
+text before and after the block, which an external tool's `run` has no way to say.
 
 ### More documents
 
@@ -381,20 +381,20 @@ report each key's event: a press, a repeat, or a release. With it, a new press c
 and a repeat could stay at the stop. Not every terminal speaks the protocol, so the pause would stay
 for the others. Inside tmux, whether the events reach clv needs a check.
 
-### A converter's output that follows the window and the theme
+### An external tool's output that follows the window and the theme
 
-A converter turns a file into a format that clv shows, through a program of the reader's
+An external tool turns a file into a format that clv shows, through a program of the reader's
 ([Spec-0022](specs/0022-show-a-format-through-a-command-from-the-config.md)). Its output stays as
 the program wrote it. An HTML output does not reflow to `width`, and an SVG output stays on white
 when `D` turns the paper dark. Two placeholders could change that. `{width}` would give the room in
 characters or points, and `{dark}` would say the paper's theme. clv would then run the command again
 on a relayout or on `D`, as Mermaid draws a diagram again for each theme, and keep each output in
-its cache. A converter would declare which placeholders its `run` uses, so the viewer offers `D`
-and the width keys only for those.
+its cache. An external tool would declare which placeholders its `run` uses, so the viewer offers
+`D` and the width keys only for those.
 
 ### Plugins in WebAssembly
 
-A converter runs a program that the reader already has
+An external tool runs a program that the reader already has
 ([Spec-0022](specs/0022-show-a-format-through-a-command-from-the-config.md)). A format that no
 program converts would need a plugin that draws its pages itself. A plugin compiled to WebAssembly
 would suit clv better than a protocol between processes:

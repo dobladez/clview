@@ -214,7 +214,7 @@ impl Command {
             Self::OpenInApp => "open-in-app",
             Self::Rerender => "rerender",
             Self::ToggleAutoReload => "toggle-auto-reload",
-            Self::Allow => "allow-converter",
+            Self::Allow => "approve-tool",
             Self::Back => "back",
             Self::Leave => "leave",
             Self::NextFile => "next-file",
@@ -853,7 +853,7 @@ pub(super) const PAGE_LINES: &[Line] = &[
 ];
 
 /// The line of the command that allows a program that a page asks for: listed only where one asks.
-pub(super) const ALLOW_LINE: Line = line(&[Command::Allow], "allow the program that the page asks to run, and show the file");
+pub(super) const ALLOW_LINE: Line = line(&[Command::Allow], "approve the external tool that the page asks for, and show the file");
 
 /// The line of the command that goes to the contents: listed only where what is shown says where
 /// its contents are.

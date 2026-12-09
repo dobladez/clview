@@ -21,7 +21,8 @@ use std::time::{Duration, Instant};
 
 use super::later::Reopen;
 use super::{
-    Again, BACKENDS, Backend, Consent, Data, Deferred, Format, HEAD, Input, Item, Opened, Pool, Render, Reopener, Room, Source, Stamp, Table, opener,
+    Again, BACKENDS, Backend, Consent, Data, Deferred, Format, HEAD, Input, Item, Opened, Pool, Render, Reopener, Room, Source, Stamp, Table, Tabled,
+    opener,
 };
 use crate::args::{OptionSpec, Parsed, Settable, Shape};
 
@@ -645,11 +646,11 @@ impl Drop for Private {
 /// The converters' backend: the reader's converters, and the presets that are active.
 pub(super) struct Converters;
 
-/// What `--help` and messages call what it shows.
-const SHOWS: &str = "converted formats";
+/// What `--help` and messages call what it shows: a converter is an external tool to the reader.
+const SHOWS: &str = "external tools";
 
-/// The table of the config it reads: `[convert.<Name>]`.
-const TABLE: &str = "convert";
+/// The table of the config it reads: `[tool.<Name>]`.
+const TABLE: &str = "tool";
 
 /// The keys of a converter's table.
 const EXTENSIONS: &str = "extensions";
@@ -660,8 +661,8 @@ const TIME: &str = "time";
 const ENV: &str = "env";
 const KEYS: &[&str] = &[EXTENSIONS, STARTS_WITH, RUN, FENCES, TIME, ENV];
 
-/// The option that allows the presets to run, by their names in lowercase.
-const ALLOW: &str = "--allow-converters";
+/// The option that approves the presets, which lets them run, by their names in lowercase.
+const ALLOW: &str = "--approve-tools";
 
 /// The wall-clock seconds a converter's command may take unless its `time` says otherwise.
 const TIME_DEFAULT: u64 = 10;
@@ -751,8 +752,8 @@ impl Converter {
     /// What a page that asks for it says, a line each.
     fn asks(&self) -> [String; 3] {
         [
-            format!("{} files are shown through {}, a program of this machine.", self.name, self.program),
-            format!("You haven't allowed {} to run. Press A to allow it,", self.program),
+            format!("{} files are shown through {}, an external tool.", self.name, self.program),
+            format!("{} is not yet approved. A approves {},", self.program, self.name),
             format!("or set {} = [\"{}\"] in the config.", ALLOW.trim_start_matches('-'), self.key()),
         ]
     }
@@ -816,7 +817,7 @@ impl Backend for Converters {
             name: ALLOW,
             short: None,
             value: Some("NAMES"),
-            help: "the converters clv ships that may run, as graphviz,typst (A in the pager allows one)",
+            help: "the external tools clv ships that may run, as graphviz,typst (A in the pager approves one)",
             alias: None,
             shape: Shape::Names,
             config: Settable::Yes,
@@ -863,31 +864,38 @@ impl Backend for Converters {
         read.extend(presets);
         let names = options.value(ALLOW).map(crate::args::names).transpose().map_err(|why| (0, format!("{ALLOW}: {why}")))?;
         names.unwrap_or_default().iter().for_each(|name| allow(name));
-        CONVERTERS.set(read).map_err(|_| (0, "the converters were set already".to_owned()))
+        CONVERTERS.set(read).map_err(|_| (0, "the external tools were set already".to_owned()))
     }
 
     fn template(&self) -> Table {
         Table(presets_written().into_iter().map(|(name, keys)| Item { key: name.to_owned(), line: 0, value: Data::Table(keys) }).collect())
     }
 
-    /// Each converter of the config, and each preset, with its program: whether it is found, and
-    /// for a preset whether it is allowed.
-    fn notes(&self, _options: &Parsed<'_>) -> Vec<String> {
+    /// Each converter of the config, and each preset, as a row: its format, its program, whether the
+    /// program is found (on `PATH`, or where the config names it), whether it is approved (`your
+    /// config` for the reader's own), and its files, the extensions then the fences.
+    fn tabled(&self, _options: &Parsed<'_>) -> Option<Tabled> {
         let active = converters();
         let missing = presets().into_iter().filter(|preset| !active.iter().any(|converter| converter.name.eq_ignore_ascii_case(preset.name)));
-        let mut notes: Vec<String> = active
-            .iter()
-            .map(|converter| match (on_path_or_there(converter.program), converter.preset, converter.allowed()) {
-                (false, ..) => format!("{}: {}, which isn't found", converter.name, converter.program),
-                (true, false, _) => format!("{}: {}", converter.name, converter.program),
-                (true, true, true) => format!("{}: {}, allowed", converter.name, converter.program),
-                (true, true, false) => {
-                    format!("{}: {}, not allowed yet: A in the pager, or {ALLOW} {}, allows it", converter.name, converter.program, converter.key())
-                }
-            })
-            .collect();
-        notes.extend(missing.map(|preset| format!("{}: {}, which isn't found", preset.name, preset.program)));
-        notes
+        let row = |converter: &Converter| {
+            let installed = if on_path_or_there(converter.program) { "yes" } else { "no" };
+            let approved = match (converter.preset, allowed(&converter.key())) {
+                (false, _) => "your config",
+                (true, true) => "yes",
+                (true, false) => "not yet",
+            };
+            let extensions = converter.format.extensions.iter().map(|extension| format!(".{extension}"));
+            let fences = converter.format.fences.iter().map(|fence| format!("```{fence}"));
+            let files = extensions.chain(fences).collect::<Vec<_>>().join(" ");
+            vec![converter.name.to_owned(), converter.program.to_owned(), installed.into(), approved.into(), files]
+        };
+        let mut rows: Vec<Vec<String>> = active.iter().map(row).collect();
+        rows.extend(missing.map(|preset| row(&preset)));
+        Some(Tabled {
+            heading: format!("External tools (A in the pager, or {ALLOW} NAME, approves one):"),
+            columns: vec!["Format", "Program", "Installed", "Approved", "Files"],
+            rows,
+        })
     }
 
     fn stop(&self) {
@@ -946,7 +954,7 @@ fn converted(input: Input, options: &Parsed<'_>, how: Open) -> Result<Opened, St
         Some(language) => by_fence(language),
         None => chosen(all, |converter| converter.converts(&input.path, &input.head)),
     }
-    .ok_or_else(|| format!("{}: no converter converts it", input.path))?;
+    .ok_or_else(|| format!("{}: no external tool shows it", input.path))?;
     let path = input.path.clone();
     if !converter.allowed() {
         return asked(&path, converter, reopener(input), options, how);
@@ -1100,7 +1108,7 @@ fn shown(path: &str, converter: &Converter, made: Arc<Vec<u8>>, options: &Parsed
     let others: Vec<&dyn Backend> = BACKENDS.iter().copied().filter(|backend| backend.name() != Converters.name()).collect();
     let Some(backend) = opener(&others, &path, &head) else {
         return Err(format!(
-            "{path}: what {} wrote is no format {} shows (the converter {} in [{TABLE}.{}])",
+            "{path}: what {} wrote is no format {} shows (the external tool {} in [{TABLE}.{}])",
             converter.program,
             crate::NAME,
             converter.name,
@@ -1118,11 +1126,11 @@ fn shown(path: &str, converter: &Converter, made: Arc<Vec<u8>>, options: &Parsed
 
 // The config.
 
-/// The converters `table`, the config's `[convert]`, sets: each `[convert.<Name>]`, in the order of
+/// The converters `table`, the config's `[tool]`, sets: each `[tool.<Name>]`, in the order of
 /// the file; or the line where one is wrong, and why.
 fn read(table: &Table) -> Result<Vec<Converter>, (usize, String)> {
     if table.0.len() > MAX_CONVERTERS {
-        return Err((table.0.first().map_or(0, |item| item.line), format!("more than {MAX_CONVERTERS} converters")));
+        return Err((table.0.first().map_or(0, |item| item.line), format!("more than {MAX_CONVERTERS} external tools")));
     }
     let mut read: Vec<Converter> = Vec::new();
     for item in &table.0 {
@@ -1132,10 +1140,10 @@ fn read(table: &Table) -> Result<Vec<Converter>, (usize, String)> {
             return Err((item.line, format!("{TABLE}.{name}: expected a table, [{TABLE}.{name}], got {}", item.value.got())));
         };
         if name.is_empty() || name.len() > MAX_NAME || name.chars().any(char::is_control) {
-            return Err(wrong(format!("a converter's name is 1 to {MAX_NAME} bytes, none of them a control character")));
+            return Err(wrong(format!("an external tool's name is 1 to {MAX_NAME} bytes, none of them a control character")));
         }
         if read.iter().any(|other| other.name.eq_ignore_ascii_case(name)) {
-            return Err(wrong("another converter has this name".into()));
+            return Err(wrong("another external tool has this name".into()));
         }
         read.push(converter(name, keys).map_err(|(line, why)| (line.unwrap_or(item.line), format!("{TABLE}.{name}: {why}")))?);
     }
@@ -1163,7 +1171,7 @@ fn converter(name: &str, keys: &Table) -> Result<Converter, (Option<usize>, Stri
                 other => return Err(wrong(format!("expected the seconds the command may take, 1 to {MAX_TIME}, got {}", other.got()))),
             },
             ENV => env = environment(&item.value).map_err(wrong)?,
-            other => return Err((Some(item.line), format!("{other} is no key of a converter's (they are {})", KEYS.join(", ")))),
+            other => return Err((Some(item.line), format!("{other} is no key of an external tool's (they are {})", KEYS.join(", ")))),
         }
     }
     let extensions = extensions.ok_or((None, format!("{EXTENSIONS} is missing: the extensions of its files, as [\"dot\"]")))?;
@@ -1666,7 +1674,7 @@ mod tests {
             keys.push(change);
             read(&graph(keys)).err()
         };
-        let said = |line: usize, why: &str| Some((line, format!("convert.Graph: {why}")));
+        let said = |line: usize, why: &str| Some((line, format!("tool.Graph: {why}")));
         assert_eq!(
             wrong(("extensions", 9, texts(&[".dot"]))),
             said(9, "extensions: \".dot\" is not an extension: words of ASCII letters, digits, -, _ or + between dots, without a leading dot")
@@ -1694,14 +1702,14 @@ mod tests {
         assert_eq!(wrong(("starts-with", 9, texts(&[]))).map(|(line, _)| line), Some(9));
         assert_eq!(
             wrong(("shell", 9, Data::Boolean(true))),
-            Some((9, "convert.Graph: shell is no key of a converter's (they are extensions, starts-with, run, fences, time, env)".into()))
+            Some((9, "tool.Graph: shell is no key of an external tool's (they are extensions, starts-with, run, fences, time, env)".into()))
         );
         let missing: Vec<_> = good.iter().filter(|(key, _, _)| *key != "run").cloned().collect();
-        assert!(read(&graph(missing)).is_err_and(|(line, why)| line == 2 && why.starts_with("convert.Graph: run is missing")));
+        assert!(read(&graph(missing)).is_err_and(|(line, why)| line == 2 && why.starts_with("tool.Graph: run is missing")));
         // A converter is a table, and a name once, in any case.
         assert!(read(&table(&[("Graph", 2, Data::Integer(1))])).is_err_and(|(line, _)| line == 2));
         let twice = table(&[("Graph", 2, Data::Table(table(&good))), ("graph", 8, Data::Table(table(&good)))]);
-        assert_eq!(read(&twice).err(), Some((8, "convert.graph: another converter has this name".into())));
+        assert_eq!(read(&twice).err(), Some((8, "tool.graph: another external tool has this name".into())));
         assert!(read(&Table::default()).unwrap().is_empty());
     }
 

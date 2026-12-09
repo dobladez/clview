@@ -6690,7 +6690,7 @@ fn t_is_offered_only_where_contents_are_declared_never_on_a_pdf() {
     assert!(view.finish().success());
 }
 
-/// A converter's command runs once a file, whatever the pager does with it: the file's tile in a
+/// An external tool's command runs once a file, whatever the pager does with it: the file's tile in a
 /// list, the file opened from it, zoomed and turned. `r`, once the file changed on disk, runs it again.
 #[cfg(all(feature = "convert", feature = "svg"))]
 #[test]
@@ -6707,7 +6707,7 @@ fn convert_r_runs_a_converters_command_again_once_its_file_changed() {
     let counter = file.with_file_name("counter");
     let _ = std::fs::remove_file(&counter);
     let config = format!(
-        "autosave-to = false\n[convert.Sketch]\nextensions = [\"sketch\"]\nrun = [\"sh\", \"-c\", \"echo run >> '{}'; cat\"]\n",
+        "autosave-to = false\n[tool.Sketch]\nextensions = [\"sketch\"]\nrun = [\"sh\", \"-c\", \"echo run >> '{}'; cat\"]\n",
         counter.display()
     );
     let home = crate::bin::config_home("pager-convert-r", &config);
@@ -6748,7 +6748,7 @@ fn convert_quit_while_converting_leaves_no_command_and_no_directory() {
     let outs = file.with_file_name("outs");
     let _ = std::fs::remove_file(&outs);
     let run = format!(r#"["sh", "-c", "echo \"$1\" >> '{}'; exec sleep 1000041", "sh", "{{out}}"]"#, outs.display());
-    let config = format!("autosave-to = false\n[convert.Sketch]\nextensions = [\"sketch\"]\nrun = {run}\ntime = 300\n");
+    let config = format!("autosave-to = false\n[tool.Sketch]\nextensions = [\"sketch\"]\nrun = {run}\ntime = 300\n");
     let home = crate::bin::config_home("pager-convert-quit", &config);
     let command =
         format!("XDG_CONFIG_HOME='{}' exec '{BIN}' '{}' '{}' --pager", home.display(), file.display(), file.with_file_name("b.sketch").display());
@@ -6767,7 +6767,7 @@ fn convert_quit_while_converting_leaves_no_command_and_no_directory() {
         assert!(!out.parent().unwrap().exists(), "{} left", out.display());
     }
 }
-/// A converter's block and picture in a document are converted once each, however the document is
+/// An external tool's block and picture in a document are converted once each, however the document is
 /// laid out: to open, for its first render, then a page on, at other widths, and back.
 #[cfg(all(feature = "convert", feature = "svg", feature = "word"))]
 #[test]
@@ -6784,7 +6784,7 @@ fn convert_fence_a_document_laid_out_again_runs_no_command() {
     let counter = path.with_file_name("counter");
     let _ = std::fs::remove_file(&counter);
     let config = format!(
-        "autosave-to = false\n[convert.Sketch]\nextensions = [\"sketch\"]\nfences = [\"sketch\"]\nrun = [\"sh\", \"-c\", \"echo run >> '{}'; cat\"]\n",
+        "autosave-to = false\n[tool.Sketch]\nextensions = [\"sketch\"]\nfences = [\"sketch\"]\nrun = [\"sh\", \"-c\", \"echo run >> '{}'; cat\"]\n",
         counter.display()
     );
     let home = crate::bin::config_home("pager-convert-fence", &config);
@@ -6819,17 +6819,17 @@ pub(crate) fn fake_dot(test: &str) -> &'static str {
     Box::leak(format!("{}:/bin:/usr/bin", dir.display()).into_boxed_str())
 }
 
-/// `A` allows a document's refused block only as the status line names it when `A` comes. In a
+/// `A` approves a document's refused block only as the status line names it when `A` comes. In a
 /// file opened from a list, whose tiles were refused for PlantUML and Graphviz before, `A` first
-/// says which it would allow, and allows nothing; `A` again allows that one.
+/// says which it would approve, and approves nothing; `A` again approves that one.
 #[cfg(all(feature = "convert", feature = "word"))]
 #[test]
-fn allow_converter_a_allows_what_the_status_line_names() {
+fn approve_tool_a_allows_what_the_status_line_names() {
     if !pty_works() {
         return;
     }
     let terminal = Terminal { path: Some(fake_dot("allow-which")), ..KITTY };
-    let first = crate::view::tmp("allow-converter-which", "a.md");
+    let first = crate::view::tmp("approve-tool-which", "a.md");
     let second = first.with_file_name("b.md");
     std::fs::write(&first, format!("# A sequence\n\n```plantuml\n{}\n```\n", filled("blue"))).unwrap();
     std::fs::write(&second, format!("# A graph\n\n```dot\n{}\n```\n", filled("red"))).unwrap();
@@ -6846,13 +6846,13 @@ fn allow_converter_a_allows_what_the_status_line_names() {
     // Two at once: the first names one, which is not yet drawn when the second comes.
     let before = view.text().len();
     view.press("AA");
-    view.wait_until("named", |t| t.get(before..).is_some_and(|t| t.contains("not run: A allows it")));
+    view.wait_until("named", |t| t.get(before..).is_some_and(|t| t.contains("not run: A approves it")));
     std::thread::sleep(Duration::from_millis(500));
     let said = view.text().get(before..).unwrap_or_default().to_owned();
-    assert!(!said.contains("allowed"), "nothing allowed before it is named: {said:?}");
+    assert!(!said.contains("approved"), "nothing approved before it is named: {said:?}");
     let named = ["PlantUML", "Graphviz"].into_iter().find(|name| said.contains(&format!("{name} not run"))).unwrap();
-    let allowed = press(&mut view, "A", "allowed");
-    assert!(allowed.contains(&format!("{named} allowed")), "{named}: {allowed:?}");
+    let approved = press(&mut view, "A", "approved");
+    assert!(approved.contains(&format!("{named} approved")), "{named}: {approved:?}");
     view.press("q");
     assert!(view.finish().success());
 }
@@ -6863,43 +6863,43 @@ fn filled(fill: &str) -> String {
     format!(r#"<svg xmlns="http://www.w3.org/2000/svg" width="40" height="20"><rect width="40" height="20" fill="{fill}"/></svg>"#)
 }
 
-/// A Graphviz file shows a page that asks before `dot` runs; `A` allows it and shows the graph,
+/// A Graphviz file shows a page that asks before `dot` runs; `A` approves it and shows the graph,
 /// and the autosave file keeps it, so the next run shows the graph at once.
 #[cfg(all(feature = "convert", feature = "svg"))]
 #[test]
-fn allow_converter_a_page_asks_a_allows_it_and_the_autosave_file_keeps_it() {
+fn approve_tool_a_page_asks_a_allows_it_and_the_autosave_file_keeps_it() {
     if !pty_works() {
         return;
     }
     let terminal = Terminal { path: Some(fake_dot("allow")), ..KITTY };
-    let (config, auto) = autosave_config("allow-converter", "", "");
-    let graph = crate::view::tmp("allow-converter", "g.dot");
+    let (config, auto) = autosave_config("approve-tool", "", "");
+    let graph = crate::view::tmp("approve-tool", "g.dot");
     std::fs::write(&graph, filled("red")).unwrap();
     let command = format!("exec '{BIN}' '{}' --pager --config '{config}'", graph.display());
     let mut view = Session::start_command(terminal, &command, 80, 40);
     assert_eq!(last_corner(&view, 1), [255; 3], "the page that asks");
     view.press("A");
-    view.wait_until("allowed", |t| t.contains("Graphviz allowed"));
+    view.wait_until("allowed", |t| t.contains("Graphviz approved"));
     assert_eq!(last_corner(&view, 2), [255, 0, 0], "the graph");
     view.press("q");
     assert!(view.finish().success());
-    assert_eq!(autosaved(&auto), Some(vec![r#"allow-converters = ["graphviz"]"#.to_owned()]));
+    assert_eq!(autosaved(&auto), Some(vec![r#"approve-tools = ["graphviz"]"#.to_owned()]));
     let mut view = Session::start_command(terminal, &command, 80, 40);
     assert_eq!(last_corner(&view, 1), [255, 0, 0], "the graph at once");
     view.press("q");
     assert!(view.finish().success());
 }
 
-/// A Graphviz file in a zip, gone into from the zip's list, shows the page that asks; `A` allows
+/// A Graphviz file in a zip, gone into from the zip's list, shows the page that asks; `A` approves
 /// it and shows the graph, the file read again from the zip, which has no path of its own.
 #[cfg(all(feature = "convert", feature = "svg", feature = "zip"))]
 #[test]
-fn allow_converter_a_shows_a_file_held_in_a_zip() {
+fn approve_tool_a_shows_a_file_held_in_a_zip() {
     if !pty_works() {
         return;
     }
     let terminal = Terminal { path: Some(fake_dot("allow-zip")), ..KITTY };
-    let dir = crate::view::tmp("allow-converter-zip", "unused").with_file_name("");
+    let dir = crate::view::tmp("approve-tool-zip", "unused").with_file_name("");
     let zip = crate::zip::archive(&dir.join("graphs.zip"), &[("g.dot", filled("red").into_bytes()), ("h.dot", filled("blue").into_bytes())]);
     let command = format!("exec '{BIN}' '{}' --pager", zip.display());
     let mut view = Session::start_command(terminal, &command, 80, 40);
@@ -6909,7 +6909,7 @@ fn allow_converter_a_shows_a_file_held_in_a_zip() {
     view.wait_until("the page that asks", |t| t.get(before..).is_some_and(|t| t.contains("page 1/1") && transmitted(t) > 0));
     let before = view.text().len();
     view.press("A");
-    view.wait_until("allowed", |t| t.get(before..).is_some_and(|t| t.contains("Graphviz allowed")));
+    view.wait_until("allowed", |t| t.get(before..).is_some_and(|t| t.contains("Graphviz approved")));
     view.wait_until("the graph", |t| t.get(before..).is_some_and(|t| corners(t).last() == Some(&[255, 0, 0])));
     assert!(!view.text().get(before..).unwrap_or_default().contains("open the file again"));
     view.press("q");
@@ -6920,12 +6920,12 @@ fn allow_converter_a_shows_a_file_held_in_a_zip() {
 /// read again from the zip, which has no path of its own.
 #[cfg(all(feature = "convert", feature = "svg", feature = "word", feature = "zip"))]
 #[test]
-fn allow_converter_a_draws_a_block_of_a_document_held_in_a_zip() {
+fn approve_tool_a_draws_a_block_of_a_document_held_in_a_zip() {
     if !pty_works() {
         return;
     }
     let terminal = Terminal { path: Some(fake_dot("allow-zip-block")), ..KITTY };
-    let dir = crate::view::tmp("allow-converter-zip-block", "unused").with_file_name("");
+    let dir = crate::view::tmp("approve-tool-zip-block", "unused").with_file_name("");
     let document = format!("# A graph\n\n```dot\n{}\n```\n", filled("red"));
     let zip = crate::zip::archive(&dir.join("docs.zip"), &[("a.md", document.into_bytes()), ("b.md", b"# B\n".to_vec())]);
     let command = format!("exec '{BIN}' '{}' --pager", zip.display());
@@ -6942,42 +6942,42 @@ fn allow_converter_a_draws_a_block_of_a_document_held_in_a_zip() {
     view.wait_until("named", |t| t.get(before..).is_some_and(|t| t.contains("Graphviz not run")));
     let before = view.text().len();
     view.press("A");
-    view.wait_until("allowed", |t| t.get(before..).is_some_and(|t| t.contains("Graphviz allowed")));
+    view.wait_until("allowed", |t| t.get(before..).is_some_and(|t| t.contains("Graphviz approved")));
     view.wait_until("drawn", |t| t.get(before..).is_some_and(|t| red(t) > 100));
     assert!(!view.text().get(before..).unwrap_or_default().contains("open the file again"));
     view.press("q");
     assert!(view.finish().success());
 }
 
-/// With `autosave-to = false`, `A` allows for this run only, and says it is not saved.
+/// With `autosave-to = false`, `A` approves for this run only, and says it is not saved.
 #[cfg(all(feature = "convert", feature = "svg"))]
 #[test]
-fn allow_converter_without_an_autosave_file_holds_for_the_run() {
+fn approve_tool_without_an_autosave_file_holds_for_the_run() {
     if !pty_works() {
         return;
     }
     let terminal = Terminal { path: Some(fake_dot("allow-run")), ..KITTY };
-    let graph = crate::view::tmp("allow-converter-run", "g.dot");
+    let graph = crate::view::tmp("approve-tool-run", "g.dot");
     std::fs::write(&graph, filled("red")).unwrap();
     let mut view = Session::start_command(terminal, &format!("exec '{BIN}' '{}' --pager", graph.display()), 80, 40);
     assert_eq!(last_corner(&view, 1), [255; 3]);
     view.press("A");
-    view.wait_until("said", |t| t.contains("Graphviz allowed, not saved"));
+    view.wait_until("said", |t| t.contains("Graphviz approved, not saved"));
     assert_eq!(last_corner(&view, 2), [255, 0, 0]);
     view.press("q");
     assert!(view.finish().success());
 }
 
-/// In a list, each tile of a Graphviz file asks; `A` on one allows Graphviz, and every tile that
+/// In a list, each tile of a Graphviz file asks; `A` on one approves Graphviz, and every tile that
 /// asked shows its graph. Where nothing asks, `A` says so.
 #[cfg(all(feature = "convert", feature = "svg"))]
 #[test]
-fn allow_converter_on_a_tile_shows_each_tile_that_asked() {
+fn approve_tool_on_a_tile_shows_each_tile_that_asked() {
     if !pty_works() {
         return;
     }
     let terminal = Terminal { path: Some(fake_dot("allow-list")), ..KITTY };
-    let red = crate::view::tmp("allow-converter-list", "a.dot");
+    let red = crate::view::tmp("approve-tool-list", "a.dot");
     let blue = red.with_file_name("b.dot");
     std::fs::write(&red, filled("red")).unwrap();
     std::fs::write(&blue, filled("blue")).unwrap();
@@ -6992,24 +6992,24 @@ fn allow_converter_on_a_tile_shows_each_tile_that_asked() {
     assert_eq!(drawn, [[0, 0, 255], [255, 0, 0]]);
     // Nothing asks now.
     view.press("A");
-    view.wait_until("nothing", |t| t.contains("nothing here asks to be allowed"));
+    view.wait_until("nothing", |t| t.contains("nothing here asks to be approved"));
     view.press("q");
     assert!(view.finish().success());
 }
 
-/// A ` ```dot ` block stays code until Graphviz is allowed, and the status line says which key
-/// allows it; `A` then draws it.
+/// A ` ```dot ` block stays code until Graphviz is approved, and the status line says which key
+/// approves it; `A` then draws it.
 #[cfg(all(feature = "convert", feature = "svg", feature = "word"))]
 #[test]
-fn allow_converter_a_block_stays_code_until_a() {
+fn approve_tool_a_block_stays_code_until_a() {
     if !pty_works() {
         return;
     }
     let terminal = Terminal { path: Some(fake_dot("allow-block")), ..KITTY };
-    let md = crate::view::tmp("allow-converter-block", "a.md");
+    let md = crate::view::tmp("approve-tool-block", "a.md");
     std::fs::write(&md, format!("# A graph\n\n```dot\n{}\n```\n", filled("red"))).unwrap();
     let mut view = Session::start_command(terminal, &format!("exec '{BIN}' '{}' --pager", md.display()), 80, 40);
-    view.wait_until("said", |t| t.contains("Graphviz not run: A allows it"));
+    view.wait_until("said", |t| t.contains("Graphviz not run: A approves it"));
     let red = |text: &str| pages_sent(text).last().map_or(0, |page| page.pixels().filter(|pixel| pixel.0 == [255, 0, 0]).count());
     assert_eq!(red(&view.text()), 0, "code");
     let before = transmitted(&view.text());

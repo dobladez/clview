@@ -1063,23 +1063,36 @@ fn usage_with(backends: &[&dyn Backend], options: &Parsed<'_>) -> String {
             list(&mut out, BACKENDS, &options);
         }
     }
+    // A backend's table, each once, under the first of what it shows.
+    let mut tables: Vec<(&'static str, crate::source::Tabled)> = Vec::new();
+    for backend in backends {
+        if let Some(table) = backend.tabled(options).filter(|_| !tables.iter().any(|(shows, _)| *shows == backend.shows())) {
+            tables.push((backend.shows(), table));
+        }
+    }
     if backends.is_empty() {
         out.push_str("\nThis build has no backends, so it shows nothing.\n");
     } else {
         out.push_str(&format!("\n{SHOWN}\n"));
         for Listed { shows, credits, formats } in shown(backends) {
-            let named = formats.iter().map(listed);
+            // What a table shows below is named alone here: the table says the rest.
+            let below = tables.iter().any(|(tabled, _)| *tabled == shows);
+            let mut named: Vec<String> = match below {
+                true => formats.iter().map(|format| format.name.to_owned()).collect(),
+                false => formats.iter().map(listed).collect(),
+            };
+            if let Some(last) = named.last_mut().filter(|_| below) {
+                last.push_str(" (see below)");
+            }
             // A converter's credit and its format come from the reader's config: made printable.
-            let named: Vec<String> = named.map(|listed| printable(&listed)).collect();
-            wrapped(&mut out, &printable(&format!("{}{}:", capitalized(shows), by(&credits))), &named);
+            let named: Vec<String> = named.iter().map(|listed| printable(listed)).collect();
+            let label = if below { format!("{}:", capitalized(shows)) } else { format!("{}{}:", capitalized(shows), by(&credits)) };
+            wrapped(&mut out, &printable(&label), &named);
         }
     }
-    for backend in backends {
-        let notes = backend.notes(options);
-        if !notes.is_empty() {
-            out.push_str(&format!("\n{}:\n", capitalized(backend.shows())));
-            notes.iter().for_each(|line| out.push_str(&format!("  {}\n", printable(line))));
-        }
+    for (_, table) in &tables {
+        out.push('\n');
+        out.push_str(&laid_out(table));
     }
     out.push_str(&format!("\n{MANUAL}\n{REPORT}\n"));
     out
@@ -1161,6 +1174,53 @@ fn wrapped(out: &mut String, label: &str, items: &[String]) {
     }
     out.push_str(&line);
     out.push('\n');
+}
+
+/// The columns a table of `--help` fits in ([`laid_out`]).
+const TABLE_WIDTH: usize = 80;
+/// The least a table's last column is given, however wide the others.
+const LAST_COLUMN: usize = 20;
+
+/// `table` as `--help` shows it: its heading, then its columns' titles and its rows, each two
+/// spaces in, every cell made printable. Each column is as wide as its widest cell, with two
+/// spaces between columns. The last column's cells are wrapped at their spaces within what is left
+/// of [`TABLE_WIDTH`], and a word longer than that stands on a line of its own.
+fn laid_out(table: &crate::source::Tabled) -> String {
+    let titles: Vec<String> = table.columns.iter().map(|title| printable(title)).collect();
+    let rows: Vec<Vec<String>> =
+        std::iter::once(titles).chain(table.rows.iter().map(|row| row.iter().map(|cell| printable(cell)).collect())).collect();
+    let count = table.columns.len();
+    let widths: Vec<usize> = (0..count.saturating_sub(1))
+        .map(|column| rows.iter().filter_map(|row| row.get(column)).map(|cell| cell.chars().count()).max().unwrap_or(0))
+        .collect();
+    let start = widths.iter().fold(2usize, |start, width| start.saturating_add(*width).saturating_add(2));
+    let room = TABLE_WIDTH.saturating_sub(start).max(LAST_COLUMN);
+    let mut out = format!("{}\n", printable(&table.heading));
+    for row in &rows {
+        let mut line = String::from("  ");
+        for (column, width) in widths.iter().enumerate() {
+            let cell = row.get(column).map_or("", String::as_str);
+            line.push_str(&format!("{cell:<width$}  "));
+        }
+        let mut last = Vec::new();
+        let mut piece = String::new();
+        for word in row.get(count.saturating_sub(1)).map_or("", String::as_str).split(' ').filter(|word| !word.is_empty()) {
+            if !piece.is_empty() && piece.chars().count().saturating_add(1).saturating_add(word.chars().count()) > room {
+                last.push(std::mem::take(&mut piece));
+            }
+            if !piece.is_empty() {
+                piece.push(' ');
+            }
+            piece.push_str(word);
+        }
+        last.push(piece);
+        for (at, piece) in last.iter().enumerate() {
+            let lead = if at == 0 { std::mem::take(&mut line) } else { " ".repeat(start) };
+            out.push_str(format!("{lead}{piece}").trim_end());
+            out.push('\n');
+        }
+    }
+    out
 }
 
 /// `text`, its first letter a capital.
