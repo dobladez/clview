@@ -1000,15 +1000,18 @@ const SHOWN: &str = "The files it shows, known by how they start or, where that 
 const HELP_WIDTH: usize = 100;
 
 /// Prints [`usage`], with the icon beside its first lines where this terminal shows it. It reads the
-/// reader's config, for what the backends say of it ([`Backend::notes`]): a config that is wrong is
-/// said as a warning, and `--help` prints all the same.
-pub(crate) fn print_help(backends: &[&dyn Backend]) -> Result<(), CliError> {
+/// config that `args`, the options given after `--help`, ask for, as a run would: `--config`'s, none
+/// with `--no-config`, or the reader's own. That is for what the backends say of it
+/// ([`Backend::tabled`]). A config that is wrong is said as a warning, and `--help` prints all the
+/// same. Options that a run would refuse are refused.
+pub(crate) fn print_help(args: &[String], backends: &[&dyn Backend]) -> Result<(), CliError> {
     let catalog = catalog(backends);
-    let config = config::Config::read(config::Which::Own, &catalog).unwrap_or_else(|why| {
+    let typed = Parsed::parse(args, &catalog)?;
+    let config = config::Config::read(which(&typed)?, &catalog).unwrap_or_else(|why| {
         note(&format!("warning: {why}"));
         config::Config::default()
     });
-    let options = configured(Parsed::default(), &config).unwrap_or_default();
+    let options = configured(typed, &config).unwrap_or_default();
     if let Err(why) = configure(backends, &config, &options) {
         note(&format!("warning: {why}"));
         // The backends still get the options, and what they ship.
@@ -1027,8 +1030,8 @@ pub(crate) fn usage(backends: &[&dyn Backend]) -> String {
     usage_with(backends, &Parsed::default())
 }
 
-/// [`usage`], with what each of `backends` says of the options `options` set ([`Backend::notes`]),
-/// after the formats, under what it shows.
+/// [`usage`], with what each of `backends` says of the options `options` set ([`Backend::tabled`]),
+/// after the formats.
 fn usage_with(backends: &[&dyn Backend], options: &Parsed<'_>) -> String {
     let name = crate::NAME;
     let mut out = format!("{IS}\n\n{name} [options] <file>…\n{name} --help | --version\n\n{ABOUT}\n\nGeneral Options:\n");

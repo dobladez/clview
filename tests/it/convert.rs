@@ -297,6 +297,27 @@ fn convert_help_lists_the_external_tools_of_the_config() {
     assert!(!out.contains('\u{1b}') && !out.contains('\u{7}'), "{out:?}");
 }
 
+/// `--help` reads the config that `--config` names, and none with `--no-config`, as a run does: the
+/// table shows that file's tools, and not those of the reader's own config.
+#[test]
+fn convert_help_reads_the_config_given() {
+    let own = home("convert-help-given-own", &sketch(r#"["cat"]"#));
+    let given = tmp("convert-help-given", "given.toml");
+    std::fs::write(&given, "[tool.Given]\nextensions = [\"given\"]\nrun = [\"cat\"]\n").unwrap();
+    let help = |args: &[&str]| {
+        let out = crate::bin::clv().arg("--help").args(args).env("XDG_CONFIG_HOME", &own).env("TERM", "dumb").output().unwrap();
+        assert!(out.status.success(), "{}", text(&out.stderr));
+        text(&out.stdout)
+    };
+    let out = help(&["--config", given.to_str().unwrap()]);
+    assert_eq!(row(&out, "Given").first(), Some(&"Given"), "{out}");
+    assert!(row(&out, "Sketch").is_empty(), "{out}");
+    let out = help(&["--no-config"]);
+    assert!(row(&out, "Sketch").is_empty() && row(&out, "Given").is_empty(), "{out}");
+    let out = help(&[]);
+    assert_eq!(row(&out, "Sketch").first(), Some(&"Sketch"), "{out}");
+}
+
 /// `--help`'s table of external tools fits 80 columns: one installed and approved, one installed
 /// and not yet approved, one not installed, one of the config's own, whose files wrap within their
 /// column.

@@ -191,7 +191,8 @@ no config.
   down. `Config::part` refuses such a table in an imported file, and the autosave file leaves it out
   with a warning, so an external tool comes from the reader's own config alone. `view::configure`
   hands each table to its backend, and `print_help` does too, warning rather than failing when the
-  config is wrong.
+  config is wrong. `print_help` parses the options given after `--help` as a run does, and reads
+  the config that `--config` or `--no-config` asks for (`which`).
 - **Names.** An option of `Shape::Names` (`approve-tools`) is `a,b` on the command line and an
   array of strings in a config. `given` joins the array with commas, and `args::names` reads
   either: words of letters, digits, `-` and `_`, in lower case, each once. `value_written` writes

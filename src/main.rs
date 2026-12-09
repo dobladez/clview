@@ -73,7 +73,7 @@ fn main() -> ExitCode {
     let result = match args.first().map(String::as_str) {
         // Nothing given at all: what to give.
         #[cfg(unix)]
-        None | Some("--help" | "-h") => view::print_help(source::BACKENDS),
+        None | Some("--help" | "-h") => view::print_help(args.get(1..).unwrap_or_default(), source::BACKENDS),
         Some("--version" | "-V") => stdout_line(format_args!("{NAME} {}", env!("CLV_VERSION"))),
         // clv run again as a worker process by itself: not for the reader, so not in `--help`.
         #[cfg(unix)]

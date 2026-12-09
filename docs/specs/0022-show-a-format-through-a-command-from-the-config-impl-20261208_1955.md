@@ -379,3 +379,14 @@ yield, in the general form.
     `dot`; with the rule applied to every table, the reader's own `[tool.Graphviz]` yielded;
   - `convert_a_readers_converter_wins_over_a_backend_built_in`, unchanged: with the rule applied to
     every table, it failed.
+
+## `--help` reads the config given
+
+`clv --help --config FILE` read the reader's own config, not `FILE`. `print_help` now parses the
+options after `--help` as a run does, and reads the config that `which` names: `--config`'s, none
+with `--no-config`, or the reader's own. Options given there count too (`--approve-tools`). An
+option that a run would refuse is refused. `--help` still works only as the first argument, as on
+`main`: not this spec's.
+
+- **Seen failing**: `convert_help_reads_the_config_given`, on the commit before, listed the
+  reader's own `Sketch` and not `--config`'s `Given`.
