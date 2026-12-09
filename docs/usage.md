@@ -1759,7 +1759,9 @@ backend for the same extension. A name matches an extension when it ends with a 
 extension. When two converters match a file, the one whose extension matches more of the name wins:
 `1.gz` before `gz`. Of two that match as much, the first table in the config wins. A fenced block
 goes to the first converter whose `fences` name its language. A converter's output never goes to a
-converter, and nothing in it does: a block in a document that a converter wrote stays code. When no
+converter, and nothing in it runs a converter by itself: a block in it stays code, and a picture by
+path in it isn't shown. A file in an archive that a converter writes is a file that you open, as in
+any archive, so its converter runs then. When no
 backend opens the output, clv says so and names the converter.
 
 **When it fails.** A command fails the file when it exits with an error, takes longer than its

@@ -156,7 +156,9 @@ config runs without a question.
 - **A Typst fence for math** ([backlog](../backlog.md#more-diagram-languages)).
 - **Output that only its name tells** (Markdown, plain text). The output must start with bytes that
   a backend knows.
-- **Chains.** A converter's output never goes to a converter, so there are no chains and no loops.
+- **Chains.** Nothing in a converter's output runs a converter by itself: a block in it stays code,
+  and a picture by path in it isn't shown. A file in an archive that a converter writes is a file
+  that the reader opens, as in any archive, so no loop runs by itself.
 - **A heap limit or a CPU limit** for the command.
 - **A converter from anywhere but the reader's own config**: an imported file, the autosave file,
   or a file beside the documents.

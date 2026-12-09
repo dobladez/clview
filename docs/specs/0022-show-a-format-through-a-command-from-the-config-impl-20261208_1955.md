@@ -234,8 +234,10 @@ Twelve findings, fixed in one commit. Codex's thirteenth, the fallback of `execv
 - **7. No chains.** `Input` carries `made`, set by `shown` and passed on by the Org and epub
   backends to the HTML they write. The Word backend keeps it in `At`, and its `Pictures` leave out
   the backends whose `runs_programs` is true. A document's pictures by path were already
-  unreachable, since the output is held with nothing beside it. Still open: a zip or tar that a
-  converter writes lists its files, and a converter can open them. That was asked of the owner.
+  unreachable, since the output is held with nothing beside it. A zip or tar that a converter
+  writes still lists its files, and a converter opens one when the reader opens it. The owner
+  decided that this is enough: nothing runs by itself, so there is no loop. The spec's "Chains"
+  line and the manual say so.
 - **8. `A` and the prompt.** `REFUSED` stays global. The pager keeps the refusal it said, with
   its words (`prompt`). `A` allows it only while those words were on the status line when `A`
   came (`Nav::was`). Otherwise `A` says the first refusal not yet allowed, for the next `A`.
