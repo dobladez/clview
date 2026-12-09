@@ -20,7 +20,7 @@ use toml::de::{DeTable, DeValue};
 
 use super::commands::{self, Binding, Keymaps, Mode};
 use super::keys::{self, Key};
-use crate::args::{Arg, Catalog, Entry, Parsed, Settable};
+use crate::args::{Arg, Catalog, Entry, Parsed, Settable, Shape};
 use crate::source::{Data, Item, Setting, Table};
 
 /// The most of a config that clv reads, in bytes: 1 MiB. A config of a few options and keys is a
@@ -352,7 +352,7 @@ impl Config {
                 config.import = Some(Import { paths: imports(value.get_ref()).map_err(|why| Wrong::at(at, format!("{IMPORT}: {why}")))?, line: at });
                 continue;
             }
-            if let Some(declared) = catalog.tables().iter().find(|table| **table == name) {
+            if let Some(declared) = catalog.tables().find(|table| *table == name) {
                 let DeValue::Table(table) = value.get_ref() else { return Err(Wrong::at(at, format!("{name}: expected a table, [{name}.…]"))) };
                 config.tables.push((declared, neutral(table, text, &lines, 0)));
                 continue;
@@ -719,10 +719,20 @@ pub(super) fn written(catalog: &Catalog, options: &Parsed<'_>, config: &Config, 
     if config.import.is_some() {
         group(&mut out, true);
     }
-    // The tables that backends read, after every option: a table's header ends the options.
-    for (name, table) in &config.tables {
-        out.push('\n');
-        out.push_str(&table_written(name, table, false));
+    // The tables that backends read, after every option: a table's header ends the options. A
+    // table the config doesn't have is its examples, commented out.
+    for (name, template) in catalog.templates() {
+        match config.tables.iter().find(|(table, _)| table == name) {
+            Some((_, table)) => {
+                out.push('\n');
+                out.push_str(&table_written(name, table, false));
+            }
+            None if !template.0.is_empty() => {
+                out.push('\n');
+                out.push_str(&table_written(name, template, true));
+            }
+            None => {}
+        }
     }
     out.push('\n');
     banner(&mut out, KEYS_TITLE);
@@ -923,6 +933,11 @@ fn table(title: &str, name: String, lines: Vec<(Vec<String>, &Said)>) -> String 
 /// it was typed: `03` and `+3` are both 3 to clv, and TOML takes neither as that integer. A value
 /// that the option doesn't take is written as a string, for clv to refuse when it reads it.
 pub(super) fn value_written(entry: &Entry, value: &str) -> String {
+    if entry.spec.shape == Shape::Names
+        && let Ok(names) = crate::args::names(value)
+    {
+        return format!("[{}]", names.iter().map(|name| quoted(name)).collect::<Vec<_>>().join(", "));
+    }
     match entry.read(value) {
         Ok(Arg::Number(number)) => number.to_string(),
         Ok(Arg::Named(named)) => quoted(named),
@@ -1114,6 +1129,14 @@ fn given(entry: &Entry, value: &DeValue<'_>, written: &str) -> Result<(Option<St
         };
     }
     let text = match value {
+        // Names as an array of strings, read as the command line gives them: `a,b`.
+        DeValue::Array(items) if entry.spec.shape == Shape::Names => {
+            let text = |item: &toml::Spanned<DeValue<'_>>| match item.get_ref() {
+                DeValue::String(name) if !name.contains(',') => Ok(name.to_string()),
+                _ => Err(format!("expected {}, got {}", entry.takes(), got())),
+            };
+            items.iter().map(text).collect::<Result<Vec<_>, _>>()?.join(",")
+        }
         DeValue::String(text) => text.to_string(),
         // In base ten, as the command line gives a number.
         DeValue::Integer(integer) => match i64::from_str_radix(integer.as_str(), integer.radix()) {
@@ -1544,6 +1567,24 @@ mod tests {
             let text = format!("[keys]\n{} = \"quit\"\n", key_written(key));
             assert_eq!(Config::parse(&text, &catalog).map(|config| config.keys[0].key.clone()), Ok(key.to_owned()), "{text}");
         }
+    }
+
+    /// Names are an array in a config, and `a,b` as the command line gives them; written back as an
+    /// array. A string reads as the command line's; anything but strings in the array is refused.
+    #[test]
+    fn names_are_an_array_in_a_config() {
+        let mut catalog = catalog();
+        let names =
+            OptionSpec { name: "--allowed", short: None, value: Some("NAMES"), help: "", alias: None, shape: Shape::Names, config: Settable::Yes };
+        catalog.declare("test", &[names], &[]);
+        let read = |text: &str| Config::parse(text, &catalog).map(|config| config.options.into_iter().map(|set| set.value).collect::<Vec<_>>());
+        assert_eq!(read("allowed = [\"Graphviz\", \"typst\"]\n"), Ok(vec![Some("Graphviz,typst".into())]));
+        assert_eq!(read("allowed = \"graphviz,typst\"\n"), Ok(vec![Some("graphviz,typst".into())]));
+        assert_eq!(read("allowed = []\n"), Ok(vec![Some(String::new())]));
+        assert!(read("allowed = [1]\n").is_err() && read("allowed = [\"a,b\"]\n").is_err() && read("allowed = [\"a b\"]\n").is_err());
+        let entry = catalog.entry("--allowed").unwrap();
+        assert_eq!(value_written(entry, "Graphviz,typst"), "[\"graphviz\", \"typst\"]");
+        assert_eq!(value_written(entry, ""), "[]");
     }
 
     /// A config is written once, where none is, its directory made; and never over what is there:

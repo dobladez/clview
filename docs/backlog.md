@@ -24,9 +24,10 @@ ask merman for its dark theme.
 Graphviz (`dot`), D2, math, drawn from their files and from their fenced blocks as Mermaid's
 are: each a backend of its own, listing the fences it draws
 ([Spec-0009](specs/0009-draw-fenced-blocks-as-pictures.md)). PlantUML needs Java, which Rust only
-rules out.
+rules out. Graphviz and PlantUML show now through converters, where the reader has their programs
+([Converted formats](usage.md#converted-formats)). A backend in Rust would draw them without one.
 
-Math could come through Typst, once converters run programs that the reader allows
+Math could come through Typst's converter
 ([Spec-0022](specs/0022-show-a-format-through-a-command-from-the-config.md)). A ` ```math ` or
 ` ```typst ` block in Markdown would become a picture of the formula. The block's text alone is no
 Typst document: clv would put a preamble around it, with a page that fits its content

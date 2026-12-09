@@ -19,8 +19,8 @@ use std::sync::mpsc::{Receiver, RecvTimeoutError, channel};
 use std::sync::{Arc, Condvar, Mutex, OnceLock, PoisonError};
 use std::time::{Duration, Instant};
 
-use super::{Again, BACKENDS, Backend, Data, Deferred, Format, HEAD, Input, Opened, Room, Stamp, Table, opener};
-use crate::args::{OptionSpec, Parsed};
+use super::{Again, BACKENDS, Backend, Consent, Data, Deferred, Format, HEAD, Input, Item, Opened, Pool, Render, Room, Source, Stamp, Table, opener};
+use crate::args::{OptionSpec, Parsed, Settable, Shape};
 
 /// The most output a command may write, to its stdout or to `{out}`: past it, its group is killed.
 pub(super) const MAX_OUTPUT: u64 = 128 << 20;
@@ -130,6 +130,8 @@ pub(super) struct Job<'a> {
     pub(super) argv: &'a [String],
     /// Where it runs.
     pub(super) dir: &'a Path,
+    /// The environment it gets beside clv's.
+    pub(super) env: &'a [(String, String)],
     pub(super) stdin: Feed,
     /// Where it writes its output, `{out}`: `None` for its stdout.
     pub(super) out: Option<&'a Path>,
@@ -241,7 +243,7 @@ fn run_now(job: Job<'_>) -> Result<Vec<u8>, Failure> {
         Some(_) => Stdio::null(),
         None => Stdio::piped(),
     };
-    command.current_dir(job.dir).stdout(stdout).stderr(Stdio::piped());
+    command.current_dir(job.dir).envs(job.env.iter().map(|(key, value)| (key, value))).stdout(stdout).stderr(Stdio::piped());
     let mut child = command.spawn().map_err(|e| Failure::Broken(e.to_string()))?;
     let group = Group(rustix::process::Pid::from_child(&child));
     if let (Some(bytes), Some(mut stdin)) = (feed, child.stdin.take()) {
@@ -525,7 +527,11 @@ const STARTS_WITH: &str = "starts-with";
 const RUN: &str = "run";
 const FENCES: &str = "fences";
 const TIME: &str = "time";
-const KEYS: &[&str] = &[EXTENSIONS, STARTS_WITH, RUN, FENCES, TIME];
+const ENV: &str = "env";
+const KEYS: &[&str] = &[EXTENSIONS, STARTS_WITH, RUN, FENCES, TIME, ENV];
+
+/// The option that allows the presets to run, by their names in lowercase.
+const ALLOW: &str = "--allow-converters";
 
 /// The wall-clock seconds a converter's command may take unless its `time` says otherwise.
 const TIME_DEFAULT: u64 = 10;
@@ -556,6 +562,10 @@ pub(super) struct Converter {
     /// The program, as messages name it.
     program: &'static str,
     time: Duration,
+    /// The environment its command gets beside clv's, each value cut into its placeholders.
+    env: Vec<(String, Vec<Piece>)>,
+    /// Whether clv ships it, and runs it only once the reader allows it ([`ALLOW`]).
+    preset: bool,
 }
 
 impl Converter {
@@ -566,7 +576,58 @@ impl Converter {
 
     /// Whether its command takes `piece` anywhere.
     fn takes(&self, piece: &Piece) -> bool {
-        self.run.iter().flatten().any(|p| p == piece)
+        self.run.iter().flatten().chain(self.env.iter().flat_map(|(_, pieces)| pieces)).any(|p| p == piece)
+    }
+
+    /// Its name as [`ALLOW`] gives it: in lowercase.
+    fn key(&self) -> String {
+        self.name.to_lowercase()
+    }
+
+    /// Whether it may run: the reader's own always, a preset once allowed.
+    fn allowed(&self) -> bool {
+        !self.preset || allowed(&self.key())
+    }
+
+    /// What the reader allows to run it ([`Consent`]).
+    fn consent(&self) -> Consent {
+        let key = self.key();
+        let (allowing, given) = (key.clone(), key.clone());
+        Consent {
+            name: self.name.to_owned(),
+            option: ALLOW,
+            value: key,
+            allow: Arc::new(move || allow(&allowing)),
+            given: Arc::new(move || allowed(&given)),
+        }
+    }
+
+    /// What a page that asks for it says, a line each.
+    fn asks(&self) -> [String; 3] {
+        [
+            format!("{} files are shown through {}, a program of this machine.", self.name, self.program),
+            format!("You haven't allowed {} to run. Press A to allow it,", self.program),
+            format!("or set {} = [\"{}\"] in the config.", ALLOW.trim_start_matches('-'), self.key()),
+        ]
+    }
+}
+
+/// The presets the reader allowed, by their names in lowercase: the option's, then each allowed in
+/// this run ([`Consent::allow`]).
+static ALLOWED: Mutex<Vec<String>> = Mutex::new(Vec::new());
+
+/// The presets refused for want of consent where no page could ask for it (a document's pictures),
+/// by their names in lowercase.
+static REFUSED: Mutex<Vec<String>> = Mutex::new(Vec::new());
+
+fn allowed(key: &str) -> bool {
+    ALLOWED.lock().unwrap_or_else(PoisonError::into_inner).iter().any(|name| name == key)
+}
+
+fn allow(key: &str) {
+    let mut allowed = ALLOWED.lock().unwrap_or_else(PoisonError::into_inner);
+    if !allowed.iter().any(|name| name == key) {
+        allowed.push(key.to_owned());
     }
 }
 
@@ -605,7 +666,15 @@ impl Backend for Converters {
     }
 
     fn options(&self) -> &'static [OptionSpec] {
-        &[]
+        &[OptionSpec {
+            name: ALLOW,
+            short: None,
+            value: Some("NAMES"),
+            help: "the converters clv ships that may run, as graphviz,typst (A in the pager allows one)",
+            alias: None,
+            shape: Shape::Names,
+            config: Settable::Yes,
+        }]
     }
 
     /// A converter's claim is sure: the reader named the format, and the converters are asked first,
@@ -641,19 +710,44 @@ impl Backend for Converters {
         Some(TABLE)
     }
 
-    fn configure(&self, table: &Table) -> Result<(), (usize, String)> {
-        let read = read(table)?;
+    fn configure(&self, table: Option<&Table>, options: &Parsed<'_>) -> Result<(), (usize, String)> {
+        let mut read = table.map(read).transpose()?.unwrap_or_default();
+        let own = |name: &str| read.iter().any(|converter| converter.name.eq_ignore_ascii_case(name));
+        let presets: Vec<Converter> = presets().into_iter().filter(|preset| !own(preset.name) && on_path(preset.program).is_some()).collect();
+        read.extend(presets);
+        let names = options.value(ALLOW).map(crate::args::names).transpose().map_err(|why| (0, format!("{ALLOW}: {why}")))?;
+        names.unwrap_or_default().iter().for_each(|name| allow(name));
         CONVERTERS.set(read).map_err(|_| (0, "the converters were set already".to_owned()))
     }
 
+    fn template(&self) -> Table {
+        Table(presets_written().into_iter().map(|(name, keys)| Item { key: name.to_owned(), line: 0, value: Data::Table(keys) }).collect())
+    }
+
+    /// Each converter of the config, and each preset, with its program: whether it is found, and
+    /// for a preset whether it is allowed.
     fn notes(&self, _options: &Parsed<'_>) -> Vec<String> {
-        converters()
+        let active = converters();
+        let missing = presets().into_iter().filter(|preset| !active.iter().any(|converter| converter.name.eq_ignore_ascii_case(preset.name)));
+        let mut notes: Vec<String> = active
             .iter()
-            .map(|converter| match on_path_or_there(converter.program) {
-                true => format!("{}: {}", converter.name, converter.program),
-                false => format!("{}: {}, which isn't found", converter.name, converter.program),
+            .map(|converter| match (on_path_or_there(converter.program), converter.preset, converter.allowed()) {
+                (false, ..) => format!("{}: {}, which isn't found", converter.name, converter.program),
+                (true, false, _) => format!("{}: {}", converter.name, converter.program),
+                (true, true, true) => format!("{}: {}, allowed", converter.name, converter.program),
+                (true, true, false) => {
+                    format!("{}: {}, not allowed yet: A in the pager, or {ALLOW} {}, allows it", converter.name, converter.program, converter.key())
+                }
             })
-            .collect()
+            .collect();
+        notes.extend(missing.map(|preset| format!("{}: {}, which isn't found", preset.name, preset.program)));
+        notes
+    }
+
+    fn refused(&self) -> Vec<Consent> {
+        let refused = REFUSED.lock().unwrap_or_else(PoisonError::into_inner).clone();
+        let wanted = |converter: &&Converter| refused.contains(&converter.key()) && !converter.allowed();
+        converters().iter().filter(wanted).map(Converter::consent).collect()
     }
 }
 
@@ -681,8 +775,87 @@ fn converted(input: Input, options: &Parsed<'_>, how: Open) -> Result<Opened, St
         .or_else(|| all.iter().enumerate().find(|(_, converter)| converter.format.named(&input.path)))
         .ok_or_else(|| format!("{}: no converter converts it", input.path))?;
     let path = input.path.clone();
+    if !converter.allowed() {
+        return asked(&path, converter, options, how);
+    }
     let made = made(at, converter, input).map_err(|why| format!("{path}: {why}"))?;
     shown(&path, converter, made, options, how)
+}
+
+/// A file of `converter`'s, a preset not yet allowed: a page that asks for it, shown as a file or a
+/// tile is ([`Asking`]). A document's picture can't ask: it is refused, and the reader is told
+/// through [`Backend::refused`].
+fn asked(path: &str, converter: &Converter, options: &Parsed<'_>, how: Open) -> Result<Opened, String> {
+    let refused = || format!("{path}: {}", converter.asks().join(" "));
+    if matches!(how, Open::Whole) {
+        let mut refused_now = REFUSED.lock().unwrap_or_else(PoisonError::into_inner);
+        if !refused_now.contains(&converter.key()) {
+            refused_now.push(converter.key());
+        }
+        return Err(refused());
+    }
+    let page = page(&converter.asks());
+    let head = page.get(..HEAD as usize).unwrap_or(&page).to_vec();
+    let others: Vec<&dyn Backend> = BACKENDS.iter().copied().filter(|backend| backend.name() != Converters.name()).collect();
+    let asking = format!("{path} (asks)");
+    let Some(backend) = opener(&others, &asking, &head) else { return Err(refused()) };
+    let again: Again = Arc::new(move || Ok(page.clone()));
+    let opened = match how {
+        Open::Tile(room) => backend.open_tile(Input::held(asking, head, again), options, room)?,
+        Open::At(room) => backend.open_at(Input::held(asking, head, again), options, room)?,
+        Open::Whole => backend.open(Input::held(asking, head, again), options)?,
+    };
+    match opened {
+        Opened::Pages(pages) => Ok(Opened::Pages(Box::new(Asking { pages, consent: converter.consent() }))),
+        Opened::Files(_) => Err(refused()),
+    }
+}
+
+/// A page of `lines` of text, as an SVG drawing, for the backend that shows drawings.
+fn page(lines: &[String]) -> Vec<u8> {
+    let escaped = |text: &str| text.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;").replace('"', "&quot;");
+    let texts: String = lines
+        .iter()
+        .enumerate()
+        .map(|(at, line)| format!("<text x=\"32\" y=\"{}\">{}</text>", 56usize.saturating_add(at.saturating_mul(36)), escaped(line)))
+        .collect();
+    format!(
+        "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"720\" height=\"180\"><rect width=\"720\" height=\"180\" fill=\"#ffffff\"/>\
+         <g font-family=\"sans-serif\" font-size=\"20\" fill=\"#000000\">{texts}</g></svg>"
+    )
+    .into_bytes()
+}
+
+/// A page that asks the reader to allow a converter: its pages, and the [`Consent`].
+struct Asking {
+    pages: Box<dyn Source + Send>,
+    consent: Consent,
+}
+
+impl Source for Asking {
+    fn pages(&self) -> usize {
+        self.pages.pages()
+    }
+
+    fn size(&self, page: usize) -> Option<(f32, f32)> {
+        self.pages.size(page)
+    }
+
+    fn natural(&self, page: usize) -> bool {
+        self.pages.natural(page)
+    }
+
+    fn renderer(&self) -> Result<Box<dyn Render + '_>, String> {
+        self.pages.renderer()
+    }
+
+    fn pool(&self, threads: usize) -> Box<dyn Pool> {
+        self.pages.pool(threads)
+    }
+
+    fn consent(&self) -> Option<Consent> {
+        Some(self.consent.clone())
+    }
 }
 
 /// What `converter`, the `at`th, made of `input`: kept from before, or its command run now.
@@ -728,8 +901,9 @@ fn ran(converter: &Converter, of: &Of) -> Result<Arc<Vec<u8>>, String> {
     let (input, dir_text, out_text) = (text(&input)?, text(&dir)?, text(&out)?);
     let places = Places { input: &input, dir: &dir_text, out: &out_text };
     let argv: Vec<String> = converter.run.iter().map(|pieces| filled(pieces, &places)).collect();
+    let env: Vec<(String, String)> = converter.env.iter().map(|(key, pieces)| (key.clone(), filled(pieces, &places))).collect();
     let wants_out = converter.takes(&Piece::Out);
-    let job = Job { argv: &argv, dir: &dir, stdin, out: wants_out.then_some(out.as_path()), time: converter.time, most: MAX_OUTPUT };
+    let job = Job { env: &env, argv: &argv, dir: &dir, stdin, out: wants_out.then_some(out.as_path()), time: converter.time, most: MAX_OUTPUT };
     run(job).map(Arc::new).map_err(|failure| failure.said(converter.program))
 }
 
@@ -792,6 +966,7 @@ fn converter(name: &str, keys: &Table) -> Result<Converter, (Option<usize>, Stri
     let mut run = None;
     let mut fences = Vec::new();
     let mut time = Duration::from_secs(TIME_DEFAULT);
+    let mut env = Vec::new();
     for item in &keys.0 {
         let wrong = |why: String| (Some(item.line), format!("{}: {why}", item.key));
         match item.key.as_str() {
@@ -806,6 +981,7 @@ fn converter(name: &str, keys: &Table) -> Result<Converter, (Option<usize>, Stri
                 Data::Integer(seconds @ 1..=MAX_TIME) => time = Duration::from_secs(seconds.unsigned_abs()),
                 other => return Err(wrong(format!("expected the seconds the command may take, 1 to {MAX_TIME}, got {}", other.got()))),
             },
+            ENV => env = environment(&item.value).map_err(wrong)?,
             other => return Err((Some(item.line), format!("{other} is no key of a converter's (they are {})", KEYS.join(", ")))),
         }
     }
@@ -817,7 +993,7 @@ fn converter(name: &str, keys: &Table) -> Result<Converter, (Option<usize>, Stri
     };
     let extensions = leaked_all(extensions);
     let format = Format { name: leaked(name), extensions, fences: leaked_all(fences), settings: &[], names: extensions };
-    Ok(Converter { name: format.name, format, starts_with, run, program, time })
+    Ok(Converter { name: format.name, format, starts_with, run, program, time, env, preset: false })
 }
 
 /// `value` as a list of extensions or fences (each `what`): an array of words, in lowercase here,
@@ -869,6 +1045,74 @@ fn command(value: &Data) -> Result<Vec<Vec<Piece>>, String> {
         }
         _ => Ok(run),
     }
+}
+
+/// `value` as a command's environment: a table of strings, each value cut into its placeholders.
+fn environment(value: &Data) -> Result<Vec<(String, Vec<Piece>)>, String> {
+    let expected = || format!("expected a table of strings, as {{ NAME = \"value\" }}, got {}", value.got());
+    let Data::Table(table) = value else { return Err(expected()) };
+    if table.0.len() > MAX_ARGS {
+        return Err(format!("expected at most {MAX_ARGS} variables, got {}", table.0.len()));
+    }
+    let mut env = Vec::new();
+    for item in &table.0 {
+        let Data::Text(text) = &item.value else { return Err(expected()) };
+        let name = !item.key.is_empty() && item.key.chars().all(|c| c.is_ascii_alphanumeric() || c == '_');
+        if !name || text.len() > MAX_ARG || text.contains('\0') {
+            return Err(format!("{}: a variable's name is letters, digits and _, and its value at most {MAX_ARG} bytes, none of them NUL", item.key));
+        }
+        env.push((item.key.clone(), pieces(text)?));
+    }
+    Ok(env)
+}
+
+// The presets.
+
+/// The presets' tables, as a config would write them: each active when its program is on `PATH`,
+/// and run only once allowed ([`ALLOW`]).
+fn presets_written() -> Vec<(&'static str, Table)> {
+    let item = |key: &str, value: Data| Item { key: key.to_owned(), line: 0, value };
+    let texts = |texts: &[&str]| Data::Array(texts.iter().map(|text| Data::Text((*text).to_owned())).collect());
+    let seconds = |seconds: i64| Data::Integer(seconds);
+    vec![
+        (
+            "Graphviz",
+            Table(vec![
+                item(EXTENSIONS, texts(&["dot", "gv"])),
+                item(FENCES, texts(&["dot", "graphviz"])),
+                item(RUN, texts(&["dot", "-Tsvg"])),
+                item(TIME, seconds(10)),
+            ]),
+        ),
+        (
+            "PlantUML",
+            Table(vec![
+                item(EXTENSIONS, texts(&["puml", "plantuml", "pu"])),
+                item(FENCES, texts(&["plantuml", "puml"])),
+                item(RUN, texts(&["plantuml", "-tsvg", "-pipe"])),
+                item(TIME, seconds(30)),
+                // Its `!include` reads no file and no URL; its standard library still works.
+                item(ENV, Data::Table(Table(vec![item("PLANTUML_SECURITY_PROFILE", Data::Text("ALLOWLIST".into()))]))),
+            ]),
+        ),
+        (
+            "Typst",
+            Table(vec![
+                item(EXTENSIONS, texts(&["typ"])),
+                item(RUN, texts(&["typst", "compile", "--root", "{dir}", "--format", "pdf", "{in}", "{out}"])),
+                item(TIME, seconds(20)),
+            ]),
+        ),
+    ]
+}
+
+/// The presets, read from their tables: each that reads, which is each ([`tests`]).
+fn presets() -> Vec<Converter> {
+    presets_written()
+        .into_iter()
+        .filter_map(|(name, keys)| converter(name, &keys).ok())
+        .map(|converter| Converter { preset: true, ..converter })
+        .collect()
 }
 
 /// `text`, kept for the rest of the run: the converters are read once, and a format's names are
@@ -996,7 +1240,6 @@ fn hashed(bytes: &[u8]) -> u64 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::source::Item;
 
     fn argv(args: &[&str]) -> Vec<String> {
         args.iter().map(|a| (*a).to_owned()).collect()
@@ -1006,7 +1249,7 @@ mod tests {
     /// `most` bytes of stdout.
     fn ran(args: &[&str], stdin: Feed, time: Duration, most: u64) -> Result<Vec<u8>, Failure> {
         let argv = argv(args);
-        run(Job { argv: &argv, dir: &std::env::temp_dir(), stdin, out: None, time, most })
+        run(Job { env: &[], argv: &argv, dir: &std::env::temp_dir(), stdin, out: None, time, most })
     }
 
     /// The processes whose command line holds `marker`, as `ps` lists them.
@@ -1042,7 +1285,7 @@ mod tests {
         std::fs::write(dir.path().join("in"), b"from a file").unwrap();
         let file = std::fs::File::open(dir.path().join("in")).unwrap();
         let argv = argv(&["sh", "-c", "cat; ls"]);
-        let job = Job { argv: &argv, dir: dir.path(), stdin: Feed::File(file), out: None, time: Duration::from_secs(10), most: MAX_OUTPUT };
+        let job = Job { env: &[], argv: &argv, dir: dir.path(), stdin: Feed::File(file), out: None, time: Duration::from_secs(10), most: MAX_OUTPUT };
         assert_eq!(run(job), Ok(b"from a filein\n".to_vec()));
         // Fed more than it reads: it ends all the same.
         let big = Arc::new(vec![b'x'; 4 << 20]);
@@ -1054,11 +1297,12 @@ mod tests {
         let dir = Private::new().unwrap();
         let out = dir.path().join("out");
         let printed = argv(&["sh", "-c", "printf drawn > \"$0\"", out.to_str().unwrap()]);
-        let job = Job { argv: &printed, dir: dir.path(), stdin: Feed::Null, out: Some(&out), time: Duration::from_secs(10), most: MAX_OUTPUT };
+        let job =
+            Job { env: &[], argv: &printed, dir: dir.path(), stdin: Feed::Null, out: Some(&out), time: Duration::from_secs(10), most: MAX_OUTPUT };
         assert_eq!(run(job), Ok(b"drawn".to_vec()));
         let truth = argv(&["true"]);
         let none = dir.path().join("none");
-        let job = Job { argv: &truth, dir: dir.path(), stdin: Feed::Null, out: Some(&none), time: Duration::from_secs(10), most: 10 };
+        let job = Job { env: &[], argv: &truth, dir: dir.path(), stdin: Feed::Null, out: Some(&none), time: Duration::from_secs(10), most: 10 };
         assert_eq!(run(job), Err(Failure::Broken("it wrote nothing to {out}".into())));
     }
 
@@ -1095,7 +1339,7 @@ mod tests {
         let dir = Private::new().unwrap();
         let out = dir.path().join("out");
         let argv = argv(&["sh", "-c", "yes convert-past-its-out > \"$0\"", out.to_str().unwrap()]);
-        let job = Job { argv: &argv, dir: dir.path(), stdin: Feed::Null, out: Some(&out), time: Duration::from_secs(20), most: 1 << 20 };
+        let job = Job { env: &[], argv: &argv, dir: dir.path(), stdin: Feed::Null, out: Some(&out), time: Duration::from_secs(20), most: 1 << 20 };
         assert_eq!(run(job), Err(Failure::TooMuch(1 << 20, String::new())));
         assert!(running("yes convert-past-its-out").is_empty());
     }
@@ -1199,7 +1443,7 @@ mod tests {
         assert_eq!(wrong(("starts-with", 9, Data::Text(String::new()))).map(|(line, _)| line), Some(9));
         assert_eq!(
             wrong(("shell", 9, Data::Boolean(true))),
-            Some((9, "convert.Graph: shell is no key of a converter's (they are extensions, starts-with, run, fences, time)".into()))
+            Some((9, "convert.Graph: shell is no key of a converter's (they are extensions, starts-with, run, fences, time, env)".into()))
         );
         let missing: Vec<_> = good.iter().filter(|(key, _, _)| *key != "run").cloned().collect();
         assert!(read(&graph(missing)).is_err_and(|(line, why)| line == 2 && why.starts_with("convert.Graph: run is missing")));
@@ -1242,5 +1486,25 @@ mod tests {
         assert_eq!(cache.made(key(3), || Ok(Arc::new(b"after".to_vec()))).unwrap().as_slice(), b"after");
         let kept = cache.kept.lock().unwrap();
         assert!(kept.running.is_empty() && kept.entries.len() == 4, "{}", kept.entries.len());
+    }
+
+    /// The presets each read as a converter would from the config, each run only once allowed; and
+    /// a table's `env` is read with its placeholders, and given to the command beside clv's own.
+    #[test]
+    fn the_presets_read_and_a_commands_env_is_its_own() {
+        let presets = presets();
+        let names: Vec<_> = presets.iter().map(|preset| (preset.name, preset.program, preset.time.as_secs(), preset.preset)).collect();
+        assert_eq!(names, [("Graphviz", "dot", 10, true), ("PlantUML", "plantuml", 30, true), ("Typst", "typst", 20, true)]);
+        let Some([plantuml, typst]) = presets.get(1..3) else { panic!("three") };
+        assert_eq!(plantuml.env, [("PLANTUML_SECURITY_PROFILE".to_owned(), vec![Piece::Text("ALLOWLIST".into())])]);
+        assert!(typst.takes(&Piece::In) && typst.takes(&Piece::Out) && typst.takes(&Piece::Dir));
+        let env = Data::Table(table(&[("ROOT", 4, Data::Text("{dir}/x".into())), ("bad name", 5, Data::Text(String::new()))]));
+        assert!(environment(&env).is_err_and(|why| why.starts_with("bad name: ")));
+        let env = Data::Table(table(&[("ROOT", 4, Data::Text("{dir}/x".into()))]));
+        assert_eq!(environment(&env), Ok(vec![("ROOT".to_owned(), vec![Piece::Dir, Piece::Text("/x".into())])]));
+        let dir = Private::new().unwrap();
+        let (argv, env) = (argv(&["sh", "-c", "printf %s \"$CLV_TEST_VALUE\""]), [("CLV_TEST_VALUE".to_owned(), "given".to_owned())]);
+        let job = Job { env: &env, argv: &argv, dir: dir.path(), stdin: Feed::Null, out: None, time: Duration::from_secs(10), most: MAX_OUTPUT };
+        assert_eq!(run(job), Ok(b"given".to_vec()));
     }
 }

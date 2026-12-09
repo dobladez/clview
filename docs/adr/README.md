@@ -60,6 +60,7 @@ Use [`template.md`](template.md) as the starting point.
 | 0046 | [The place of `import` sets which wins, and clv never edits the config](0046-the-place-of-import-sets-which-wins-and-clv-never-edits-the-config.md) | Accepted |
 | 0047 | [Presentations drawn by deckcraft in a worker process, capped at 2 GiB and 5 s a request](0047-presentations-drawn-by-deckcraft-in-a-worker-process.md) | Accepted |
 | 0048 | [Page keys go on into a list's next file, past a stop and a pause](0048-page-keys-go-on-into-the-next-file-past-a-stop.md) | Accepted |
+| 0049 | [Converters run the reader's programs, and the presets ask first](0049-converters-run-the-readers-programs-and-presets-ask-first.md) | Accepted |
 
 ## When to write one
 

@@ -109,3 +109,57 @@ surprises, and what a later reader would want.
   - held bytes refused: `convert_fence_a_block_is_drawn_through_a_pipe_and_in_a_zip`.
   - The failed block's test checks the documents' existing behaviour, which this change doesn't
     touch: it failed only with `draws_pictures` false, where the block is code for another reason.
+
+## Presets with consent
+
+- **`Source::consent`, not `Opened::Consent`.** The spec's Approach named a new `Opened` variant.
+  A page that asks is a source like any other instead: the converters' backend draws its lines as
+  an SVG, opens it through the SVG backend, and wraps the source (`Asking`) so that it answers
+  `consent()`. So the pager, a list's tile and the printer need no new case. They ask the source
+  whether it wants consent, and `A` calls the closure that the consent carries. Without the SVG
+  backend, the page can't be drawn, and the file fails with the same words.
+- **The allowed set is the backend's** (`ALLOWED`), global, not the options': a picture is opened
+  with the default options, so it would never see a `--allow-converters` from the command line.
+  `Backend::configure` takes the parsed options for that.
+- **A block can't show a page.** The backend refuses it with an error, as a failed block, and
+  records its converter (`REFUSED`). `Backend::refused` hands those to the pager, which says once
+  `Graphviz shown as code: A allows it`, and `A` allows the first of them where nothing else asks.
+- **`?` lists `A` only where something asks** (`Nav::asks`), as `T` is listed faint without
+  contents. Listed always, the `?` test at 80 columns ran over its rows. Faint would say a key
+  that does nothing almost everywhere.
+- **The `env` key** was added for PlantUML. Homebrew's `plantuml` passes `-D` to PlantUML as a
+  preprocessor variable, so the security profile has to come from the environment:
+  `PLANTUML_SECURITY_PROFILE = "ALLOWLIST"`. With it, a local `!include` fails too; the JVM's
+  `-Dplantuml.include.path` through `JAVA_TOOL_OPTIONS` would allow the file's directory, but a
+  path with a space breaks that variable. ADR-0049 has the table of what each profile reads.
+- **The task's manual Verify is left for the owner**: in kitty, a `.dot` file's page that names
+  `A`, then the graph, then the graph at once on the next run. The same check is among Done's
+  manual items. `--protocol ascii` with the real `dot` drew the graph once allowed.
+- **Typst is unchecked**: typst isn't installed here, so `typst compile --root {dir} --format pdf
+  {in} {out}` hasn't run. The manual says so.
+- **The manual's examples.** The `sh` example (`gunzip -c "$1" | dot -Tsvg`) ran, on a file named
+  `it's; x.gzdot`. pandoc and ddjvu aren't installed, so the reStructuredText and DjVu tables are
+  unchecked.
+- **The tests' `PATH`.** A Homebrew `dot` made the presets active in every test, which changed
+  `--help` and a refusal's list. `bin::own_config` now gives `clv` `PATH=/bin:/usr/bin`, as the
+  pager's sessions have, and a test that needs `dot` puts a fake one first (`fake_dot`, which runs
+  `cat`). `bin::presets_found` tells a machine whose `/usr/bin` has one.
+- **The template's options end at the first table.** `wrong_template`'s check that `autosave-to`
+  and `import` come last read past them into `# [convert.Graphviz]`'s keys (`fences`), and the
+  `--generate-config` test cut the options at the keys' banner. Both now stop at the first line
+  that starts with `[` or `# [`.
+- **Seen failing**, each fix reverted and copied back (`cmp`):
+  - presets run without consent: all five `allow_converter_…` tests;
+  - `A` not keeping the value in the autosave file:
+    `allow_converter_a_page_asks_a_allows_it_and_the_autosave_file_keeps_it`;
+  - `A` not opening the file again: the same test;
+  - a list made again with the tiles that asked kept: `allow_converter_on_a_tile_shows_each_tile_that_asked`;
+  - `refused_on` not asked: `allow_converter_a_block_stays_code_until_a`;
+  - the printer not refusing a page that asks:
+    `allow_converter_through_a_pipe_a_preset_is_refused_until_it_is_allowed`;
+  - an empty template: `allow_converter_help_and_the_template_say_the_presets`;
+  - `env` not given to the command: `the_presets_read_and_a_commands_env_is_its_own`;
+  - an array of names refused in a config: `names_are_an_array_in_a_config`;
+  - names not lowercased and kept twice: `names_are_words_read_in_lowercase_each_once`.
+  - The `?` and `--help` tests that changed (`the_keys_at_80_columns_…`, `help_and_version`,
+    `generate_config_…`) failed before their fixes, as the run that found them showed.

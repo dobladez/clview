@@ -3345,8 +3345,14 @@ const DARK_COLOUR: [u8; 3] = [0x1E, 0x2E, 0x3E];
 const DARK_PAPER: [u8; 3] = [0x1E, 0x1E, 0x1E];
 
 /// The colour at the corner of each page sent so far, in order.
-#[cfg(any(feature = "word", feature = "mermaid"))]
+#[cfg(any(feature = "word", feature = "mermaid", feature = "convert"))]
 fn corners(text: &str) -> Vec<[u8; 3]> {
+    pages_sent(text).iter().map(|page| page.get_pixel(0, 0).0).collect()
+}
+
+/// Each page sent so far, in order.
+#[cfg(any(feature = "word", feature = "mermaid", feature = "convert"))]
+fn pages_sent(text: &str) -> Vec<::image::RgbImage> {
     use base64::Engine as _;
     let mut found = Vec::new();
     let mut rest = text;
@@ -3364,7 +3370,7 @@ fn corners(text: &str) -> Vec<[u8; 3]> {
             }
         }
         let png = base64::engine::general_purpose::STANDARD.decode(&payload).unwrap();
-        found.push(::image::load_from_memory(&png).unwrap().to_rgb8().get_pixel(0, 0).0);
+        found.push(::image::load_from_memory(&png).unwrap().to_rgb8());
     }
     found
 }
@@ -3378,7 +3384,7 @@ fn markdown(test: &str) -> PathBuf {
 }
 
 /// Wait until `count` pages have been sent, then the colour at the corner of the last.
-#[cfg(feature = "word")]
+#[cfg(any(feature = "word", feature = "convert"))]
 fn last_corner(view: &Session, count: usize) -> [u8; 3] {
     view.wait_until("the page", |t| transmitted(t) >= count && corners(t).len() >= count);
     *corners(&view.text()).last().unwrap()
@@ -6760,6 +6766,122 @@ fn convert_fence_a_document_laid_out_again_runs_no_command() {
         view.wait_until(keys, |t| t.get(before..).is_some_and(|t| t.contains(said) && rendered(t)));
         assert_eq!(runs(), 2, "{keys}: a command run again");
     }
+    view.press("q");
+    assert!(view.finish().success());
+}
+
+/// A directory of `test`'s own holding `dot`, a fake Graphviz that writes what it is fed: the `PATH`
+/// that finds it first, for a [`Terminal`]. clv's preset runs it as it would run Graphviz's.
+#[cfg(feature = "convert")]
+pub(crate) fn fake_dot(test: &str) -> &'static str {
+    use std::os::unix::fs::PermissionsExt as _;
+    let dir = std::env::temp_dir().join(format!("clview-fake-dot-{test}-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let program = dir.join("dot");
+    std::fs::write(&program, "#!/bin/sh\nexec cat\n").unwrap();
+    std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+    Box::leak(format!("{}:/bin:/usr/bin", dir.display()).into_boxed_str())
+}
+
+/// An SVG drawing of one colour, `fill`, which the fake `dot` passes on as it is.
+#[cfg(feature = "convert")]
+fn filled(fill: &str) -> String {
+    format!(r#"<svg xmlns="http://www.w3.org/2000/svg" width="40" height="20"><rect width="40" height="20" fill="{fill}"/></svg>"#)
+}
+
+/// A Graphviz file shows a page that asks before `dot` runs; `A` allows it and shows the graph,
+/// and the autosave file keeps it, so the next run shows the graph at once.
+#[cfg(all(feature = "convert", feature = "svg"))]
+#[test]
+fn allow_converter_a_page_asks_a_allows_it_and_the_autosave_file_keeps_it() {
+    if !pty_works() {
+        return;
+    }
+    let terminal = Terminal { path: Some(fake_dot("allow")), ..KITTY };
+    let (config, auto) = autosave_config("allow-converter", "", "");
+    let graph = crate::view::tmp("allow-converter", "g.dot");
+    std::fs::write(&graph, filled("red")).unwrap();
+    let command = format!("exec '{BIN}' '{}' --pager --config '{config}'", graph.display());
+    let mut view = Session::start_command(terminal, &command, 80, 40);
+    assert_eq!(last_corner(&view, 1), [255; 3], "the page that asks");
+    view.press("A");
+    view.wait_until("allowed", |t| t.contains("Graphviz allowed"));
+    assert_eq!(last_corner(&view, 2), [255, 0, 0], "the graph");
+    view.press("q");
+    assert!(view.finish().success());
+    assert_eq!(autosaved(&auto), Some(vec![r#"allow-converters = ["graphviz"]"#.to_owned()]));
+    let mut view = Session::start_command(terminal, &command, 80, 40);
+    assert_eq!(last_corner(&view, 1), [255, 0, 0], "the graph at once");
+    view.press("q");
+    assert!(view.finish().success());
+}
+
+/// With `autosave-to = false`, `A` allows for this run only, and says so.
+#[cfg(all(feature = "convert", feature = "svg"))]
+#[test]
+fn allow_converter_without_an_autosave_file_holds_for_the_run() {
+    if !pty_works() {
+        return;
+    }
+    let terminal = Terminal { path: Some(fake_dot("allow-run")), ..KITTY };
+    let graph = crate::view::tmp("allow-converter-run", "g.dot");
+    std::fs::write(&graph, filled("red")).unwrap();
+    let mut view = Session::start_command(terminal, &format!("exec '{BIN}' '{}' --pager", graph.display()), 80, 40);
+    assert_eq!(last_corner(&view, 1), [255; 3]);
+    view.press("A");
+    view.wait_until("said", |t| t.contains("Graphviz allowed for this run only"));
+    assert_eq!(last_corner(&view, 2), [255, 0, 0]);
+    view.press("q");
+    assert!(view.finish().success());
+}
+
+/// In a list, each tile of a Graphviz file asks; `A` on one allows Graphviz, and every tile that
+/// asked shows its graph. Where nothing asks, `A` says so.
+#[cfg(all(feature = "convert", feature = "svg"))]
+#[test]
+fn allow_converter_on_a_tile_shows_each_tile_that_asked() {
+    if !pty_works() {
+        return;
+    }
+    let terminal = Terminal { path: Some(fake_dot("allow-list")), ..KITTY };
+    let red = crate::view::tmp("allow-converter-list", "a.dot");
+    let blue = red.with_file_name("b.dot");
+    std::fs::write(&red, filled("red")).unwrap();
+    std::fs::write(&blue, filled("blue")).unwrap();
+    let command = format!("exec '{BIN}' '{}' '{}' --pager", red.display(), blue.display());
+    let mut view = Session::start_command(terminal, &command, 80, 40);
+    view.wait_until("the list", |t| drawn(t, "1/2 · 2 per row") && transmitted(t) >= 2);
+    assert_eq!(corners(&view.text()), [[255; 3], [255; 3]], "two tiles that ask");
+    view.press("A");
+    view.wait_until("both drawn", |t| corners(t).len() >= 4);
+    let mut drawn: Vec<[u8; 3]> = corners(&view.text()).split_off(2);
+    drawn.sort();
+    assert_eq!(drawn, [[0, 0, 255], [255, 0, 0]]);
+    // Nothing asks now.
+    view.press("A");
+    view.wait_until("nothing", |t| t.contains("nothing here asks to be allowed"));
+    view.press("q");
+    assert!(view.finish().success());
+}
+
+/// A ` ```dot ` block stays code until Graphviz is allowed, and the status line says which key
+/// allows it; `A` then draws it.
+#[cfg(all(feature = "convert", feature = "svg", feature = "word"))]
+#[test]
+fn allow_converter_a_block_stays_code_until_a() {
+    if !pty_works() {
+        return;
+    }
+    let terminal = Terminal { path: Some(fake_dot("allow-block")), ..KITTY };
+    let md = crate::view::tmp("allow-converter-block", "a.md");
+    std::fs::write(&md, format!("# A graph\n\n```dot\n{}\n```\n", filled("red"))).unwrap();
+    let mut view = Session::start_command(terminal, &format!("exec '{BIN}' '{}' --pager", md.display()), 80, 40);
+    view.wait_until("said", |t| t.contains("Graphviz shown as code: A allows it"));
+    let red = |text: &str| pages_sent(text).last().map_or(0, |page| page.pixels().filter(|pixel| pixel.0 == [255, 0, 0]).count());
+    assert_eq!(red(&view.text()), 0, "code");
+    let before = transmitted(&view.text());
+    view.press("A");
+    view.wait_until("drawn", |t| transmitted(t) > before && red(t) > 100);
     view.press("q");
     assert!(view.finish().success());
 }

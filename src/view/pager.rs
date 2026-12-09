@@ -38,8 +38,8 @@ use super::launch;
 use super::link;
 use crate::encode::{self, PngEffort};
 use crate::source::{
-    Anchor, Ask, Bounds, Container, Effect, Frame, Handle, Keys, Landmark, Later, Link, Links, MAX_NAME, Named, Numbers, Openers, Pool, Request,
-    Room, Setting, Source, Target, Texts, Told, Value, Values,
+    Anchor, Ask, Bounds, Consent, Container, Effect, Frame, Handle, Keys, Landmark, Later, Link, Links, MAX_NAME, Named, Numbers, Openers, Pool,
+    Request, Room, Setting, Source, Target, Texts, Told, Value, Values,
 };
 
 use super::files::{Files, Written};
@@ -158,6 +158,7 @@ pub(super) fn run(
     keymaps: Keymaps,
     auto_reload: bool,
     next_at_end: bool,
+    saves: bool,
 ) -> Result<(Vec<String>, Saved), String> {
     // Inside tmux: who shows the pane, before any image goes.
     let mut watch = None;
@@ -172,6 +173,7 @@ pub(super) fn run(
     let settings = Rc::new(Settings::with(keymaps, super::settings(opener.backends), super::having(opener.backends), terminal.values));
     settings.auto_reload.set(auto_reload);
     settings.stay_at_end.set(!next_at_end);
+    settings.saves.set(saves);
     // The window's room; the count to a row a document is laid out in is the reader's ([`Nav::columns`]).
     let room = Room { per_row: None, ..room };
     let mut level = Level::new(0, shown, zoom, false, settings.clone(), room);
@@ -362,7 +364,11 @@ pub(super) fn run(
                     // Esc at the top, where there is nothing to go back to, quits.
                     Step::Quit => quit = true,
                     Step::Leave if pager.parents.is_empty() => quit = true,
-                    Step::Leave | Step::Back => pager.back()?,
+                    Step::Leave | Step::Back => {
+                        pager.back()?;
+                        pager.asked_again(opener);
+                    }
+                    Step::Allow(tile) => pager.allow(tile, opener),
                     Step::Open(at) => pager.open(at, opener)?,
                     Step::File(forward) => pager.go_to_file(forward, false, opener)?,
                     Step::Past(forward) => pager.past(forward, key, stopped, quiet, opener)?,
@@ -404,6 +410,7 @@ pub(super) fn run(
             redraw |= pager.read_on(opener)?;
         }
         redraw |= pager.go_on_into()?;
+        redraw |= pager.refused_on(opener);
         redraw |= pager.file_on(opener)?;
         redraw |= pager.notice_on(Instant::now());
         redraw |= pager.watch_room();
@@ -475,6 +482,8 @@ enum Step {
     Reload,
     /// `R`: auto-reload on or off ([`Pager::toggle_auto_reload`]).
     AutoReload,
+    /// Allow what the file asks for, or the tile at this index asks for ([`Pager::allow`]).
+    Allow(Option<usize>),
 }
 
 /// How the file shown stands on disk against what was read of it ([`super::Stamp`]).
@@ -579,6 +588,9 @@ struct Nav {
     /// Where what is shown lists its contents, if it says ([`Source::contents`]): where the
     /// `contents` command goes, offered only with one.
     contents: Option<Landmark>,
+    /// Whether something here asks the reader to allow it ([`Source::consent`], [`Opener::refused`]):
+    /// `?` lists `allow-converter` only then.
+    asks: bool,
     /// Whether the status line still reminds of the keys: until the first key.
     hint: bool,
     /// Whether the keys are on screen, in place of the pages (`?`).
@@ -670,6 +682,12 @@ struct Settings {
     set: std::cell::RefCell<Record>,
     tiles: std::cell::Cell<Option<Zoom>>,
     auto_turned: std::cell::Cell<bool>,
+    /// What the reader allowed in this run (`A`): each option of names, with the name it took on.
+    allowed: std::cell::RefCell<Vec<(&'static str, String)>>,
+    /// Whether what the reader sets is saved at quit, to the autosave file.
+    saves: std::cell::Cell<bool>,
+    /// What a document's pictures were refused for, said once each on the status line, by name.
+    refused: std::cell::RefCell<Vec<String>>,
 }
 
 /// The values that the reader set with a setting's own command, by the setting's name: the last
@@ -687,6 +705,19 @@ fn record(values: &mut Vec<(&'static str, Value)>, name: &'static str, value: Va
     values.push((name, value));
 }
 
+/// What `item`'s file asks the reader to allow, where it is a page that asks ([`Source::consent`]):
+/// a file opened, or a list's file once it is.
+fn asking(item: &Item) -> Option<Consent> {
+    match item {
+        Item::File(pages) => pages.source.consent(),
+        Item::Later { later, .. } => later.peek()?.ok()?.consent(),
+        Item::Container { .. } => None,
+    }
+}
+
+/// What `A` says where nothing asks to be allowed.
+const NOTHING_TO_ALLOW: &str = "nothing here asks to be allowed";
+
 /// What the reader set in a run that the pager quit, for the autosave file: each setting's value
 /// that its own command set last and that held, the list's zoom that a key set last, and auto-reload
 /// as it was at quit, where `R` turned it. Nothing for what the reader didn't set.
@@ -695,6 +726,8 @@ pub(super) struct Saved {
     pub(super) settings: Vec<(&'static str, Value)>,
     pub(super) tiles: Option<Zoom>,
     pub(super) auto_reload: Option<bool>,
+    /// What `A` allowed: each option of names, with the name it took on.
+    pub(super) allowed: Vec<(&'static str, String)>,
 }
 
 /// The moment a message has the whole status line for ([`Nav::notice`]): from when the pager first
@@ -791,7 +824,7 @@ impl Settings {
     /// What the reader set in this run, as the pager quits.
     fn saved(&self) -> Saved {
         let auto_reload = self.auto_turned.get().then(|| self.auto_reload.get());
-        Saved { settings: self.set.borrow().held.clone(), tiles: self.tiles.get(), auto_reload }
+        Saved { settings: self.set.borrow().held.clone(), tiles: self.tiles.get(), auto_reload, allowed: self.allowed.borrow().clone() }
     }
 
     /// The formats whose files have `setting`, if any lists it.
@@ -1061,6 +1094,7 @@ impl Nav {
             message: None,
             notice: None,
             contents: None,
+            asks: false,
             hint: true,
             help: false,
             rerender: false,
@@ -1107,7 +1141,8 @@ impl Nav {
         let leave = if self.nested { commands::BACK_LINES } else { commands::QUIT_LINES };
         let (zoomed, reflows) = (self.zoom_setting(), self.reflows());
         let said = |line: &Line| (keymap.shown(line), keymap.fill(line.says), false);
-        let own = lines.iter().map(|line| match zoomed {
+        let asked = |line: &&Line| self.asks || line.commands != commands::ALLOW_LINE.commands;
+        let own = lines.iter().filter(asked).map(|line| match zoomed {
             Some(setting) if line.commands == commands::ZOOM => {
                 (format!("{}  {}", keymap.beside(&commands::ZOOM), keymap.numbered(150, Command::ZoomIn)), self.settings.help(setting, keymap), false)
             }
@@ -1327,6 +1362,7 @@ impl Nav {
                 return Step::Reload;
             }
             Command::ToggleAutoReload => return Step::AutoReload,
+            Command::Allow => return Step::Allow(self.list.then(|| self.pages.get(self.at).copied()).flatten()),
             Command::Setting(setting, turn) => return self.turn(setting, turn, command),
             // In a list: from tile to tile, the screen following.
             Command::Open => return self.pages.get(self.at).map_or(Step::Continue, |tile| Step::Open(*tile)),
@@ -2350,7 +2386,9 @@ impl Level {
         let has = source.settings();
         // A place it can't be asked by, as a name is asked, is none.
         let contents = source.contents().filter(|place| !list && !place.name.is_empty() && place.name.len() <= MAX_NAME);
-        let mut nav = Nav { list, nested, hint: !(list && nested), names, settings, has, picked, contents, ..Nav::new(pages, source.pages(), zoom) };
+        let asks = source.consent().is_some() || items.iter().any(|item| asking(item).is_some());
+        let mut nav =
+            Nav { list, nested, hint: !(list && nested), names, settings, has, picked, contents, asks, ..Nav::new(pages, source.pages(), zoom) };
         nav.notice = nav.offer();
         if nav.reflows() && nav.zoom == Zoom::Width {
             nav.zoom_to(Some(Zoom::PerRow(1)), "");
@@ -4143,6 +4181,82 @@ impl Pager<'_> {
                 self.level.nav.message = Some(RELOADING.into());
             }
         }
+    }
+
+    /// `A`: what the file on screen asks the reader to allow, or the tile `tile`'s, or else what a
+    /// document's pictures were refused for ([`Opener::refused`]), allowed, and kept for the
+    /// autosave file; then the file opened again, or the list's tiles that ask made again. The
+    /// status line says what was allowed, and that it holds for this run only where nothing is saved.
+    fn allow(&mut self, tile: Option<usize>, opener: &Opener<'_, '_>) {
+        let own = match tile {
+            Some(at) => self.level.items.get(at).and_then(asking),
+            None if !self.level.nav.list => self.level.source.consent(),
+            None => None,
+        };
+        let Some(consent) = own.or_else(|| opener.refused().into_iter().next()) else {
+            self.level.nav.message = Some(NOTHING_TO_ALLOW.into());
+            return;
+        };
+        (consent.allow)();
+        let mut allowed = self.settings.allowed.borrow_mut();
+        if !allowed.iter().any(|(option, value)| *option == consent.option && *value == consent.value) {
+            allowed.push((consent.option, consent.value.clone()));
+        }
+        drop(allowed);
+        let name = printable(&consent.name);
+        self.level.nav.message = Some(match self.settings.saves.get() {
+            true => format!("{name} allowed"),
+            false => format!("{name} allowed for this run only"),
+        });
+        match self.level.nav.list {
+            true => self.asked_again(opener),
+            false => self.reopen(opener),
+        }
+    }
+
+    /// A list on screen whose tiles ask for what is now allowed made again, those tiles opened anew
+    /// and the others kept, as `r` makes it ([`Pager::relist_from_disk`]).
+    fn asked_again(&mut self, opener: &Opener<'_, '_>) {
+        let given = |item: &Item| asking(item).is_some_and(|consent| (consent.given)());
+        if !self.level.nav.list || self.reading.is_some() || !self.level.items.iter().any(given) {
+            return;
+        }
+        let Some(recipe) = self.level.recipe.clone() else { return };
+        let mut old = super::old(&self.level.items);
+        old.retain(|_, item| asking(item).is_none());
+        let making = opener.make(recipe, old);
+        self.reading = Some(Reading { name: self.level.name.clone(), making, since: Instant::now(), relist: Some(self.level.id) });
+    }
+
+    /// The file on screen opened again, changed on disk or not, as `r` opens one that changed; one
+    /// with no file on disk of its own is not, and the status line says to open it again.
+    fn reopen(&mut self, opener: &Opener<'_, '_>) {
+        if self.reloading.is_some() || self.reading.is_some() {
+            return;
+        }
+        let Some((_, path, stamp)) = self.on_disk_now() else {
+            let said = self.level.nav.message.take().unwrap_or_default();
+            self.level.nav.message = Some(format!("{said}: open the file again to see it"));
+            return;
+        };
+        let Some(path) = path.to_str().map(str::to_owned) else { return };
+        let job = opener.reload(path, self.room_for());
+        self.reloading = Some((self.level.id, self.openers.run(job), stamp));
+    }
+
+    /// What a document's pictures were refused for since the last look, said once each on the
+    /// status line with the key that allows it. Whether the screen changed.
+    fn refused_on(&mut self, opener: &Opener<'_, '_>) -> bool {
+        let refused = opener.refused();
+        let mut said = self.settings.refused.borrow_mut();
+        let Some(consent) = refused.iter().find(|consent| !said.contains(&consent.name)) else { return false };
+        said.push(consent.name.clone());
+        drop(said);
+        self.level.nav.asks = true;
+        let key = self.level.nav.keymap().first(Command::Allow);
+        let allows = if key.is_empty() { String::new() } else { format!(": {key} allows it") };
+        self.level.nav.message = Some(format!("{} shown as code{allows}", printable(&consent.name)));
+        true
     }
 
     /// `r` in a list: the list made again from its recipe ([`Opener::make`]) if a directory it was

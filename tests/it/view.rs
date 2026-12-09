@@ -469,7 +469,9 @@ fn generate_config_writes_the_template_once_and_print_config_prints_it() {
     assert!(!written.contains("password") && !written.contains("pages ="), "{written}");
     // The two lines of the autosave file, commented out with their defaults, last of the options,
     // with what each does above it.
+    // The tables of examples that backends declare come after them, commented out.
     let options = written.split(&format!("\n{rule}\n## Keys\n")).next().unwrap();
+    let options = options.split("\n# [").next().unwrap();
     assert!(options.ends_with("# autosave-to = \"config-autosave.toml\"\n\n## The files that clv reads here, as if their lines were written here: the file\n## that clv saves to, by default. An option above this line gives way to them.\n## To keep an option of yours whatever is saved, write it below this line.\n## Takes an array of paths, from the directory of this file.\n# import = [\"config-autosave.toml\"]\n"), "{options}");
     assert!(options.contains("\n## autosave-to = false saves nothing.\n"), "{options}");
     // clv reads it, and it sets nothing.
@@ -968,11 +970,18 @@ fn help_and_version() {
     assert!(!help.contains("--zoom"), "the old name is not shown: {help}");
     assert!(help.contains("\n  -r, --recurse "), "{help}");
     // A backend that takes options of its own lists them under a heading of its own, what it
-    // shows: the PDF one, and the documents', the spreadsheets', Mermaid's, the books' and Org's when
-    // they are built.
+    // shows: the PDF one, and the documents', the spreadsheets', Mermaid's, the books', Org's and
+    // the converters' when they are built.
     let heading = |(line, next): &(&str, &str)| line.starts_with("   for ") && line.ends_with(':') && next.starts_with("     --");
     let headings = help.lines().zip(help.lines().skip(1)).filter(heading).count();
-    let built = [cfg!(feature = "word"), cfg!(feature = "sheet"), cfg!(feature = "mermaid"), cfg!(feature = "epub"), cfg!(feature = "org")];
+    let built = [
+        cfg!(feature = "word"),
+        cfg!(feature = "sheet"),
+        cfg!(feature = "mermaid"),
+        cfg!(feature = "epub"),
+        cfg!(feature = "org"),
+        cfg!(feature = "convert"),
+    ];
     assert_eq!(headings, 1 + built.iter().filter(|built| **built).count(), "{help}");
     assert!(help.contains("\n\n   for PDFs:\n     --password PW ") && !help.contains("no options"), "{help}");
     // A setting's option is its backends': `--theme` the documents' and Mermaid's, which share the
@@ -1223,6 +1232,8 @@ fn a_directory_with_nothing_to_show_says_so() {
 
 fn shows() -> String {
     let backends = [
+        // The converters show formats where a program of theirs is found.
+        ("converted formats", cfg!(feature = "convert") && crate::bin::presets_found()),
         ("SVG drawings", cfg!(feature = "svg")),
         ("Mermaid diagrams", cfg!(feature = "mermaid")),
         ("tar archives and compressed files", cfg!(feature = "tar")),

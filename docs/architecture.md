@@ -69,6 +69,7 @@ the per-backend tests (`tests/it/pdfcraft.rs`, `resvg.rs`, `tar.rs`, `wordcraft.
 | `src/source/<backend>.rs` | One backend each ([Backends](#backends)) |
 | `src/source/svg/html.rs` | An SVG's HTML labels, laid out, recorded and painted by Blitz for `svg.rs`, in a worker process: the one file that names Blitz, both sides of that worker |
 | `src/source/worker.rs` | A worker process of clv's own for any backend (`clv --worker <name>`): frames over its pipes, one request at a time under a deadline, its CPU time and its heap capped by itself (`Worker::takes`, `Worker::heap`), killed past them, or from another thread while its answer is awaited (`Kill`); a payload its own or shared (`Link::request_shared`, a file's bytes written from where the viewer holds them); at most six alive, of every kind ([ADR-0026](adr/0026-an-svgs-html-labels-in-a-worker-process-capped-on-cpu-time-and-heap.md), [ADR-0027](adr/0027-a-pdfs-text-read-in-a-worker-process-for-its-heap-cap.md)) |
+| `src/source/convert.rs` | The converters' backend: a format shown through a program of the reader's, named in the config or shipped as a preset; the program run capped through `clv --run-capped`, and its output handed to the other backends ([Converters](#converters-convertrs)) |
 | `src/source/threads.rs` | Render threads for a backend with nothing better |
 | `src/source/texts.rs` | The queue a backend's `Texts` keeps: a thread that answers what is wanted of its text with the backend's `Answer`, the answers held for the viewer while still listed ([Searching a file's text](#searching-a-files-text-searchrs-pagerrs)) |
 | `src/source/picture.rs` | The pictures a document refers to, and the fenced blocks it shows as pictures, drawn by the backends that show them |
@@ -184,6 +185,17 @@ no config.
   and the place. It checks only that each value is a string. `Keymaps::bound` knows the keys and
   the commands ([Commands and keymaps](#commands-and-keymaps-commandsrs-pagerrs)), and its
   refusals come back with their line.
+- **A backend's table.** `Catalog::declare_table` lists each table that a backend reads
+  (`Backend::table`), with its template. `parse` reads `[<name>.…]` for each into `Config::tables`
+  through `config::neutral`, which keeps each value's line and goes at most `MAX_DEPTH`, 8, levels
+  down. `Config::part` refuses such a table in an imported file, and the autosave file leaves it
+  out with a warning, so a converter comes from the reader's own config alone. `view::configure`
+  hands each table to its backend, and `print_help` does too, warning rather than failing when
+  the config is wrong.
+- **Names.** An option of `Shape::Names` (`allow-converters`) is `a,b` on the command line and an
+  array of strings in a config. `given` joins the array with commas, and `args::names` reads
+  either: words of letters, digits, `-` and `_`, in lower case, each once. `value_written` writes
+  them back as an array.
 - **An error** is a `Wrong`: the line and why. `Config::read` puts the file before it, written
   from the reader's home (`~/.config/clv/config.toml:3: …`). The message goes out through
   `printable` like every other, in `view::run`.
@@ -200,6 +212,9 @@ no config.
   groups that `?` lists them in (`commands::groups`), each under what its line says, and for
   each command every key bound to it without a number (`Keymap::all`, the keys that `?` doesn't
   list too). `ctrl-c` and the bindings with a number are left out, and two lines of help say so.
+- Each table that a backend declares, after the options and before the keys
+  (`config::table_written`): as the config has it, or else the backend's template, commented out
+  (`# [convert.Graphviz]`).
 
 With an `import` line, the options are in two groups (`config::option_written` says which): below
 the line what the command line typed (`Parsed::by_config`) and what the config sets below it, above
@@ -362,6 +377,13 @@ and otherwise a `Texts`, which keeps the pool's contract for another kind of wor
 reader to follow: `Source::links`, `None` by default, otherwise a `Links`, under the same contract
 ([Following a file's links](#following-a-files-links-hintsrs-linkrs-pagerrs)).
 
+A source may ask the reader to allow something before it shows the file: `Source::consent`, `None`
+by default, otherwise a `Consent`. It holds the name to show, the option and the value that keep
+the choice, and two closures: `allow`, which allows it in the backend, and `given`, which says
+whether it is allowed now. The viewer names nothing that it allows: the `allow-converter` command
+calls `allow`, puts the option's value in the autosave file, and opens the file again
+([Converters](#converters-convertrs)).
+
 ## Backends
 
 A `Backend` opens sources. `source::BACKENDS` lists this build's, and a file goes to the one that
@@ -373,7 +395,7 @@ file, stored, or a drawing's text holds as well. The first backend sure of a fil
 when none is, the first that opens it loosely, one whose formats go by the file's name before the
 rest ([ADR-0039](adr/0039-a-backend-sure-of-a-file-wins-over-one-that-finds-a-mark-in-it.md)).
 The spreadsheet, epub, Org and Mermaid backends ask the same of the others for the PDF, HTML or
-SVG they make. Those bytes are read once and handed on with the rest of the file (`Input`), so a pipe
+SVG they make, and the converters' backend for whatever its program writes. Those bytes are read once and handed on with the rest of the file (`Input`), so a pipe
 opens as well as a file. A backend opens a file to pages (`Opened::Pages`) or, for an archive, to
 the files it holds (`Opened::Files`, a `Container`).
 
@@ -381,17 +403,18 @@ All are on by default, and asked in this order, which settles only claims as sur
 
 | Asked | File | Feature | How it tells its files | Why asked there |
 |---|---|---|---|---|
-| 1 | `svg.rs` (`svg/html.rs`: its HTML labels, with `svg-html`) | `svg` (`svg-html`) | XML whose root element is `<svg>`, after whatever may come first (a declaration, comments, a doctype), and svgz, gzipped, by what it unpacks to; a file whose first 1024 bytes end before its root element, by its name | Before tar, which would take an svgz, gzipped, as the file it unpacks to |
-| 2 | `mermaid.rs` | `mermaid`, which brings `svg` | Its name alone: `.mermaid` and text; `.mmd` and text whose first line past a BOM, blank lines, `%%` comments and front matter, within the first 1024 bytes, starts with a kind of diagram merman draws (the first word of each label in `merman::diagram_header_facts()`, in its case, followed by a space, a `-` or the line's end), or is an `%%{init` directive, since MultiMarkdown is `.mmd` too | |
-| 3 | `tar.rs` | `tar` | A POSIX or GNU header first (`ustar`, its checksum right); gzip, bzip2 and xz by their signature: a compressed tar as an archive, anything else as the file it unpacks to | After SVG, for an svgz |
-| 4 | `deckcraft.rs` | `slides` | A pptx and its kin, a zip, by a file in `ppt/` among those its first 1024 bytes hold, or by a PowerPoint name, unless the zip's first file is `mimetype` or a file among those its first 1024 bytes hold is in `word/` or `xl/`; a PowerPoint 97-2003 presentation, a compound file, by such a name only; a compound file with a pptx's name, to say that it is protected or not a presentation | Before the Word and spreadsheet backends, which take a zip by a name of theirs, so a pptx named `.docx` is still a presentation; before zip, since a pptx is a zip |
-| 5 | `wordcraft.rs` | `word` | An RTF by its first bytes (`{\rtf`); an odt, a zip, by its first file (`mimetype`, saying OpenDocument text); a docx, a zip, by a file in `word/` among those its first 1024 bytes hold, or by a Word name; a Word 97-2003 document, a compound file, by such a name only; HTML by how it starts (a doctype or an `html` element), or by its name and that it is text; Markdown by its name only, and that it is text | Before zip, since a docx and an odt are zips |
-| 6 | `org.rs` | `org`, which brings `word` | Its name, `.org` or `.org_archive` in any case, and text (no NUL, few controls; UTF-16 by its BOM); or text whose first line, or second after a `#!` line, holds an Emacs mode line naming Org (`-*- org -*-`, `mode: org` among its variables), whatever its name | After the documents' backend, which so names its formats before Org's where the viewer names those that have a setting: a `.md` whose first line says Org is Markdown |
-| 7 | `gridcraft.rs` | `sheet`, which brings `pdf` | An ods, a zip, by its first file (`mimetype`, saying OpenDocument spreadsheet); an Excel workbook, a zip, by a file in `xl/` among those its first 1024 bytes hold, or by an Excel name; an Excel 97-2003 workbook, a compound file, by such a name only; values separated by commas or tabs by their name only, and text | Before zip, since an xlsx is a zip |
-| 8 | `epub.rs` | `epub`, which brings `word` | A zip whose first file is `mimetype`, stored, saying `application/epub+zip`, whatever its name; a zip named `.epub` whose first file isn't a stored `mimetype` | Before zip, since an epub is a zip; after the Word and spreadsheet backends, which take the zips that say they are theirs |
-| 9 | `pdfcraft.rs` | `pdf` | `%PDF-` first; loosely, `%PDF-` further in its first 1024 bytes, where ISO 32000-2 lets readers allow bytes before the header | Anywhere: a header further in loses to any backend sure of the file |
-| 10 | `image.rs` | `image` | Their signatures; TGA, which has none, by its name | |
-| 11 | `zip.rs` | `zip` | Its signature (`PK`), whatever its name | Last, for the zips the presentation, Word, spreadsheet and epub backends don't take |
+| 1 | `convert.rs` | `convert` | A converter's extensions, in any case, and its `starts-with` too where it has one: from the reader's config, and the presets whose programs are on `PATH` | First, so the reader's converter wins over a backend for the same extension |
+| 2 | `svg.rs` (`svg/html.rs`: its HTML labels, with `svg-html`) | `svg` (`svg-html`) | XML whose root element is `<svg>`, after whatever may come first (a declaration, comments, a doctype), and svgz, gzipped, by what it unpacks to; a file whose first 1024 bytes end before its root element, by its name | Before tar, which would take an svgz, gzipped, as the file it unpacks to |
+| 3 | `mermaid.rs` | `mermaid`, which brings `svg` | Its name alone: `.mermaid` and text; `.mmd` and text whose first line past a BOM, blank lines, `%%` comments and front matter, within the first 1024 bytes, starts with a kind of diagram merman draws (the first word of each label in `merman::diagram_header_facts()`, in its case, followed by a space, a `-` or the line's end), or is an `%%{init` directive, since MultiMarkdown is `.mmd` too | |
+| 4 | `tar.rs` | `tar` | A POSIX or GNU header first (`ustar`, its checksum right); gzip, bzip2 and xz by their signature: a compressed tar as an archive, anything else as the file it unpacks to | After SVG, for an svgz |
+| 5 | `deckcraft.rs` | `slides` | A pptx and its kin, a zip, by a file in `ppt/` among those its first 1024 bytes hold, or by a PowerPoint name, unless the zip's first file is `mimetype` or a file among those its first 1024 bytes hold is in `word/` or `xl/`; a PowerPoint 97-2003 presentation, a compound file, by such a name only; a compound file with a pptx's name, to say that it is protected or not a presentation | Before the Word and spreadsheet backends, which take a zip by a name of theirs, so a pptx named `.docx` is still a presentation; before zip, since a pptx is a zip |
+| 6 | `wordcraft.rs` | `word` | An RTF by its first bytes (`{\rtf`); an odt, a zip, by its first file (`mimetype`, saying OpenDocument text); a docx, a zip, by a file in `word/` among those its first 1024 bytes hold, or by a Word name; a Word 97-2003 document, a compound file, by such a name only; HTML by how it starts (a doctype or an `html` element), or by its name and that it is text; Markdown by its name only, and that it is text | Before zip, since a docx and an odt are zips |
+| 7 | `org.rs` | `org`, which brings `word` | Its name, `.org` or `.org_archive` in any case, and text (no NUL, few controls; UTF-16 by its BOM); or text whose first line, or second after a `#!` line, holds an Emacs mode line naming Org (`-*- org -*-`, `mode: org` among its variables), whatever its name | After the documents' backend, which so names its formats before Org's where the viewer names those that have a setting: a `.md` whose first line says Org is Markdown |
+| 8 | `gridcraft.rs` | `sheet`, which brings `pdf` | An ods, a zip, by its first file (`mimetype`, saying OpenDocument spreadsheet); an Excel workbook, a zip, by a file in `xl/` among those its first 1024 bytes hold, or by an Excel name; an Excel 97-2003 workbook, a compound file, by such a name only; values separated by commas or tabs by their name only, and text | Before zip, since an xlsx is a zip |
+| 9 | `epub.rs` | `epub`, which brings `word` | A zip whose first file is `mimetype`, stored, saying `application/epub+zip`, whatever its name; a zip named `.epub` whose first file isn't a stored `mimetype` | Before zip, since an epub is a zip; after the Word and spreadsheet backends, which take the zips that say they are theirs |
+| 10 | `pdfcraft.rs` | `pdf` | `%PDF-` first; loosely, `%PDF-` further in its first 1024 bytes, where ISO 32000-2 lets readers allow bytes before the header | Anywhere: a header further in loses to any backend sure of the file |
+| 11 | `image.rs` | `image` | Their signatures; TGA, which has none, by its name | |
+| 12 | `zip.rs` | `zip` | Its signature (`PK`), whatever its name | Last, for the zips the presentation, Word, spreadsheet and epub backends don't take |
 
 `source/head.rs` reads what a zip's first files say, for the Word, spreadsheet and epub backends.
 
@@ -405,6 +428,15 @@ and reads its own options from it, so an option that belongs to one kind of file
 `Backend::open_at`, which adds the `Room` the file is shown in ([The room a document is laid out
 for](#the-room-a-document-is-laid-out-for)): a default method calling `open`, which only the
 documents' backend overrides, for the files that have no page of their own.
+
+A backend may read a table of the config too: `Backend::table` names it (`convert`, for
+`[convert.<Name>]`). The viewer reads the table and hands it to `Backend::configure` as a
+`source::Table` of `Item`s (a key, its line, its `Data`), never as the `toml` crate's types,
+together with the parsed options. `configure` runs once, before any file opens, and its error
+comes back with the line. `Backend::template` gives the table that `--generate-config` writes
+commented out, `Backend::notes` the lines that `--help` writes last under what the backend shows,
+and `Backend::refused` the consents that the backend refused without a page to ask on (a
+document's block): the pager asks for them after each draw.
 
 A backend declares its settings the same way (`Backend::settings`), what the reader may change while
 its files are shown, and its formats say which of them have each: [Settings](#settings).
@@ -975,6 +1007,61 @@ through its command) and that a key means one setting
   compressed alone is opened as what it unpacks to, with nothing beside it; read to a bound, its
   decoder stops a byte past it (`unpack_within`).
 
+### Converters (`convert.rs`)
+
+The converters' backend shows a format through a program of the reader's
+([ADR-0049](adr/0049-converters-run-the-readers-programs-and-presets-ask-first.md)). It reads
+`[convert.<Name>]` in `configure` (`read`, `converter`) into `Converter`s, at most
+`MAX_CONVERTERS`, 64, and adds each preset (`presets`) whose program is on `PATH` and whose name no
+table of the reader's has, in any case. They are kept in `CONVERTERS`, a `OnceLock`, set once. A
+command is a list of arguments, each cut into `Piece`s at its placeholders (`pieces`), and
+`filled` puts the paths in.
+
+- **The run.** `run` takes a slot first (`SLOTS`: at most `MAX_RUNNING`, 4, at once, the others
+  waiting on a `Condvar`). `started` runs `clv --run-capped <program> <args>`, and that process
+  (`run_capped`, from `main`) calls rustix's `setsid` and then `exec`s the program through
+  `CommandExt::exec`. So the program leads a session and a process group, with no controlling
+  terminal. `pre_exec` would need `unsafe`, which the crate forbids. clv doesn't start the
+  trampoline with `process_group(0)`, since `setsid` refuses a group's leader: until the
+  trampoline's `setsid` is done, a kill reaches its process alone, and `Group` kills the group
+  and the process both.
+- **Its limits.** `waited` reads stdout on a thread (`read_stdout`, at most `MAX_OUTPUT`, 128 MiB,
+  and one byte more to tell), stderr on another (`read_stderr`, the first `MAX_STDERR`, 1 KiB,
+  kept and the rest read), and waits for the exit until the converter's `time`. At the time, or
+  past the output, it kills the whole group (`Group`, `kill_process_group`) and reaps the child.
+  `first_lines` makes stderr printable for the message. There is no CPU or heap limit:
+  `RLIMIT_CPU` counts every thread, and a JVM would reach it before its time.
+- **The input.** `made` reads what to convert: the file's own path where it has one
+  (`Of::Disk`, with its `Stamp`), otherwise its bytes, at most `MAX_INPUT`, 128 MiB (`Of::Bytes`).
+  Without `{in}` the bytes go to stdin from a thread (`Feed`). With `{in}` and no path, `ran`
+  writes them to a file named with the file's extension in a `Private` directory, removed once
+  the command exits.
+- **The cache.** `CACHE` keeps each output, or its failure, by the converter and the input
+  (`Key`: the converter's place, and the path and its `Stamp`, or the bytes' hash and the bytes),
+  at most `MAX_CACHED`, 1,024, and `MAX_CACHED_BYTES`, 256 MiB, the oldest let go of first. A
+  conversion under way is listed in `running`: another thread that wants it waits for it, and
+  `Running`'s drop takes it off, so a panic can't leave it there. A relayout and a tile wanted
+  again find the output here; `r` and auto-reload give a new `Stamp` once the file changed.
+- **The output.** `shown` hands it on with `Input::held` to `opener` over the other backends, as
+  the spreadsheet backend hands its PDF on, so a converter's output never goes to a converter. It
+  is named `<path> (converted)`, which ends in no extension, so no backend takes it by the input's
+  name. Under the name `table.csv`, the spreadsheet backend took a `.csv` converter's HTML, and
+  handed its PDF on under that name to the converter, again and again until the stack ran out.
+- **Consent.** A preset runs only once its key is in `ALLOWED`, which `configure` fills from
+  `--allow-converters` and `Consent::allow` adds to. Before that, `asked` gives a file or a tile
+  one page: `page` writes its lines as an SVG, opened through `opener` as `<path> (asks)`, and
+  `Asking` wraps that source with its `consent`. A picture or a block (`Open::Whole`) can't show a
+  page, so `asked` records the key in `REFUSED` and fails it, and `Backend::refused` gives the
+  consent to the pager, which says its key once (`Pager::refused_on`). `allow-converter`
+  (`Pager::allow`) calls the consent's `allow`, keeps the value for the autosave file
+  (`Settings::allowed`), and opens the file again; in a list, `asked_again` makes the list
+  again, with the tiles that asked left out of the old ones, so that they open anew. Through a
+  pipe, `view` refuses a source that has a consent, and names the option.
+- **What it says.** `notes` gives `--help`'s lines: each converter's program, whether it is
+  found, and whether it is allowed, then the presets whose programs aren't found.
+  `presets_written` is the presets as tables, for `template` and for `presets` alike, so the
+  template and what runs can't disagree.
+
 ### The room a document is laid out for
 
 Markdown and HTML have no page of their own, so the window is their page
@@ -1452,7 +1539,8 @@ listed. Each line comes with whether its keys do nothing on what is shown (`Nav:
 the viewer tells from what the source says of itself, never from a format: a setting the source
 hasn't, or one a document is laid out again for in a list or among pages picked (`Nav::idle`, which
 `Nav::turn` goes by too), `contents` where no place is declared, and `next-file` in a file that no
-list opened (`FILES_LINE`, among `BACK_LINES`). A list gone into shows `BACK_LINES` too, but no key
+list opened. `allow-converter`'s line (`ALLOW_LINE`) is left out unless something asks
+(`Nav::asks`: the source's consent, a tile's, or a block refused) (`FILES_LINE`, among `BACK_LINES`). A list gone into shows `BACK_LINES` too, but no key
 binds `next-file` there, so its line is left out. Those rows are written faint
 (`FAINT`, SGR 2 and 22 around the row): the terminal makes faint of its own colours, so nothing
 is chosen for a light background or a dark one, and the keys are text in every output, text cells

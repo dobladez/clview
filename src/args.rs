@@ -5,7 +5,7 @@
 //! whether a config may set it, and one parser reads a value against it ([`Entry::read`]),
 //! wherever the value came from.
 
-use crate::source::{Numbers, Setting, Value};
+use crate::source::{Numbers, Setting, Table, Value};
 
 /// An option: its `name` (`--per-row`), the `short` one it has too (`-r`), what its value looks like
 /// (`None` for one that takes none) and what it does, as `--help` shows them; the `alias` it is
@@ -39,6 +39,8 @@ pub(crate) enum Shape {
     Pages,
     /// Free text: a password, a path.
     Text,
+    /// Names, each a word: `graphviz,typst` on the command line, an array of strings in a config.
+    Names,
 }
 
 /// Whether a config may set an option.
@@ -151,6 +153,7 @@ impl Entry {
         match (self.spec.shape, takes.split_last()) {
             (Shape::Pages, _) => "pages, as 1,3-5".into(),
             (Shape::Text, _) => "text".into(),
+            (Shape::Names, _) => "names, as a,b".into(),
             (_, Some((last, []))) => last.clone(),
             (_, Some((last, rest))) => format!("{} or {last}", rest.join(", ")),
             (_, None) => "nothing".into(),
@@ -165,6 +168,7 @@ impl Entry {
         match self.spec.shape {
             Shape::Pages => return page_list(given).map(Arg::Pages),
             Shape::Text => return Ok(Arg::Text(given)),
+            Shape::Names => return names(given).map(|_| Arg::Text(given)),
             Shape::Flag | Shape::Value { .. } | Shape::Setting => {}
         }
         if let Some(named) = self.named().into_iter().find(|named| *named == given) {
@@ -179,6 +183,22 @@ impl Entry {
     }
 }
 
+/// The names of `given`, an option's value of [`Shape::Names`] (`graphviz,typst`), in lowercase, each
+/// once; none for an empty value. A name is letters, digits, `-` and `_`.
+pub(crate) fn names(given: &str) -> Result<Vec<String>, String> {
+    let mut names: Vec<String> = Vec::new();
+    for name in given.split(',').map(str::trim).filter(|name| !name.is_empty()) {
+        if !name.chars().all(|c| c.is_alphanumeric() || c == '-' || c == '_') {
+            return Err(format!("expected names, as a,b, got {}", name.chars().take(40).collect::<String>()));
+        }
+        let name = name.to_lowercase();
+        if !names.contains(&name) {
+            names.push(name);
+        }
+    }
+    Ok(names)
+}
+
 /// The value a setting's option takes where the setting goes by the terminal's background.
 pub(crate) const AUTO: &str = "auto";
 
@@ -186,7 +206,7 @@ pub(crate) const AUTO: &str = "auto";
 /// its settings', in the backends' order. `--help`, the command line and a config are all read
 /// against it.
 #[derive(Clone, Debug, Default)]
-pub(crate) struct Catalog(Vec<Entry>, Vec<&'static str>);
+pub(crate) struct Catalog(Vec<Entry>, Vec<(&'static str, Table)>);
 
 impl Catalog {
     /// The viewer's options alone.
@@ -195,15 +215,21 @@ impl Catalog {
     }
 
     /// Adds `table`, the name of a table of the config that a backend reads
-    /// ([`crate::source::Backend::table`]): a config may have it, and it is handed to the backend.
-    pub(crate) fn declare_table(&mut self, table: &'static str) {
-        if !self.1.contains(&table) {
-            self.1.push(table);
+    /// ([`crate::source::Backend::table`]), with its examples for the template: a config may have
+    /// it, and it is handed to the backend.
+    pub(crate) fn declare_table(&mut self, table: &'static str, template: Table) {
+        if !self.1.iter().any(|(name, _)| *name == table) {
+            self.1.push((table, template));
         }
     }
 
     /// The tables of the config that backends read, by name.
-    pub(crate) fn tables(&self) -> &[&'static str] {
+    pub(crate) fn tables(&self) -> impl Iterator<Item = &'static str> + '_ {
+        self.1.iter().map(|(name, _)| *name)
+    }
+
+    /// The tables of the config that backends read, each with its examples for the template.
+    pub(crate) fn templates(&self) -> &[(&'static str, Table)] {
         &self.1
     }
 
@@ -643,5 +669,20 @@ mod tests {
         let parsed = Parsed::parse(&given, &catalog).unwrap();
         assert_eq!((parsed.value("--per-row"), parsed.aliased()), (Some("2"), &["--per-row"][..]));
         assert_eq!(specs[0].shown(), "--per-row N");
+    }
+
+    /// Names are words, read in lowercase and each once, from `a,b` with spaces or not; an empty
+    /// value is none.
+    #[test]
+    fn names_are_words_read_in_lowercase_each_once() {
+        assert_eq!(names("Graphviz, typst,graphviz"), Ok(vec!["graphviz".to_owned(), "typst".to_owned()]));
+        assert_eq!(names(""), Ok(Vec::new()));
+        assert!(names("a/b").is_err() && names("dot -Tsvg").is_err());
+        let entry = Entry {
+            spec: OptionSpec { name: "--names", short: None, value: None, help: "", alias: None, shape: Shape::Names, config: Settable::Yes },
+            by: By::Viewer,
+        };
+        assert_eq!(entry.read("a,b"), Ok(Arg::Text("a,b")));
+        assert_eq!(entry.read("a b"), Err("expected names, as a,b, got a b".into()));
     }
 }

@@ -59,6 +59,7 @@ clv --password PW secret.pdf
 | `--protocol kitty` | skip the check and send the escape codes anyway, even to a file or a pipe |
 | `--protocol blocks` | [text cells](#text-cells) of half-blocks and colours, even where images would show |
 | `--protocol ascii` | [text cells](#text-cells) of ASCII characters |
+| `--allow-converters graphviz,typst` | the converters that clv ships that may run, by name, in any case ([Converted formats](#converted-formats)). `A` in the pager allows one |
 | `--config FILE` | read this file as the config, not your own ([The config file](#the-config-file)). The file must be there |
 | `--no-config` | read no config. Not with `--config` |
 | `--generate-config` | write a config that sets nothing, each setting commented out, where clv reads one; print its path, whole; and exit ([The config file](#the-config-file)). It takes no file |
@@ -124,6 +125,8 @@ your build of clv, and holds these:
   (`# width = "window"`)
 - the two lines of the settings saved from the pager, last of the options and with their defaults:
   `# autosave-to = "config-autosave.toml"` and `# import = ["config-autosave.toml"]`
+- the converters that clv ships, as tables, commented out (`# [convert.Graphviz]`), after the
+  options: copy one and change it ([Converted formats](#converted-formats))
 - the three tables of the keys, `[keys]`, `[keys.pages]` and `[keys.list]`, with every key that
   a config can write (`# ctrl-v = "screen-down"`), under what its command does
 
@@ -221,7 +224,8 @@ writes it, and `--print-config` says on stderr that the file is not read.
   ([A page the window's size](#a-page-the-windows-size)) sets it for the save too, as the last key
   wins: the next run is not at the width that you saw go. A list's zoom, as `tile-width`, after `+`, `-`,
   `,` or `.` in any list ([Several files](#several-files)). Auto-reload, when you turned it with
-  `R`: `auto-reload = true` or `auto-reload = false`.
+  `R`: `auto-reload = true` or `auto-reload = false`. The converters that you allowed with `A`:
+  `allow-converters`, with the names that the config allows too.
 - **What clv writes.** For each value, clv compares it with what the config gives without the
   autosave file and without the command line. When the two are the same, clv removes the option
   from the file. Otherwise clv writes it. An option that you did not change stays as it was. So
@@ -366,7 +370,7 @@ nothing in a `clv` built without them. A line about a key that only some formats
 the key does and then two of those formats (`D  light on dark, or dark on light (Mermaid, Markdown
 and others)`). The keys that do nothing on what you are looking at are faint there: `D`, `[`, `{`
 and `s` on a PDF, the width's and the margins' keys in a list, `T` on a file with no contents to
-go to. Faint is the terminal's own (SGR 2), made of its colours, so it reads on a light background
+go to. `?` lists `A` only where a page, a tile or a block asks for it. Faint is the terminal's own (SGR 2), made of its colours, so it reads on a light background
 and on a dark one, and in [text cells](#text-cells) too; a terminal without it shows those keys
 as the rest. What a line says goes on over the next row where the window is too narrow for it, so
 that none is cut; in a window too short for that (80 × 24), each line keeps to one row, cut in
@@ -415,6 +419,7 @@ In a file's pages:
 | `T` | to the contents, in a file that has a place for them: a [book](#books). Backspace comes back |
 | `r`, `ctrl-l` | render the pages again; reload the file if it changed on disk ([The status line](#the-status-line)) |
 | `R` | auto-reload on or off: reload the file by itself when it changes on disk |
+| `A` | allow the program that the page asks to run, and show the file; or the program of a block that stayed code ([Converted formats](#converted-formats)) |
 | `c` | copy the page you are on to the clipboard ([Copying a page](#copying-a-page)) |
 | `o` | open the file in the app the desktop opens it with ([Opening in another app](#opening-in-another-app)) |
 | `D` | Markdown, HTML, [books](#books), [Org documents](#org-documents) and Mermaid diagrams light on dark, or dark on light ([Documents](#documents), [Mermaid diagrams](#mermaid-diagrams)); on any other file it says that this format doesn't, and two that do ([The status line](#the-status-line)); with documents or Mermaid diagrams |
@@ -449,6 +454,7 @@ In a list:
 | `,`, `.` | one more tile to a row, or one fewer, down to one; a number, then `,` or `.`, sets that many, and `0.` goes back to `auto` |
 | `r`, `ctrl-l` | render the tiles again; make the list again if it changed on disk ([The status line](#the-status-line)) |
 | `R` | auto-reload on or off: make the list again by itself when it changes on disk |
+| `A` | allow the program that the tile asks to run, and show each tile that asked ([Converted formats](#converted-formats)) |
 | `c` | copy the tile's picture to the clipboard: a file's first page (a folder has none) |
 | `o` | open the tile's file in the app the desktop opens it with, or its folder in the file manager ([Opening in another app](#opening-in-another-app)) |
 | `D` | Markdown, HTML and Mermaid diagrams light on dark, or dark on light; the rest of the list stays as it is |
@@ -1055,6 +1061,7 @@ that only another backend takes is refused, since it would do nothing for the fi
 
 | Files | Known by | Their options |
 |---|---|---|
+| [Converted formats](#converted-formats): yours, and Graphviz, PlantUML and Typst where their programs are found | A converter's `extensions`, in any case, and its `starts-with` too where it has one. Asked before the rest, so a converter wins over them | `--allow-converters NAMES`: the converters that clv ships that may run |
 | [SVG drawings](#svg-drawings), and svgz, gzipped | XML whose root element is `<svg>`, after whatever may come first (a declaration, comments, a doctype), and svgz by what it unpacks to; a `.svg` or `.svgz` name when the first 1024 bytes end before the root element. Other XML is not one | none |
 | [Mermaid diagrams](#mermaid-diagrams) | Their name: `.mermaid`, and that it is text; `.mmd`, and that its first line past blank lines, `%%` comments and front matter, within its first 1024 bytes, names a kind of diagram merman draws (`flowchart`, `graph`, `sequenceDiagram`, `stateDiagram-v2`…) or is an `%%{init: …}%%` directive, since MultiMarkdown names its files `.mmd` too, which clv doesn't open. Not through a pipe, as a diagram has no signature | none |
 | [PowerPoint presentations](#presentations) | A pptx and its kin by what its zip holds (a file in `ppt/` among those its first 1024 bytes hold), or by a PowerPoint name (`.pptx`, `.pptm`, `.ppsx`, `.ppsm`, `.potx`, `.potm`), unless its zip says it is another's (its first file is a `mimetype`, or it holds `word/` or `xl/` files among the first). An empty zip with a PowerPoint name is one too, and deckcraft says why it shows nothing; a PowerPoint 97-2003 presentation by its name only (`.ppt`, `.pps`, `.pot`), since documents and workbooks are compound files too. A compound file named as a pptx is a protected presentation, or none | none |
@@ -1669,6 +1676,121 @@ a slide that takes it past its time. Each says why, and costs nothing else ([Lim
 Why it works this way is in
 [ADR-0047](adr/0047-presentations-drawn-by-deckcraft-in-a-worker-process.md).
 
+### Converted formats
+
+A converter is a program of your machine that turns a format into one that clv shows. clv runs it
+on the file and shows what it writes. The backend that opens that output by its first bytes shows
+it, so the file gets that backend's pages, search, links and tiles. A Typst document that its
+converter writes as a PDF is searched with `/` as a PDF is.
+
+A table `[convert.<Name>]` in [the config file](#the-config-file) is a converter. `<Name>` is the
+format's name, as `--help` lists it. clv reads converters only from your own config: it refuses a
+table in an imported file, and leaves one out of the autosave file.
+
+```toml
+[convert.reStructuredText]
+extensions = ["rst"]
+run = ["pandoc", "--standalone", "--from", "rst", "--to", "html"]
+
+[convert.DjVu]
+extensions = ["djvu", "djv"]
+starts-with = "AT&TFORM"
+run = ["ddjvu", "-format=pdf", "{in}", "{out}"]
+time = 60
+```
+
+| Key | What it says |
+|---|---|
+| `extensions` | Required. The extensions of its files, without the dot, in any case: 64 at most |
+| `starts-with` | The bytes that its files start with. A file must then have the extension and start with them |
+| `run` | Required. The program, then its arguments. clv runs no shell |
+| `fences` | The languages of a document's fenced blocks that it draws (` ```dot `), in any case |
+| `time` | The seconds that the command may take, on the clock, 1 to 3600: 10 by default |
+| `env` | A table of variables that the command gets on top of clv's environment |
+
+A placeholder stands anywhere in an argument of `run`, or in a value of `env`
+(`-Dinclude.path={dir}`). `{{` writes a `{`:
+
+- `{in}`: the file's absolute path.
+- `{dir}`: the directory of `{in}`.
+- `{out}`: a path in a private temporary directory. clv reads the output there after the command
+  exits.
+
+Without `{in}`, clv writes the file to the command's stdin. Otherwise stdin is empty. A file can
+have no path of its own: from a pipe, in an archive, or a fenced block. Then clv writes it to a
+temporary file with its extension, for `{in}`, and deletes it after the command exits. Without
+`{out}`, clv reads the command's stdout.
+
+clv never runs a shell. A command that needs one names `sh` in `run`, with the script in one
+argument and the path after it, as `$1`:
+
+```toml
+run = ["sh", "-c", "gunzip -c \"$1\" | dot -Tsvg", "sh", "{in}"]
+```
+
+Never write `{in}` in the script's text. A file's name can hold a quote or a `;`, and the shell
+would run what follows it.
+
+**How the command runs.** clv runs it in `{dir}`, with clv's environment and the table's `env`. The
+command has a session of its own and no terminal, so it can't read your keys or write on the
+screen. At most four commands run at once, and the others wait. clv converts a file once in a run:
+a relayout, a tile wanted again and a document laid out again run no command. `r` and auto-reload
+run it again once the file changed on disk.
+
+**Which converter.** clv asks the converters before its own backends, so a converter wins over a
+backend for the same extension. A converter's output never goes to another converter. When no
+backend opens the output, clv says so and names the converter.
+
+**When it fails.** A command fails the file when it exits with an error, takes longer than its
+`time`, or writes more than 128 MiB. clv kills the command with every process that it started, and
+says why, with the first lines that the command wrote to stderr:
+
+```
+clv: a.bad: sh failed (exit status 3): broken input
+clv: a.slow: sleep took more than 1 s, and was stopped
+clv: a.gone: its program, no-such-program-x, isn't found
+```
+
+**In a document.** A fenced block in one of a converter's `fences` is drawn as the picture of its
+output, as a ` ```mermaid ` block is ([Documents](#documents)). A picture by path is drawn too:
+`![](graph.dot)`. A block whose command fails stays code. `--fences code` and `s` show the blocks
+as code.
+
+**The converters that clv ships.** Each is active when its program is on `PATH`:
+
+| Name | Extensions | Fences | Command | Time |
+|---|---|---|---|---|
+| Graphviz | `dot`, `gv` | `dot`, `graphviz` | `dot -Tsvg` | 10 s |
+| PlantUML | `puml`, `plantuml`, `pu` | `plantuml`, `puml` | `plantuml -tsvg -pipe`, with `PLANTUML_SECURITY_PROFILE = "ALLOWLIST"` in `env` | 30 s |
+| Typst | `typ` | none | `typst compile --root {dir} --format pdf {in} {out}` | 20 s |
+
+clv runs one only once you allow it, because its program can read more than the file: PlantUML's
+`!include`, and Typst's files under its root. Until you allow it:
+
+- A file shows one page that names the program and says that `A` allows it. A list's tile shows
+  the same page.
+- A fenced block stays code. The status line says once which key allows its converter:
+  `Graphviz shown as code: A allows it`.
+- When clv prints without the pager, into a pipe too, it refuses the file and names the option.
+
+`A` (`allow-converter`) allows the converter that the page or the tile asks for, and shows the file.
+In a list, it shows each tile that asked for that converter. Where no page asks, `A` allows the
+converter of a block that stayed code, one converter each time. The [autosave file](#the-config-file) keeps the choice,
+as `allow-converters`. With `autosave-to = false`, `A` allows it for this run only, and the status
+line says so. `allow-converters = ["graphviz", "typst"]` in the config, or `--allow-converters
+graphviz,typst`, allows them too.
+
+A table of yours with a preset's name, in any case, takes its place and runs without a question.
+`--generate-config` writes the presets as tables, commented out, for you to copy. `clv --help` lists
+each converter last, under `Converted formats`: its program, whether clv found it, and whether you
+allowed it.
+
+PlantUML's preset reads only PlantUML's own library with `!include` (`<C4/C4_Container>`), never a
+file or an address. To include your own files, write a `[convert.PlantUML]` table without that
+`env`. clv has not checked the Typst preset's flags against a real `typst`: tell us if it fails.
+Why converters work this way is in
+[ADR-0049](adr/0049-converters-run-the-readers-programs-and-presets-ask-first.md).
+
 ## Which terminals work
 
 kitty, Ghostty and WezTerm speak the
@@ -1836,6 +1958,12 @@ limit, it does as the last column says. How large a page is drawn is under
 | Mermaid's workers killed in a row | 3 | no diagram is drawn for 60 s: each fails, saying so |
 | The SVG a diagram is drawn to | 24 MiB, merman's own; then an SVG's, above: a diagram near 500 edges with arrowheads (32 nodes each linked to every other) comes to more than an SVG's 128 MiB once its arrowheads are repeated | the diagram fails, with why |
 | Diagrams kept, drawn or failed, while clv runs | 4,096, and 64 MiB of them and their SVG | those used longest ago are let go of, and drawn again if opened again |
+| A converter's command | its `time`, 10 s by default, on the clock; 128 MiB of output. No limit on its CPU time or its memory | the command is killed, with every process that it started, and the file fails, saying why |
+| Converters' commands that run at once | 4 | the others wait |
+| A file that a converter reads whole: from a pipe, in an archive, or a block | 128 MiB | refused |
+| A converter's stderr, in its message | 1 KiB, made printable | the rest is left out |
+| Converted output kept while clv runs | 1,024 files, and 256 MiB | those used longest ago are let go of, and converted again when wanted |
+| The converters in a config | 64; 64 extensions or fences each; 256 arguments of 4 KiB each | the config is refused, with the line |
 | A PDF's pages | 100,000 | refused, saying how many it has; a page tree may name one page over and over, so a file of a few megabytes can have millions, and each costs some 2 KB to open |
 | A Word document, OpenDocument text or RTF | 256 MiB | refused; what else it may cost is bounded by wordcraft's own limits (how much a docx unpacks to, how deep it nests) |
 | An Org file | Markdown's, below, counted before it is parsed: 64 MiB; half a million lines and marks (its punctuation); then the HTML it is written as, as any HTML file's | refused, with which: `as the HTML it is written as, …` for the HTML's |

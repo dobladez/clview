@@ -509,20 +509,23 @@ fn catalog(backends: &[&dyn Backend]) -> Catalog {
     for backend in backends {
         catalog.declare(backend.name(), backend.options(), backend.settings());
         if let Some(table) = backend.table() {
-            catalog.declare_table(table);
+            catalog.declare_table(table, backend.template());
         }
     }
     catalog
 }
 
 /// Each of `backends` that reads a table of the config ([`Backend::table`]) handed that table, as
-/// `config` has it: what is wrong in it is the error, with the file and the line. A backend whose
-/// table the config doesn't have is asked nothing.
-fn configure(backends: &[&dyn Backend], config: &config::Config) -> Result<(), String> {
+/// `config` has it (or none), and `options`: what is wrong in the table is the error, with the file
+/// and the line.
+fn configure(backends: &[&dyn Backend], config: &config::Config, options: &Parsed<'_>) -> Result<(), String> {
     for backend in backends {
         let Some(name) = backend.table() else { continue };
-        let Some((_, table)) = config.tables.iter().find(|(table, _)| *table == name) else { continue };
-        backend.configure(table).map_err(|(line, why)| config.wrong(line, &why))?;
+        let table = config.tables.iter().find(|(table, _)| *table == name).map(|(_, table)| table);
+        backend.configure(table, options).map_err(|(line, why)| match line {
+            0 => why,
+            line => config.wrong(line, &why),
+        })?;
     }
     Ok(())
 }
@@ -766,6 +769,24 @@ fn changes(
     {
         change(AUTO_RELOAD, on == base.has(AUTO_RELOAD), on.to_string());
     }
+    // What `A` allowed, added to what the config allows with the autosave file: removed where that
+    // is what the config allows without it.
+    let full = configured(Parsed::default(), config)?;
+    let mut options: Vec<&'static str> = saved.allowed.iter().map(|(option, _)| *option).collect();
+    options.sort_unstable();
+    options.dedup();
+    for option in options {
+        let Some(entry) = catalog.entry(option).filter(|_| !config.read_after_autosave(&[option])) else { continue };
+        let names = |parsed: &Parsed<'_>| parsed.value(option).and_then(|value| crate::args::names(value).ok()).unwrap_or_default();
+        let (at_base, mut now) = (names(&base), names(&full));
+        for (_, name) in saved.allowed.iter().filter(|(of, _)| *of == option) {
+            if !now.contains(name) {
+                now.push(name.clone());
+            }
+        }
+        let same = now.len() == at_base.len() && now.iter().all(|name| at_base.contains(name));
+        change(option, same, config::value_written(entry, &now.join(",")));
+    }
     Ok(changes)
 }
 
@@ -789,9 +810,13 @@ pub(crate) fn wrong_template(backends: &[&dyn Backend]) -> Vec<String> {
             wrong.push(format!("{table} is not there once"));
         }
     }
+    // The options end where the first table does: a backend's examples, or the keys'.
+    let tabled = |line: &&str| line.starts_with('[') || line.starts_with("# [");
+    let options_end = template.lines().position(|line| tabled(&line)).unwrap_or(usize::MAX);
+    let options: Vec<&str> = template.lines().take(options_end).collect();
     // Each option that a config may set, once, and nothing else of the catalog.
     for entry in catalog.options() {
-        let lines = template.lines().filter(|line| line.starts_with(&format!("# {} = ", entry.spec.key()))).count();
+        let lines = options.iter().filter(|line| line.starts_with(&format!("# {} = ", entry.spec.key()))).count();
         if lines != usize::from(entry.spec.config == Settable::Yes) {
             wrong.push(format!("{} has {lines} lines", entry.spec.key()));
         }
@@ -817,7 +842,12 @@ pub(crate) fn wrong_template(backends: &[&dyn Backend]) -> Vec<String> {
     // And they are the last lines of the options, `autosave-to` first.
     let at = |prefix: &str| template.lines().position(|line| line.starts_with(prefix));
     let keys = template.lines().position(|line| line == "## Keys").unwrap_or(usize::MAX);
-    let last = template.lines().enumerate().filter(|(at, line)| *at < keys && line.starts_with("# ") && line.contains(" = ")).map(|(at, _)| at).max();
+    let last = template
+        .lines()
+        .enumerate()
+        .filter(|(at, line)| *at < keys.min(options_end) && line.starts_with("# ") && line.contains(" = "))
+        .map(|(at, _)| at)
+        .max();
     let (autosave, import) = (at("# autosave-to = "), at("# import = "));
     if !(autosave.is_some() && autosave < import && import == last) {
         wrong.push(format!("the two lines are not the last of the options: {autosave:?} {import:?} {last:?}"));
@@ -971,12 +1001,16 @@ const HELP_WIDTH: usize = 100;
 /// said as a warning, and `--help` prints all the same.
 pub(crate) fn print_help(backends: &[&dyn Backend]) -> Result<(), CliError> {
     let catalog = catalog(backends);
-    let config = config::Config::read(config::Which::Own, &catalog).and_then(|config| configure(backends, &config).map(|()| config));
-    let config = config.unwrap_or_else(|why| {
+    let config = config::Config::read(config::Which::Own, &catalog).unwrap_or_else(|why| {
         note(&format!("warning: {why}"));
         config::Config::default()
     });
     let options = configured(Parsed::default(), &config).unwrap_or_default();
+    if let Err(why) = configure(backends, &config, &options) {
+        note(&format!("warning: {why}"));
+        // The backends still get the options, and what they ship.
+        let _ = configure(backends, &config::Config::default(), &options);
+    }
     let mut stdout = std::io::stdout().lock();
     stdout.write_all(&icon::with_icon(&usage_with(backends, &options))).and_then(|()| stdout.flush()).map_err(CliError::Stdout)
 }
@@ -1143,12 +1177,12 @@ fn view(args: &[String], backends: &'static [&'static dyn Backend]) -> Result<()
     // The config is read before anything is shown, when clv prints too: whatever is wrong with it
     // stops clv here.
     let config = config::Config::read(which(&typed)?, &catalog)?;
-    configure(backends, &config)?;
     // What clv left out of the autosave file: said, and never a reason to stop.
     for warning in &config.warnings {
         note(&format!("warning: {warning}"));
     }
     let options = configured(typed, &config)?;
+    configure(backends, &config, &options)?;
     let keymaps = commands::Keymaps::bound(&settings, &config.keys).map_err(|(line, why)| config.wrong(line, &why))?;
     if options.has(PRINT_CONFIG) {
         return print_config(&options, &config, &catalog, &settings, &keymaps);
@@ -1270,7 +1304,20 @@ fn view(args: &[String], backends: &'static [&'static dyn Backend]) -> Result<()
     if paging {
         let tty = tty.as_ref().ok_or("--pager needs a terminal to read keys from")?;
         let said = said.or_else(|| instead.is_some().then(|| TEXT_INSTEAD_SHORT.to_owned()));
-        let (later, saved) = pager::run(tty, shown, said, &terminal, zoom, first_id, &opener, first, keymaps, options.has(AUTO_RELOAD), next_at_end)?;
+        let (later, saved) = pager::run(
+            tty,
+            shown,
+            said,
+            &terminal,
+            zoom,
+            first_id,
+            &opener,
+            first,
+            keymaps,
+            options.has(AUTO_RELOAD),
+            next_at_end,
+            config.autosave.is_some(),
+        )?;
         // Said once the screen is back: what the directories gone into left out.
         warn(&later, &[]);
         // The pager quit, as the reader asked: what they set in it is saved.
@@ -1285,6 +1332,15 @@ fn view(args: &[String], backends: &'static [&'static dyn Backend]) -> Result<()
     }
     if let Some(why) = instead {
         note(&format!("warning: {why}; {TEXT_INSTEAD}"));
+    }
+    // A file shown as a page that asks the reader to allow something: a key can't answer it here.
+    if let Some(consent) = shown.pages.source.consent().filter(|_| !shown.is_list()) {
+        let option = consent.option.trim_start_matches('-');
+        return Err(format!(
+            "{}: {} runs a program that you haven't allowed: give {} {}, or set {option} in the config",
+            shown.pages.name, consent.name, consent.option, consent.value
+        )
+        .into());
     }
     let size = tty.as_ref().and_then(Tty::size).unwrap_or(FALLBACK_SIZE);
     let names: Option<Vec<String>> = shown.is_list().then(|| shown.items.iter().map(|item| item.name().to_owned()).collect());
@@ -1942,6 +1998,12 @@ impl<'o, 'a> Opener<'o, 'a> {
             Some((_, item)) => Ok(item),
             None => Err(format!("{path}: not a file {} shows", crate::NAME)),
         }
+    }
+
+    /// What the backends' pictures were refused for want of the reader's consent, not yet given
+    /// ([`Backend::refused`]).
+    pub(super) fn refused(&self) -> Vec<crate::source::Consent> {
+        self.backends.iter().flat_map(|backend| backend.refused()).collect()
     }
 
     /// A job that opens the file at `path` again, as a file shown alone is opened, laid out for

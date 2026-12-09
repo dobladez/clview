@@ -8,6 +8,12 @@ works today. A version's section becomes the notes of its
 
 ### Added
 
+- Converters show a format through a program of your machine. A `[convert.<Name>]` table in the
+  config names the program and the extensions, and clv shows what the program writes: an SVG, a
+  PDF, HTML or a picture. A converter's `fences` draw a document's fenced blocks too. clv ships
+  converters for Graphviz, PlantUML and Typst, active where their programs are installed. Each runs
+  once you allow it: `A` on the page that asks, or `--allow-converters graphviz,typst`.
+
 - `L` and `H` in a file opened from a list show the list's next file and its previous one, from
   any page. They pass over folders, and over files that did not open, and say so. Esc goes back to
   the list on the file that you see. The commands are `next-file` and `previous-file`.

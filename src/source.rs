@@ -189,16 +189,43 @@ pub(crate) trait Backend: Sync {
         None
     }
     /// The table of the config that it declares ([`Backend::table`]), as the reader's config has
-    /// it; or the line where something is wrong in it, and what. Asked once, before any file is
-    /// opened; never asked where the config has no such table.
-    fn configure(&self, _table: &Table) -> Result<(), (usize, String)> {
+    /// it (`None` where it has none), with the options that the command line and the config set;
+    /// or the line of the table where something is wrong in it, and what. Asked once, before any
+    /// file is opened, of a backend that declares a table.
+    fn configure(&self, _table: Option<&Table>, _options: &Parsed<'_>) -> Result<(), (usize, String)> {
         Ok(())
+    }
+    /// Examples of its table ([`Backend::table`]), which a config's template writes, commented out.
+    /// None by default.
+    fn template(&self) -> Table {
+        Table::default()
+    }
+    /// What it was refused for want of the reader's consent, not yet given: a picture of a document,
+    /// which can't show a page that asks ([`Consent`]). None by default.
+    fn refused(&self) -> Vec<Consent> {
+        Vec::new()
     }
     /// What `--help` says of it beyond its formats, a line each, with the options `options` that the
     /// config sets. None by default.
     fn notes(&self, _options: &Parsed<'_>) -> Vec<String> {
         Vec::new()
     }
+}
+
+/// What a backend asks the reader to allow before it shows a file: a program of the reader's
+/// machine run on it. The page that asks says the key; the viewer's command allows it
+/// ([`Source::consent`], [`Backend::refused`]), and keeps it in the option `option`, of names
+/// ([`crate::args::Shape::Names`]), by adding `value`.
+#[derive(Clone)]
+pub(crate) struct Consent {
+    /// What is allowed, as the reader is told: `Graphviz`.
+    pub(crate) name: String,
+    pub(crate) option: &'static str,
+    pub(crate) value: String,
+    /// Allows it, for this run.
+    pub(crate) allow: Arc<dyn Fn() + Send + Sync>,
+    /// Whether it is allowed now.
+    pub(crate) given: Arc<dyn Fn() -> bool + Send + Sync>,
 }
 
 /// A table of the config, as the viewer hands it to the backend that declares it
@@ -1142,6 +1169,11 @@ pub(crate) trait Source {
     /// Its text, for the reader to search (`/`): read on threads or in a process of the source's
     /// own from here on, so asked for only when a search starts, and let go of when it ends.
     /// `None` for a source with no text to search (a picture, a drawing), the default.
+    /// What the reader must allow before it shows the file, where it is a page that asks for that
+    /// ([`Consent`]) and not the file. None by default.
+    fn consent(&self) -> Option<Consent> {
+        None
+    }
     fn texts(&self) -> Option<Box<dyn Texts>> {
         None
     }

@@ -239,7 +239,7 @@ One checkbox each: a session's work, and a commit that builds and passes on its 
   file deleted after; a failed block left as code; a document laid out again with no command run (`ps`, or a counter file that the fake
   converter appends to). *Files:* `tests/it/convert.rs`, `tests/it/view_pager.rs`, maybe
   `src/source/picture.rs`. *Verify:* `cargo test -j 2 --test it convert_fence`.
-- [ ] **Presets with consent** — the three presets, `allow-converters`, `Opened::Consent`, its page
+- [x] **Presets with consent** — the three presets, `allow-converters`, `Opened::Consent`, its page
   and tile, `A`, the autosave file, refusal through a pipe, the template; then the manual (a section
   under Which files it shows, the option, `A`, Limits, `sh` used safely), the architecture
   (Backends, the contract), the ADR, `CONTRIBUTING.md`'s feature count and Tests,

@@ -78,6 +78,9 @@ pub(super) enum Command {
     Rerender,
     /// Auto-reload on or off: a file or a list that changes on disk reloaded by itself.
     ToggleAutoReload,
+    /// Allow what the file or the tile asks the reader to allow (a program of this machine run on
+    /// it), and open it again; or what a document's pictures were refused for.
+    Allow,
     /// Clear the search or the filter kept; then back through the links followed; then out of the
     /// file or the folder, where there is somewhere to go back to.
     Back,
@@ -149,6 +152,7 @@ pub(super) const VIEWER: &[Command] = &[
     Command::OpenInApp,
     Command::Rerender,
     Command::ToggleAutoReload,
+    Command::Allow,
     Command::Back,
     Command::Leave,
     Command::NextFile,
@@ -210,6 +214,7 @@ impl Command {
             Self::OpenInApp => "open-in-app",
             Self::Rerender => "rerender",
             Self::ToggleAutoReload => "toggle-auto-reload",
+            Self::Allow => "allow-converter",
             Self::Back => "back",
             Self::Leave => "leave",
             Self::NextFile => "next-file",
@@ -311,6 +316,7 @@ const PAGES: &[(Command, &[Chord])] = &[
     (Command::OpenInApp, &[ch('o')]),
     (Command::Rerender, &[ch('r'), key(Key::Ctrl('l'))]),
     (Command::ToggleAutoReload, &[ch('R')]),
+    (Command::Allow, &[ch('A')]),
     (Command::Back, &[key(Key::Backspace)]),
     (Command::Leave, &[key(Key::Escape)]),
     (Command::NextFile, &[ch('L')]),
@@ -339,6 +345,7 @@ const LIST: &[(Command, &[Chord])] = &[
     (Command::OpenInApp, &[ch('o')]),
     (Command::Rerender, &[ch('r'), key(Key::Ctrl('l'))]),
     (Command::ToggleAutoReload, &[ch('R')]),
+    (Command::Allow, &[ch('A')]),
     (Command::Back, &[key(Key::Backspace)]),
     (Command::Leave, &[key(Key::Escape)]),
     (Command::Quit, &[ch('q'), key(Key::Interrupt)]),
@@ -840,9 +847,13 @@ pub(super) const PAGE_LINES: &[Line] = &[
     line(&[Command::Back], "back to where the last link followed was"),
     line(&[Command::Rerender], "render the pages again, and reload a file changed on disk"),
     line(&[Command::ToggleAutoReload], "auto-reload on or off: reload by itself a file that changes on disk"),
+    ALLOW_LINE,
     line(&[Command::Copy], "copy the page to the clipboard"),
     line(&[Command::OpenInApp], "open the file in the app the desktop opens it with"),
 ];
+
+/// The line of the command that allows a program that a page asks for: listed only where one asks.
+pub(super) const ALLOW_LINE: Line = line(&[Command::Allow], "allow the program that the page asks to run, and show the file");
 
 /// The line of the command that goes to the contents: listed only where what is shown says where
 /// its contents are.
@@ -875,6 +886,7 @@ pub(super) const LIST_LINES: &[Line] = &[
     pair(&PER_ROW, "one more tile to a row, or one fewer; 3{decrease-per-row} sets 3, 0{decrease-per-row} auto").with(3, 1),
     line(&[Command::Rerender], "render again, and list again a directory changed on disk"),
     line(&[Command::ToggleAutoReload], "auto-reload on or off: list again by itself a directory that changes"),
+    ALLOW_LINE,
     line(&[Command::Copy], "copy its picture to the clipboard"),
     line(&[Command::OpenInApp], "open it in the desktop's app: a file in its app, a folder in the file manager"),
 ];
@@ -1272,6 +1284,7 @@ mod tests {
                 "backspace",
                 "r  ctrl-l",
                 "R",
+                "A",
                 "c",
                 "o"
             ]
@@ -1290,6 +1303,7 @@ mod tests {
                 ", .  3.",
                 "r  ctrl-l",
                 "R",
+                "A",
                 "c",
                 "o"
             ]

@@ -453,6 +453,23 @@ CodeQL's default setup scans the Rust and the workflows.
   the viewer checks of them, and answers cut anywhere are unit-tested in
   `src/source/deckcraft.rs`.
 
+- **`tests/it/convert.rs`**: converters through the viewer, with fake commands (`cat` on a
+  drawing, `sh` that fails, a script that asks `ps` and `/dev/tty`): a file shown as what its
+  command writes, a converter of the config winning over a backend, a failure said with its
+  stderr, the command without a terminal, a list's files converted once each, a table in an
+  imported file refused with its line, `--help` and `--print-config` with the converters, and
+  output never opened by the input's name. A ` ```sketch ` block and a picture by path drawn,
+  through a pipe and in a zip, and a block that fails left as code (`convert_fence_…`). A preset,
+  with a fake `dot` on `PATH`, refused through a pipe until `--allow-converters` names it, and in
+  `--help` and the template (`allow_converter_…`). In `tests/it/view_pager.rs`, `r` running a
+  command again once its file changed, a document laid out again running none, and `A`: from a
+  page that asks, kept in the autosave file or for the run alone, on a tile, and on a block that
+  stayed code. The tests run `clv` with `PATH` set to `/bin:/usr/bin` (`bin::SYSTEM_PATH`), so a
+  Graphviz of yours changes nothing. The runner (a placeholder, stdin and `{out}`, `sleep` killed
+  at its time with its group and none left in `ps`, `yes` past its output, a failure's stderr
+  made printable, four at once), the table's mistakes with their lines, the cache (once, never
+  twice at once), the presets and a command's `env` are unit-tested in `src/source/convert.rs`.
+
 - **`tests/docs.rs`**: that every relative link in the docs leads to a file, and its anchor to a
   heading, that the changelog has this version, and that the specs' Index says what their headers
   say (through `examples/spec_list.rs`, which it builds as a module). A binary of its own, so it runs without backends too.

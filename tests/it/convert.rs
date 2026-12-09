@@ -303,3 +303,56 @@ fn convert_fence_a_block_that_fails_is_left_as_its_code() {
     let (shown, _) = pages(&home("convert-fence-failed", ""), &code);
     assert!(failed == shown, "not the code block it would have been");
 }
+
+/// `clv path args…` with the config at `home`, through a pipe, a fake `dot` first on `PATH`.
+fn with_dot(home: &Path, path: &Path, args: &[&str]) -> Output {
+    let fake = crate::view_pager::fake_dot("convert");
+    let env = [("XDG_CONFIG_HOME", home.to_str().unwrap()), ("PATH", fake)];
+    view_with(path, &[&["--protocol", "kitty"], args].concat(), &env)
+}
+
+/// Through a pipe, a Graphviz file is refused until the preset is allowed, and the refusal names
+/// the option: allowed on the command line or in the config, it is shown. A reader's own table of
+/// the preset's name takes its place, and runs without a question.
+#[test]
+fn allow_converter_through_a_pipe_a_preset_is_refused_until_it_is_allowed() {
+    let graph = written("allow-piped", "g.dot", drawing("red"));
+    let said = refused(&with_dot(&home("allow-piped", ""), &graph, &[]));
+    let refusal = "g.dot: Graphviz runs a program that you haven't allowed: give --allow-converters graphviz, or set allow-converters in the config";
+    assert_eq!(said, format!("clv: {refusal}\n"));
+    assert_eq!(colours(&with_dot(&home("allow-piped", ""), &graph, &["--allow-converters", "Graphviz"])), [RED]);
+    assert_eq!(colours(&with_dot(&home("allow-config", "allow-converters = [\"plantuml\", \"graphviz\"]\n"), &graph, &[])), [RED]);
+    let blue = written("allow-piped", "blue.out", drawing("blue"));
+    let own = format!("[convert.graphviz]\nextensions = [\"dot\"]\nrun = [\"cat\", \"{}\"]\n", blue.display());
+    assert_eq!(colours(&with_dot(&home("allow-own", &own), &graph, &[])), [BLUE]);
+    // Without its program on `PATH`, the preset is no converter: the file is no format clv shows.
+    let text = written("allow-piped", "t.dot", "digraph { a -> b }\n");
+    let none =
+        view_with(&text, &["--protocol", "kitty"], &[("XDG_CONFIG_HOME", home("allow-none", "").to_str().unwrap()), ("PATH", "/bin:/usr/bin")]);
+    assert!(refused(&none).contains("t.dot: not a file clv shows"));
+}
+
+/// `--help` says of each preset whether its program is found and whether it is allowed; and the
+/// template has the presets' tables, commented out, and the option.
+#[test]
+fn allow_converter_help_and_the_template_say_the_presets() {
+    let fake = crate::view_pager::fake_dot("convert");
+    let help = |config: &str| {
+        let home = home("allow-help", config);
+        let out = crate::bin::clv().arg("--help").env("XDG_CONFIG_HOME", &home).env("PATH", fake).output().unwrap();
+        assert!(out.status.success(), "{}", text(&out.stderr));
+        text(&out.stdout)
+    };
+    let said = help("");
+    assert!(said.contains("  Graphviz: dot, not allowed yet: A in the pager, or --allow-converters graphviz, allows it\n"), "{said}");
+    assert!(said.contains("  Typst: typst, which isn't found\n"), "{said}");
+    assert!(help("allow-converters = [\"graphviz\"]\n").contains("  Graphviz: dot, allowed\n"));
+    let config = crate::view::tmp("allow-template", "config.toml");
+    let _ = std::fs::remove_file(&config);
+    let out = crate::bin::clv().args(["--generate-config", "--config", config.to_str().unwrap()]).output().unwrap();
+    assert!(out.status.success(), "{}", text(&out.stderr));
+    let template = std::fs::read_to_string(&config).unwrap();
+    for line in ["# allow-converters = []", "# [convert.Graphviz]", "# run = [\"dot\", \"-Tsvg\"]", "# [convert.PlantUML]", "# [convert.Typst]"] {
+        assert!(template.lines().any(|l| l == line), "{line} in:\n{template}");
+    }
+}
