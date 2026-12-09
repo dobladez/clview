@@ -34,6 +34,10 @@ choices needed a decision:
   viewer reads `[convert.<Name>]` and hands it over as `source::Table`, never as the `toml` crate's
   types. The rest of the config stays flat. An imported file and the autosave file hold no table,
   so a converter comes only from the reader's own config.
+- **A file's name and first bytes say which converter.** An extension may have several parts
+  (`1.gz`), and the converter whose extension matches more of the name wins, so a reader can name
+  gzipped man pages apart from gzipped files. `starts-with` is an array, any one of which must
+  start the file.
 - **A page that asks carries its consent.** The converters' backend draws the page as an SVG and
   hands it to the backend that shows drawings. The page's `Source` answers `consent()` with what
   to allow and the option that keeps it. The viewer's `allow-converter` command calls it, so the
@@ -67,6 +71,17 @@ On macOS 26 (arm64), with Homebrew's graphviz 16.1.2 and plantuml 1.2026.10, on
 - **Typst** was not installed, so the preset's flags (`typst compile --root {dir} --format pdf {in}
   {out}`) are unchecked here. `--format pdf` is there because `{out}` has no extension for typst to
   go by. Check them against the version that Homebrew installs before this is relied on.
+- **man pages through mandoc** (`/usr/bin/mandoc` on macOS 26; the owner's count and clv's run on
+  2026-12-08):
+  - Of 3,000 man pages under `/usr/share/man` and Homebrew's, `.\"`, `'\"`, `.TH`, `.Dd` and `.so`
+    start about 98%. One string for `starts-with` couldn't say that, so it is an array.
+  - mandoc unpacks a page only by its `.gz` name: `mandoc -T html ls.1.gz` wrote 42,420 bytes, and
+    `mandoc -T html < ls.1.gz` 6,750 bytes of the compressed bytes as text. So a gzipped page goes
+    by `{in}`, and a file without a path gets a temporary `in.1.gz`, the extension that matched.
+  - A TOML string can't hold gzip's byte `0x8b`, so `starts-with` can't tell a gzipped page. The
+    manual's example has a table for `1.gz` beside the one for `1`, which longest-match lets win
+    over the tar backend and any converter of `gz`.
+  - clv showed `/usr/share/man/man1/ls.1` and a gzipped copy through the two tables, 19 pages each.
 - **CPU time.** `RLIMIT_CPU` counts the CPU time of every thread. A JVM starts many threads, and
   Typst compiles on several, so either would reach a limit set for one thread before its wall-clock
   time.

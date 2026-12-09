@@ -1061,7 +1061,7 @@ that only another backend takes is refused, since it would do nothing for the fi
 
 | Files | Known by | Their options |
 |---|---|---|
-| [Converted formats](#converted-formats): yours, and Graphviz, PlantUML and Typst where their programs are found | A converter's `extensions`, in any case, and its `starts-with` too where it has one. Asked before the rest, so a converter wins over them | `--allow-converters NAMES`: the converters that clv ships that may run |
+| [Converted formats](#converted-formats): yours, and Graphviz, PlantUML and Typst where their programs are found | A converter's `extensions`, in any case, the longest that matches winning, and one of its `starts-with` too where it has them. Asked before the rest, so a converter wins over them | `--allow-converters NAMES`: the converters that clv ships that may run |
 | [SVG drawings](#svg-drawings), and svgz, gzipped | XML whose root element is `<svg>`, after whatever may come first (a declaration, comments, a doctype), and svgz by what it unpacks to; a `.svg` or `.svgz` name when the first 1024 bytes end before the root element. Other XML is not one | none |
 | [Mermaid diagrams](#mermaid-diagrams) | Their name: `.mermaid`, and that it is text; `.mmd`, and that its first line past blank lines, `%%` comments and front matter, within its first 1024 bytes, names a kind of diagram merman draws (`flowchart`, `graph`, `sequenceDiagram`, `stateDiagram-v2`…) or is an `%%{init: …}%%` directive, since MultiMarkdown names its files `.mmd` too, which clv doesn't open. Not through a pipe, as a diagram has no signature | none |
 | [PowerPoint presentations](#presentations) | A pptx and its kin by what its zip holds (a file in `ppt/` among those its first 1024 bytes hold), or by a PowerPoint name (`.pptx`, `.pptm`, `.ppsx`, `.ppsm`, `.potx`, `.potm`), unless its zip says it is another's (its first file is a `mimetype`, or it holds `word/` or `xl/` files among the first). An empty zip with a PowerPoint name is one too, and deckcraft says why it shows nothing; a PowerPoint 97-2003 presentation by its name only (`.ppt`, `.pps`, `.pot`), since documents and workbooks are compound files too. A compound file named as a pptx is a protected presentation, or none | none |
@@ -1690,19 +1690,32 @@ table in an imported file, and leaves one out of the autosave file.
 ```toml
 [convert.reStructuredText]
 extensions = ["rst"]
-run = ["pandoc", "--standalone", "--from", "rst", "--to", "html"]
+run = ["pandoc", "--sandbox", "--standalone", "--from", "rst", "--to", "html"]
 
-[convert.DjVu]
-extensions = ["djvu", "djv"]
-starts-with = "AT&TFORM"
-run = ["ddjvu", "-format=pdf", "{in}", "{out}"]
-time = 60
+[convert.man]
+extensions = ["1", "2", "3", "4", "5", "6", "7", "8", "9"]
+starts-with = [".\\\"", "'\\\"", ".TH", ".Dd", ".so"]
+run = ["mandoc", "-T", "html"]
+
+[convert."man (gzip)"]
+extensions = ["1.gz", "2.gz", "3.gz", "4.gz", "5.gz", "6.gz", "7.gz", "8.gz", "9.gz"]
+run = ["mandoc", "-T", "html", "{in}"]
 ```
+
+`--sandbox` keeps pandoc from reading any file but its input. The man pages need two tables:
+
+- `starts-with` keeps the first table to the files that start as most man pages do, so `notes.1`
+  of another kind is left alone. It can't name a gzipped file's first bytes, because a TOML string
+  can't hold the byte `0x8b`.
+- mandoc unpacks a gzipped page only when its name ends in `.gz`, so the second table gives it the
+  file by `{in}`. Through stdin, mandoc reads the compressed bytes as text.
+- A page that is only a link to another (`.so man1/test.1`) shows an empty page, because mandoc
+  can't follow the link from stdin.
 
 | Key | What it says |
 |---|---|
-| `extensions` | Required. The extensions of its files, without the dot, in any case: 64 at most |
-| `starts-with` | The bytes that its files start with. A file must then have the extension and start with them |
+| `extensions` | Required. The extensions of its files, without the leading dot, in any case: 64 at most. An extension can have more than one part: `1.gz` matches `ls.1.gz` |
+| `starts-with` | The strings that its files start with, an array. A file must then have the extension and start with one of them |
 | `run` | Required. The program, then its arguments. clv runs no shell |
 | `fences` | The languages of a document's fenced blocks that it draws (` ```dot `), in any case |
 | `time` | The seconds that the command may take, on the clock, 1 to 3600: 10 by default |
@@ -1718,7 +1731,8 @@ A placeholder stands anywhere in an argument of `run`, or in a value of `env`
 
 Without `{in}`, clv writes the file to the command's stdin. Otherwise stdin is empty. A file can
 have no path of its own: from a pipe, in an archive, or a fenced block. Then clv writes it to a
-temporary file with its extension, for `{in}`, and deletes it after the command exits. Without
+temporary file for `{in}`, with the whole extension that matched (`in.1.gz`), and deletes it after
+the command exits. Without
 `{out}`, clv reads the command's stdout.
 
 clv never runs a shell. A command that needs one names `sh` in `run`, with the script in one
@@ -1738,7 +1752,10 @@ a relayout, a tile wanted again and a document laid out again run no command. `r
 run it again once the file changed on disk.
 
 **Which converter.** clv asks the converters before its own backends, so a converter wins over a
-backend for the same extension. A converter's output never goes to another converter. When no
+backend for the same extension. A name matches an extension when it ends with a dot and then the
+extension. When two converters match a file, the one whose extension matches more of the name wins:
+`1.gz` before `gz`. Of two that match as much, the first table in the config wins. A converter's
+output never goes to another converter. When no
 backend opens the output, clv says so and names the converter.
 
 **When it fails.** A command fails the file when it exits with an error, takes longer than its

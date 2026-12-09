@@ -138,8 +138,8 @@ surprises, and what a later reader would want.
 - **Typst is unchecked**: typst isn't installed here, so `typst compile --root {dir} --format pdf
   {in} {out}` hasn't run. The manual says so.
 - **The manual's examples.** The `sh` example (`gunzip -c "$1" | dot -Tsvg`) ran, on a file named
-  `it's; x.gzdot`. pandoc and ddjvu aren't installed, so the reStructuredText and DjVu tables are
-  unchecked.
+  `it's; x.gzdot`. pandoc isn't installed, so the reStructuredText table is unchecked. The DjVu
+  table gave way to mandoc's (below).
 - **The tests' `PATH`.** A Homebrew `dot` made the presets active in every test, which changed
   `--help` and a refusal's list. `bin::own_config` now gives `clv` `PATH=/bin:/usr/bin`, as the
   pager's sessions have, and a test that needs `dot` puts a fake one first (`fake_dot`, which runs
@@ -175,3 +175,38 @@ surprises, and what a later reader would want.
   diagram languages, which a backend in Rust still would draw.
 - **Open:** the two manual checks, in kitty and with real programs. The spec stays
   `Implementing` until the owner has seen them.
+
+## The amendment: starts-with as a list, extensions with dots
+
+The owner amended the spec after task 4 (commit `Spec-0022: starts-with as a list, extensions with
+dots`). Its tests were written to task 2's Verify, as the owner asked, and it was built in a commit
+of its own after the Done checklist.
+
+- **The match.** `Converter::converts` gives the extension that matched, not a bool: the longest
+  of the converter's own. `chosen` keeps the longest over all converters, the first table on a tie.
+  `opens` and `converted` both go through it, and a fenced block's name alone (`block.<first>`)
+  through `Converter::named`, the same rule.
+- **Where an extension starts.** A name matches when it ends with a dot and the extension, with
+  at least a character before the dot: `.1.gz` is no `1.gz` file, as `Path::extension` gives
+  none for `.sk`. Case is ASCII's, as before.
+- **The desktop's names.** `Format::names` may hold no dot (`named_every_backends_formats_say_what_their_files_are_named`),
+  so a converter's keep the last part of each extension, once.
+- **The cache's key** holds the extension, since one converter's `2.gz` and `1.gz` give `{in}`
+  different names.
+- **`starts-with` as a string is refused**, with "expected an array": no reader's config has it
+  yet.
+- **mandoc, run here:** `ls.1` and a gzipped copy showed 19 pages each through the two tables.
+  `mandoc -T html` wrote 42,420 bytes by name and 6,750 through stdin, as the owner measured. A
+  page that is only `.so man1/test.1` (`[.1`) shows an empty page through stdin; the manual says
+  so.
+- **Seen failing**, each fix reverted and copied back (`cmp`):
+  - one prefix only (the first): `convert_starts_with_is_a_list_of_which_one_must_match`;
+  - a string taken: the same test;
+  - the first converter winning, not the longest:
+    `convert_the_longest_extension_wins_over_tar_and_a_shorter_one` and the unit test
+    `the_longest_extension_matched_wins`;
+  - extensions without dots: `convert_the_longest_extension_wins_over_tar_and_a_shorter_one`;
+  - `{in}` named by the first extension: `convert_the_file_for_in_keeps_the_extension_that_matched`;
+  - a converter's first matching extension, not its longest: the same test, and the unit test;
+  - a dot at a name's start taken: `the_longest_extension_matched_wins`;
+  - dotted names given to the desktop: `the_longest_extension_matched_wins`.

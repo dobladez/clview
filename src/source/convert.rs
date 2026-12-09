@@ -555,8 +555,8 @@ pub(super) struct Converter {
     name: &'static str,
     /// Its format: its name, its extensions in lowercase, its fences.
     format: Format,
-    /// What its files' first bytes start with, if that is said too.
-    starts_with: Vec<u8>,
+    /// What its files' first bytes may start with, one of them, if that is said too.
+    starts_with: Vec<Vec<u8>>,
     /// The program, then its arguments, each cut into its text and its placeholders.
     run: Vec<Vec<Piece>>,
     /// The program, as messages name it.
@@ -569,9 +569,24 @@ pub(super) struct Converter {
 }
 
 impl Converter {
-    /// Whether it converts the file at `path`, which starts with `head`.
-    fn converts(&self, path: &str, head: &[u8]) -> bool {
-        self.format.named(path) && head.starts_with(&self.starts_with)
+    /// The extension by which it converts the file at `path`, which starts with `head`: the longest
+    /// of those the name ends with, if its first bytes start as it says.
+    fn converts(&self, path: &str, head: &[u8]) -> Option<&'static str> {
+        let starts = self.starts_with.is_empty() || self.starts_with.iter().any(|prefix| head.starts_with(prefix));
+        starts.then(|| self.named(path)).flatten()
+    }
+
+    /// The longest of its extensions that the file name at the end of `path` ends with, after a dot
+    /// and at least a character before it, in any case: `1.gz` in `ls.1.gz`, never in `.1.gz`.
+    fn named(&self, path: &str) -> Option<&'static str> {
+        let name = path.rsplit('/').next().unwrap_or(path);
+        let ends = |extension: &&'static str| {
+            let cut = name.len().checked_sub(extension.len())?;
+            let before = cut.checked_sub(1).filter(|before| *before > 0)?;
+            let dot = name.as_bytes().get(before).is_some_and(|byte| *byte == b'.');
+            (dot && name.get(cut..).is_some_and(|end| end.eq_ignore_ascii_case(extension))).then_some(())
+        };
+        self.format.extensions.iter().filter(|extension| ends(extension).is_some()).max_by_key(|extension| extension.len()).copied()
     }
 
     /// Whether its command takes `piece` anywhere.
@@ -680,7 +695,7 @@ impl Backend for Converters {
     /// A converter's claim is sure: the reader named the format, and the converters are asked first,
     /// so a reader's converter wins over a backend that shows the same extension.
     fn opens(&self, path: &str, head: &[u8]) -> bool {
-        converters().iter().any(|converter| converter.converts(path, head))
+        chosen(converters(), |converter| converter.converts(path, head)).is_some()
     }
 
     /// A document may show what a converter makes as a picture: a fenced block in one of its fences,
@@ -764,21 +779,32 @@ enum Open {
     Tile(Room),
 }
 
-/// `input` converted by the first converter that converts it (a fenced block, by its name alone),
-/// and what that made opened by the backend that opens it by its first bytes, as `how` says.
+/// Of `all`, the converter whose extension `matched` matches more of a file's name, the first of
+/// those that match as much; with its place among them and that extension.
+fn chosen(all: &[Converter], matched: impl Fn(&Converter) -> Option<&'static str>) -> Option<(usize, &Converter, &'static str)> {
+    let mut best: Option<(usize, &Converter, &'static str)> = None;
+    for (at, converter) in all.iter().enumerate() {
+        if let Some(extension) = matched(converter)
+            && best.is_none_or(|(_, _, longest)| extension.len() > longest.len())
+        {
+            best = Some((at, converter, extension));
+        }
+    }
+    best
+}
+
+/// `input` converted by the converter that converts it (a fenced block, by its name alone), and
+/// what that made opened by the backend that opens it by its first bytes, as `how` says.
 fn converted(input: Input, options: &Parsed<'_>, how: Open) -> Result<Opened, String> {
     let all = converters();
-    let (at, converter) = all
-        .iter()
-        .enumerate()
-        .find(|(_, converter)| converter.converts(&input.path, &input.head))
-        .or_else(|| all.iter().enumerate().find(|(_, converter)| converter.format.named(&input.path)))
+    let (at, converter, extension) = chosen(all, |converter| converter.converts(&input.path, &input.head))
+        .or_else(|| chosen(all, |converter| converter.named(&input.path)))
         .ok_or_else(|| format!("{}: no converter converts it", input.path))?;
     let path = input.path.clone();
     if !converter.allowed() {
         return asked(&path, converter, options, how);
     }
-    let made = made(at, converter, input).map_err(|why| format!("{path}: {why}"))?;
+    let made = made(at, converter, extension, input).map_err(|why| format!("{path}: {why}"))?;
     shown(&path, converter, made, options, how)
 }
 
@@ -859,7 +885,7 @@ impl Source for Asking {
 }
 
 /// What `converter`, the `at`th, made of `input`: kept from before, or its command run now.
-fn made(at: usize, converter: &Converter, input: Input) -> Result<Arc<Vec<u8>>, String> {
+fn made(at: usize, converter: &Converter, extension: &'static str, input: Input) -> Result<Arc<Vec<u8>>, String> {
     let of = match input.on_disk() {
         Ok(real) => match Stamp::of(&real) {
             Some(stamp) => Of::Disk(real, stamp),
@@ -870,11 +896,12 @@ fn made(at: usize, converter: &Converter, input: Input) -> Result<Arc<Vec<u8>>, 
             None => return Err(format!("it is more than {} MiB to convert", MAX_INPUT >> 20)),
         },
     };
-    CACHE.made(Key { converter: at, of: of.clone() }, || ran(converter, &of))
+    CACHE.made(Key { converter: at, extension, of: of.clone() }, || ran(converter, extension, &of))
 }
 
-/// What `converter`'s command makes of the file `of`, or why nothing, for the reader.
-fn ran(converter: &Converter, of: &Of) -> Result<Arc<Vec<u8>>, String> {
+/// What `converter`'s command makes of the file `of`, which it converts by `extension`, or why
+/// nothing, for the reader.
+fn ran(converter: &Converter, extension: &str, of: &Of) -> Result<Arc<Vec<u8>>, String> {
     let private = Private::new().map_err(|e| format!("no temporary directory for {} ({e})", converter.program))?;
     let out = private.path().join("out");
     let (input, dir, stdin) = match of {
@@ -888,7 +915,6 @@ fn ran(converter: &Converter, of: &Of) -> Result<Arc<Vec<u8>>, String> {
         }
         Of::Bytes(_, bytes) => match converter.takes(&Piece::In) {
             true => {
-                let extension = converter.format.extensions.first().copied().unwrap_or("in");
                 let file = private.path().join(format!("in.{extension}"));
                 std::fs::write(&file, bytes.as_slice()).map_err(|e| format!("it can't be written for {} ({e})", converter.program))?;
                 (file, private.path().to_path_buf(), Feed::Null)
@@ -970,12 +996,9 @@ fn converter(name: &str, keys: &Table) -> Result<Converter, (Option<usize>, Stri
     for item in &keys.0 {
         let wrong = |why: String| (Some(item.line), format!("{}: {why}", item.key));
         match item.key.as_str() {
-            EXTENSIONS => extensions = Some(names(&item.value, "an extension", true).map_err(wrong)?),
-            FENCES => fences = names(&item.value, "a fence's language", false).map_err(wrong)?,
-            STARTS_WITH => match &item.value {
-                Data::Text(text) if !text.is_empty() && text.len() <= HEAD as usize => starts_with = text.as_bytes().to_vec(),
-                other => return Err(wrong(format!("expected a string of 1 to {HEAD} bytes, got {}", other.got()))),
-            },
+            EXTENSIONS => extensions = Some(names(&item.value, "an extension", true, true).map_err(wrong)?),
+            FENCES => fences = names(&item.value, "a fence's language", false, false).map_err(wrong)?,
+            STARTS_WITH => starts_with = prefixes(&item.value).map_err(wrong)?,
             RUN => run = Some(command(&item.value).map_err(wrong)?),
             TIME => match &item.value {
                 Data::Integer(seconds @ 1..=MAX_TIME) => time = Duration::from_secs(seconds.unsigned_abs()),
@@ -991,15 +1014,27 @@ fn converter(name: &str, keys: &Table) -> Result<Converter, (Option<usize>, Stri
         Some([Piece::Text(program)]) => leaked(program),
         _ => return Err((None, format!("{RUN}: its first is the program, without a placeholder"))),
     };
-    let extensions = leaked_all(extensions);
-    let format = Format { name: leaked(name), extensions, fences: leaked_all(fences), settings: &[], names: extensions };
+    // The desktop goes by the last part of a name alone: `gz` for `ls.1.gz`.
+    let mut names: Vec<String> = Vec::new();
+    for last in extensions.iter().filter_map(|extension| extension.rsplit('.').next()) {
+        if !names.iter().any(|name| name == last) {
+            names.push(last.to_owned());
+        }
+    }
+    let format =
+        Format { name: leaked(name), extensions: leaked_all(extensions), fences: leaked_all(fences), settings: &[], names: leaked_all(names) };
     Ok(Converter { name: format.name, format, starts_with, run, program, time, env, preset: false })
 }
 
-/// `value` as a list of extensions or fences (each `what`): an array of words, in lowercase here,
-/// without a dot; at least one where `required`.
-fn names(value: &Data, what: &str, required: bool) -> Result<Vec<String>, String> {
-    let expected = || format!("expected an array of strings, each {what} without a dot, got {}", value.got());
+/// `value` as a list of extensions or fences (each `what`): an array of words, in lowercase here;
+/// at least one where `required`. Where `dotted`, a name may be words between dots (`1.gz`), but
+/// never starts or ends with one.
+fn names(value: &Data, what: &str, required: bool, dotted: bool) -> Result<Vec<String>, String> {
+    let shape = match dotted {
+        true => "words of letters, digits, -, _ or + between dots, without a leading dot",
+        false => "a word of letters, digits, -, _ or +, without a dot",
+    };
+    let expected = || format!("expected an array of strings, each {what}: {shape}, got {}", value.got());
     let Data::Array(items) = value else { return Err(expected()) };
     if items.len() > MAX_NAMES || (required && items.is_empty()) {
         return Err(format!("expected 1 to {MAX_NAMES} of them, got {}", items.len()));
@@ -1007,12 +1042,13 @@ fn names(value: &Data, what: &str, required: bool) -> Result<Vec<String>, String
     let mut names: Vec<String> = Vec::new();
     for item in items {
         let Data::Text(name) = item else { return Err(expected()) };
-        let word = !name.is_empty() && name.len() <= MAX_NAME && name.chars().all(|c| c.is_alphanumeric() || "-_+".contains(c));
-        if !word {
-            return Err(format!(
-                "{:?} is not {what}: a word of letters, digits, -, _ or +, without a dot",
-                name.chars().take(40).collect::<String>()
-            ));
+        let word = |part: &str| !part.is_empty() && part.chars().all(|c| c.is_alphanumeric() || "-_+".contains(c));
+        let parts = match dotted {
+            true => name.split('.').all(word),
+            false => word(name),
+        };
+        if !parts || name.len() > MAX_NAME {
+            return Err(format!("{:?} is not {what}: {shape}", name.chars().take(40).collect::<String>()));
         }
         let name = name.to_lowercase();
         if !names.contains(&name) {
@@ -1020,6 +1056,21 @@ fn names(value: &Data, what: &str, required: bool) -> Result<Vec<String>, String
         }
     }
     Ok(names)
+}
+
+/// `value` as what a file's first bytes may start with: an array of strings, each 1 to [`HEAD`]
+/// bytes, at most [`MAX_NAMES`] of them.
+fn prefixes(value: &Data) -> Result<Vec<Vec<u8>>, String> {
+    let expected = || format!("expected an array of 1 to {MAX_NAMES} strings, each 1 to {HEAD} bytes, got {}", value.got());
+    let Data::Array(items) = value else { return Err(expected()) };
+    if items.is_empty() || items.len() > MAX_NAMES {
+        return Err(expected());
+    }
+    let prefix = |item: &Data| match item {
+        Data::Text(text) if !text.is_empty() && text.len() <= HEAD as usize => Some(text.as_bytes().to_vec()),
+        _ => None,
+    };
+    items.iter().map(prefix).collect::<Option<Vec<_>>>().ok_or_else(expected)
 }
 
 /// `value` as a command: an array of strings, the program first, each cut into its placeholders. A
@@ -1137,10 +1188,12 @@ enum Of {
     Bytes(u64, Arc<Vec<u8>>),
 }
 
-/// A conversion: the converter, by its place among them, and its input.
+/// A conversion: the converter, by its place among them, the extension it converts by (which names
+/// the file `{in}` is, where the input has no path of its own), and its input.
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct Key {
     converter: usize,
+    extension: &'static str,
     of: Of,
 }
 
@@ -1410,7 +1463,7 @@ mod tests {
         let graph = |keys: Vec<(&str, usize, Data)>| table(&[("Graph", 2, Data::Table(table(&keys)))]);
         let good = vec![
             ("extensions", 3, texts(&["dot", "GV"])),
-            ("starts-with", 4, Data::Text("digraph".into())),
+            ("starts-with", 4, texts(&["digraph", "strict digraph"])),
             ("run", 5, texts(&["dot", "-Tsvg", "{in}"])),
             ("fences", 6, texts(&["Dot"])),
             ("time", 7, Data::Integer(30)),
@@ -1418,11 +1471,12 @@ mod tests {
         let converters = read(&graph(good.clone())).unwrap();
         let [converter] = converters.as_slice() else { panic!("{}", converters.len()) };
         assert_eq!((converter.name, converter.format.extensions, converter.format.fences), ("Graph", &["dot", "gv"][..], &["dot"][..]));
-        assert_eq!((converter.program, converter.time, converter.starts_with.as_slice()), ("dot", Duration::from_secs(30), &b"digraph"[..]));
+        assert_eq!((converter.program, converter.time), ("dot", Duration::from_secs(30)));
+        assert_eq!(converter.starts_with, [b"digraph".to_vec(), b"strict digraph".to_vec()]);
         assert!(converter.takes(&Piece::In) && !converter.takes(&Piece::Out));
-        assert!(
-            converter.converts("a/b.GV", b"digraph {}") && !converter.converts("a/b.gv", b"graph {}") && !converter.converts("b.dott", b"digraph")
-        );
+        assert_eq!(converter.converts("a/b.GV", b"digraph {}"), Some("gv"));
+        assert_eq!(converter.converts("a/b.dot", b"strict digraph {}"), Some("dot"), "one of the prefixes");
+        assert_eq!((converter.converts("a/b.gv", b"graph {}"), converter.converts("b.dott", b"digraph")), (None, None));
         let wrong = |change: (&str, usize, Data)| {
             let mut keys: Vec<_> = good.iter().filter(|(key, _, _)| *key != change.0).cloned().collect();
             keys.push(change);
@@ -1431,7 +1485,14 @@ mod tests {
         let said = |line: usize, why: &str| Some((line, format!("convert.Graph: {why}")));
         assert_eq!(
             wrong(("extensions", 9, texts(&[".dot"]))),
-            said(9, "extensions: \".dot\" is not an extension: a word of letters, digits, -, _ or +, without a dot")
+            said(9, "extensions: \".dot\" is not an extension: words of letters, digits, -, _ or + between dots, without a leading dot")
+        );
+        for not in ["1..gz", "gz.", "1/gz", "."] {
+            assert_eq!(wrong(("extensions", 9, texts(&[not]))).map(|(line, _)| line), Some(9), "{not}");
+        }
+        assert_eq!(
+            wrong(("fences", 9, texts(&["a.b"]))),
+            said(9, "fences: \"a.b\" is not a fence's language: a word of letters, digits, -, _ or +, without a dot")
         );
         assert_eq!(wrong(("extensions", 9, texts(&[]))), said(9, "extensions: expected 1 to 64 of them, got 0"));
         assert_eq!(wrong(("extensions", 9, Data::Text("dot".into()))).map(|(line, _)| line), Some(9));
@@ -1440,7 +1501,11 @@ mod tests {
         assert_eq!(wrong(("run", 9, texts(&["dot", "{input}"]))).map(|(line, _)| line), Some(9));
         assert_eq!(wrong(("time", 9, Data::Integer(0))), said(9, "time: expected the seconds the command may take, 1 to 3600, got 0"));
         assert_eq!(wrong(("time", 9, Data::Other("1.5".into()))).map(|(line, _)| line), Some(9));
-        assert_eq!(wrong(("starts-with", 9, Data::Text(String::new()))).map(|(line, _)| line), Some(9));
+        // `starts-with` is an array: a string is refused, as an empty one in it, or none.
+        let prefixes = "starts-with: expected an array of 1 to 64 strings, each 1 to 1024 bytes, got";
+        assert_eq!(wrong(("starts-with", 9, Data::Text("digraph".into()))), said(9, &format!("{prefixes} \"digraph\"")));
+        assert_eq!(wrong(("starts-with", 9, texts(&["digraph", ""]))).map(|(line, _)| line), Some(9));
+        assert_eq!(wrong(("starts-with", 9, texts(&[]))).map(|(line, _)| line), Some(9));
         assert_eq!(
             wrong(("shell", 9, Data::Boolean(true))),
             Some((9, "convert.Graph: shell is no key of a converter's (they are extensions, starts-with, run, fences, time, env)".into()))
@@ -1460,7 +1525,7 @@ mod tests {
     fn a_conversion_is_kept_and_never_run_twice_at_once() {
         let cache = Cache { kept: Mutex::new(Kept::default()), done: Condvar::new() };
         let runs = std::sync::atomic::AtomicUsize::new(0);
-        let key = |n: u8| Key { converter: 0, of: Of::Bytes(hashed(&[n]), Arc::new(vec![n])) };
+        let key = |n: u8| Key { converter: 0, extension: "sk", of: Of::Bytes(hashed(&[n]), Arc::new(vec![n])) };
         let slow = || {
             runs.fetch_add(1, Ordering::SeqCst);
             std::thread::sleep(Duration::from_millis(200));
@@ -1486,6 +1551,35 @@ mod tests {
         assert_eq!(cache.made(key(3), || Ok(Arc::new(b"after".to_vec()))).unwrap().as_slice(), b"after");
         let kept = cache.kept.lock().unwrap();
         assert!(kept.running.is_empty() && kept.entries.len() == 4, "{}", kept.entries.len());
+    }
+
+    /// An extension may have parts (`1.gz`). A name matches one when it ends with a dot and the
+    /// extension, with something before the dot, in any case; the longest of a converter's that
+    /// match is the one it converts by. Of two converters, the one whose extension matches more of
+    /// the name wins, and the first of two that match as much; a name alone serves a fenced block.
+    #[test]
+    fn the_longest_extension_matched_wins() {
+        let made = |name: &str, extensions: &[&str]| {
+            let keys = table(&[("extensions", 3, texts(extensions)), ("run", 4, texts(&["cat"]))]);
+            converter(name, &keys).unwrap()
+        };
+        let man = made("man", &["1", "1.gz"]);
+        assert_eq!(man.format.extensions, ["1", "1.gz"]);
+        assert_eq!(man.format.names, ["1", "gz"], "the desktop goes by the last part");
+        for (path, by) in [("/m/ls.1.gz", Some("1.gz")), ("ls.1.GZ", Some("1.gz")), ("/m/ls.1", Some("1")), ("/m.1.gz/x", None)] {
+            assert_eq!(man.converts(path, b"x"), by, "{path}");
+        }
+        for not in ["/m/.1.gz", "/m/1.gz", "/m/ls.gz", "/m/ls.11", "/m/ls1", "/m/ls.1.gz.x", "/m/é.1.gź"] {
+            assert_eq!(man.converts(not, b"x"), None, "{not}");
+        }
+        assert_eq!(man.converts("/m/.1", b"x"), None, "a dot at the start is no extension's");
+        assert_eq!(made("pages", &["gz", "1.gz"]).converts("ls.1.gz", b"x"), Some("1.gz"), "its own longest");
+        let all = [made("gzip", &["gz"]), made("man", &["1.gz"]), made("again", &["2.gz", "1.gz"])];
+        let picked = |path: &str| chosen(&all, |converter| converter.converts(path, b"x")).map(|(at, _, by)| (at, by));
+        assert_eq!(picked("ls.1.gz"), Some((1, "1.gz")), "longer, though later");
+        assert_eq!(picked("ls.2.gz"), Some((2, "2.gz")));
+        assert_eq!(picked("ls.gz"), Some((0, "gz")));
+        assert_eq!(picked("ls.txt"), None);
     }
 
     /// The presets each read as a converter would from the config, each run only once allowed; and

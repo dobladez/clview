@@ -77,16 +77,76 @@ fn convert_a_readers_converter_wins_over_a_backend_built_in() {
     let run = format!(r#"["cat", "{}"]"#, blue.display());
     let home = home("convert-wins", &format!("[convert.Inverted]\nextensions = [\"svg\"]\nrun = {run}\n"));
     assert_eq!(colours(&shown(&home, &file, &[])), [BLUE]);
-    // With `starts-with`, only the files that start so.
-    let home = home_starting("convert-wins", &run, "<svg xmlns");
-    assert_eq!(colours(&shown(&home, &file, &[])), [BLUE]);
-    let other = written("convert-wins", "other.svg", format!("<?xml version=\"1.0\"?>\n{}", drawing("red")));
-    assert_eq!(colours(&shown(&home, &other, &[])), [RED]);
 }
 
-/// [`home`] for `.svg` files that start with `starts`, run through `run`.
+/// With `starts-with`, a converter takes only the files that start with one of its strings, and
+/// leaves the others to the backends built in. A string alone is refused, with its file and line.
+#[test]
+fn convert_starts_with_is_a_list_of_which_one_must_match() {
+    let file = written("convert-starts", "red.svg", drawing("red"));
+    let other = written("convert-starts", "other.svg", format!("<?xml version=\"1.0\"?>\n{}", drawing("red")));
+    let blue = written("convert-starts", "blue.out", drawing("blue"));
+    let run = format!(r#"["cat", "{}"]"#, blue.display());
+    let home = home_starting("convert-starts", &run, r#"["<!--", "<svg xmlns"]"#);
+    assert_eq!(colours(&shown(&home, &file, &[])), [BLUE], "the second matches");
+    assert_eq!(colours(&shown(&home, &other, &[])), [RED], "none matches: the SVG backend's");
+    let string = home_starting("convert-starts-string", &run, r#""<svg xmlns""#);
+    let said = refused(&shown(&string, &file, &[]));
+    assert!(said.contains("config.toml:4: convert.Inverted: starts-with: expected an array of 1 to 64 strings"), "{said}");
+}
+
+/// [`home`] for `.svg` files that start with `starts`, as TOML writes it, run through `run`.
 fn home_starting(test: &str, run: &str, starts: &str) -> PathBuf {
-    home(test, &format!("[convert.Inverted]\nextensions = [\"svg\"]\nstarts-with = {starts:?}\nrun = {run}\n"))
+    home(test, &format!("[convert.Inverted]\nextensions = [\"svg\"]\nstarts-with = {starts}\nrun = {run}\n"))
+}
+
+/// `drawing(fill)` gzipped, as `name` in the test's own directory.
+#[cfg(feature = "tar")]
+fn gzipped(test: &str, name: &str, fill: &str) -> PathBuf {
+    let path = tmp(test, name);
+    let mut gzip =
+        std::process::Command::new("gzip").arg("-c").stdin(std::process::Stdio::piped()).stdout(std::process::Stdio::piped()).spawn().unwrap();
+    std::io::Write::write_all(&mut gzip.stdin.take().unwrap(), drawing(fill).as_bytes()).unwrap();
+    std::fs::write(&path, gzip.wait_with_output().unwrap().stdout).unwrap();
+    path
+}
+
+/// An extension may have parts, and the converter whose extension matches more of the name wins:
+/// `1.gz` over the tar backend, which opens a gzipped file, and over a converter of `gz`, though
+/// that one's table comes first.
+#[cfg(feature = "tar")]
+#[test]
+fn convert_the_longest_extension_wins_over_tar_and_a_shorter_one() {
+    let (page, plain) = (gzipped("convert-longest", "ls.1.gz", "red"), gzipped("convert-longest", "notes.gz", "red"));
+    let cat = |fill: &str| format!(r#"["cat", "{}"]"#, written("convert-longest", &format!("{fill}.out"), drawing(fill)).display());
+    let man = format!("[convert.man]\nextensions = [\"1.GZ\"]\nrun = {}\n", cat("blue"));
+    let home_man = home("convert-longest", &man);
+    assert_eq!(colours(&shown(&home_man, &page, &[])), [BLUE], "1.gz over tar");
+    assert_eq!(colours(&shown(&home_man, &plain, &[])), [RED], "a lone .gz is tar's");
+    let both = home("convert-longest-both", &format!("[convert.gzip]\nextensions = [\"gz\"]\nrun = {}\n{man}", cat("lime")));
+    assert_eq!(colours(&shown(&both, &page, &[])), [BLUE], "1.gz over gz");
+    assert_eq!(colours(&shown(&both, &plain, &[])), [[0, 255, 0, 255]], "gz over tar");
+}
+
+/// A file with no path of its own, in a zip, is given to `{in}` as a temporary file with the whole
+/// extension that matched: `ls.1.gz` as `in.1.gz`, not `in.gz`, for a program that goes by it.
+#[cfg(feature = "zip")]
+#[test]
+fn convert_the_file_for_in_keeps_the_extension_that_matched() {
+    use std::io::Write as _;
+    let named = tmp("convert-in-named", "named.log");
+    let _ = std::fs::remove_file(&named);
+    let blue = written("convert-in-named", "blue.out", drawing("blue"));
+    let run = format!(r#"["sh", "-c", "basename \"$0\" >> {}; cat {}", "{{in}}"]"#, named.display(), blue.display());
+    let home = home("convert-in-named", &format!("[convert.man]\nextensions = [\"gz\", \"1.gz\"]\nrun = {run}\n"));
+    let archive = tmp("convert-in-named", "pages.zip");
+    let mut zip = ::zip::ZipWriter::new(std::fs::File::create(&archive).unwrap());
+    zip.start_file("ls.1.gz", ::zip::write::SimpleFileOptions::default()).unwrap();
+    zip.write_all(b"not gzip at all").unwrap();
+    zip.finish().unwrap();
+    let out = shown(&home, &archive, &[]);
+    assert!(out.status.success(), "{}", text(&out.stderr));
+    assert_eq!(std::fs::read_to_string(&named).unwrap(), "in.1.gz\n");
 }
 
 /// A command that fails is said with how it ended and its stderr's first lines; a program that isn't
@@ -182,7 +242,7 @@ fn convert_help_lists_the_converters_of_the_config() {
 /// `--print-config` writes the converters as the config has them, and what it writes reads back.
 #[test]
 fn convert_print_config_writes_the_converters() {
-    let table = "[convert.Sketch]\nextensions = [\"sketch\", \"sk\"]\nstarts-with = \"<svg\"\nrun = [\"sh\", \"-c\", \"cat \\\"$0\\\"\", \"{in}\"]\nfences = [\"sketch\"]\ntime = 5\n";
+    let table = "[convert.Sketch]\nextensions = [\"sketch\", \"sk.gz\"]\nstarts-with = [\"<svg\", \"<?xml\"]\nrun = [\"sh\", \"-c\", \"cat \\\"$0\\\"\", \"{in}\"]\nfences = [\"sketch\"]\ntime = 5\n";
     let home = home("convert-print", table);
     let printed = crate::bin::clv().arg("--print-config").env("XDG_CONFIG_HOME", &home).output().unwrap();
     assert!(printed.status.success(), "{}", text(&printed.stderr));

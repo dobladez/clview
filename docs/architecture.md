@@ -403,7 +403,7 @@ All are on by default, and asked in this order, which settles only claims as sur
 
 | Asked | File | Feature | How it tells its files | Why asked there |
 |---|---|---|---|---|
-| 1 | `convert.rs` | `convert` | A converter's extensions, in any case, and its `starts-with` too where it has one: from the reader's config, and the presets whose programs are on `PATH` | First, so the reader's converter wins over a backend for the same extension |
+| 1 | `convert.rs` | `convert` | A converter's extensions, in any case, an extension of several parts (`1.gz`) too, and one of its `starts-with` where it has them: from the reader's config, and the presets whose programs are on `PATH` | First, so the reader's converter wins over a backend for the same extension |
 | 2 | `svg.rs` (`svg/html.rs`: its HTML labels, with `svg-html`) | `svg` (`svg-html`) | XML whose root element is `<svg>`, after whatever may come first (a declaration, comments, a doctype), and svgz, gzipped, by what it unpacks to; a file whose first 1024 bytes end before its root element, by its name | Before tar, which would take an svgz, gzipped, as the file it unpacks to |
 | 3 | `mermaid.rs` | `mermaid`, which brings `svg` | Its name alone: `.mermaid` and text; `.mmd` and text whose first line past a BOM, blank lines, `%%` comments and front matter, within the first 1024 bytes, starts with a kind of diagram merman draws (the first word of each label in `merman::diagram_header_facts()`, in its case, followed by a space, a `-` or the line's end), or is an `%%{init` directive, since MultiMarkdown is `.mmd` too | |
 | 4 | `tar.rs` | `tar` | A POSIX or GNU header first (`ustar`, its checksum right); gzip, bzip2 and xz by their signature: a compressed tar as an archive, anything else as the file it unpacks to | After SVG, for an svgz |
@@ -1013,8 +1013,13 @@ The converters' backend shows a format through a program of the reader's
 ([ADR-0049](adr/0049-converters-run-the-readers-programs-and-presets-ask-first.md)). It reads
 `[convert.<Name>]` in `configure` (`read`, `converter`) into `Converter`s, at most
 `MAX_CONVERTERS`, 64, and adds each preset (`presets`) whose program is on `PATH` and whose name no
-table of the reader's has, in any case. They are kept in `CONVERTERS`, a `OnceLock`, set once. A
-command is a list of arguments, each cut into `Piece`s at its placeholders (`pieces`), and
+table of the reader's has, in any case. They are kept in `CONVERTERS`, a `OnceLock`, set once.
+`Converter::converts` gives the extension by which a converter takes a file: the longest of its own
+that the name ends with, after a dot and at least a character, if the file starts with one of its
+`starts-with`. `chosen` picks, of all, the one whose extension is longest, the first of those that
+match as much, so `1.gz` wins over `gz` whichever table is first. A format's `names`, which the
+desktop goes by ([`named_as`](#opening-in-another-app-launchrs)), keep the last part of each
+extension alone. A command is a list of arguments, each cut into `Piece`s at its placeholders (`pieces`), and
 `filled` puts the paths in.
 
 - **The run.** `run` takes a slot first (`SLOTS`: at most `MAX_RUNNING`, 4, at once, the others
@@ -1034,10 +1039,11 @@ command is a list of arguments, each cut into `Piece`s at its placeholders (`pie
 - **The input.** `made` reads what to convert: the file's own path where it has one
   (`Of::Disk`, with its `Stamp`), otherwise its bytes, at most `MAX_INPUT`, 128 MiB (`Of::Bytes`).
   Without `{in}` the bytes go to stdin from a thread (`Feed`). With `{in}` and no path, `ran`
-  writes them to a file named with the file's extension in a `Private` directory, removed once
-  the command exits.
+  writes them to a file named `in.` and the extension that matched (`in.1.gz`, for a program that
+  goes by it) in a `Private` directory, removed once the command exits.
 - **The cache.** `CACHE` keeps each output, or its failure, by the converter and the input
-  (`Key`: the converter's place, and the path and its `Stamp`, or the bytes' hash and the bytes),
+  (`Key`: the converter's place, the extension that matched, and the path and its `Stamp`, or the
+  bytes' hash and the bytes),
   at most `MAX_CACHED`, 1,024, and `MAX_CACHED_BYTES`, 256 MiB, the oldest let go of first. A
   conversion under way is listed in `running`: another thread that wants it waits for it, and
   `Running`'s drop takes it off, so a panic can't leave it there. A relayout and a tile wanted
