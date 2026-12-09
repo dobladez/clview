@@ -179,8 +179,8 @@ surprises, and what a later reader would want.
 ## The amendment: starts-with as a list, extensions with dots
 
 The owner amended the spec after task 4 (commit `Spec-0022: starts-with as a list, extensions with
-dots`). Its tests were written to task 2's Verify, as the owner asked, and it was built in a commit
-of its own after the Done checklist.
+dots`). It is task 5, built in a commit of its own after the Done checklist; its tests were first
+written to task 2's Verify, then moved to task 5's.
 
 - **The match.** `Converter::converts` gives the extension that matched, not a bool: the longest
   of the converter's own. `chosen` keeps the longest over all converters, the first table on a tie.
@@ -197,8 +197,8 @@ of its own after the Done checklist.
   yet.
 - **mandoc, run here:** `ls.1` and a gzipped copy showed 19 pages each through the two tables.
   `mandoc -T html` wrote 42,420 bytes by name and 6,750 through stdin, as the owner measured. A
-  page that is only `.so man1/test.1` (`[.1`) shows an empty page through stdin; the manual says
-  so.
+  page that is only `.so man1/test.1` (`[.1`) showed an empty page through stdin. The owner took
+  `.so` out of the example's `starts-with`, so such a page goes to the other backends.
 - **Seen failing**, each fix reverted and copied back (`cmp`):
   - one prefix only (the first): `convert_starts_with_is_a_list_of_which_one_must_match`;
   - a string taken: the same test;

@@ -74,7 +74,10 @@ On macOS 26 (arm64), with Homebrew's graphviz 16.1.2 and plantuml 1.2026.10, on
 - **man pages through mandoc** (`/usr/bin/mandoc` on macOS 26; the owner's count and clv's run on
   2026-12-08):
   - Of 3,000 man pages under `/usr/share/man` and Homebrew's, `.\"`, `'\"`, `.TH`, `.Dd` and `.so`
-    start about 98%. One string for `starts-with` couldn't say that, so it is an array.
+    start about 98%, and `.so` alone starts 240. One string for `starts-with` couldn't say that,
+    so it is an array. The example leaves `.so` out: such a page is only a link, which mandoc
+    resolves against the man tree's root, not the file's directory, so it can't be shown either
+    way.
   - mandoc unpacks a page only by its `.gz` name: `mandoc -T html ls.1.gz` wrote 42,420 bytes, and
     `mandoc -T html < ls.1.gz` 6,750 bytes of the compressed bytes as text. So a gzipped page goes
     by `{in}`, and a file without a path gets a temporary `in.1.gz`, the extension that matched.

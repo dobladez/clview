@@ -1694,7 +1694,7 @@ run = ["pandoc", "--sandbox", "--standalone", "--from", "rst", "--to", "html"]
 
 [convert.man]
 extensions = ["1", "2", "3", "4", "5", "6", "7", "8", "9"]
-starts-with = [".\\\"", "'\\\"", ".TH", ".Dd", ".so"]
+starts-with = [".\\\"", "'\\\"", ".TH", ".Dd"]
 run = ["mandoc", "-T", "html"]
 
 [convert."man (gzip)"]
@@ -1709,8 +1709,8 @@ run = ["mandoc", "-T", "html", "{in}"]
   can't hold the byte `0x8b`.
 - mandoc unpacks a gzipped page only when its name ends in `.gz`, so the second table gives it the
   file by `{in}`. Through stdin, mandoc reads the compressed bytes as text.
-- A page that is only a link to another (`.so man1/test.1`) shows an empty page, because mandoc
-  can't follow the link from stdin.
+- A page that is only a link to another (`.so man1/test.1`) isn't converted, and goes to the other
+  backends: mandoc can't show it, since it reads the link from the man tree's root.
 
 | Key | What it says |
 |---|---|

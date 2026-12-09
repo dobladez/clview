@@ -136,7 +136,7 @@ config runs without a question.
   ```toml
   [convert.man]
   extensions = ["1", "2", "3", "4", "5", "6", "7", "8", "9"]
-  starts-with = [".\\\"", "'\\\"", ".TH", ".Dd", ".so"]
+  starts-with = [".\\\"", "'\\\"", ".TH", ".Dd"]
   run = ["mandoc", "-T", "html"]
 
   [convert."man (gzip)"]
@@ -145,7 +145,10 @@ config runs without a question.
   ```
 
   The owner measured them on macOS 26 with `/usr/bin/mandoc`:
-  - Of 3,000 man pages under `/usr/share/man` and Homebrew's, the five prefixes start about 98%.
+  - Of 3,000 man pages under `/usr/share/man` and Homebrew's, these four prefixes and `.so` start
+    about 98%; `.so` alone starts 240. A page that is only a `.so` link can't be shown either way,
+    since mandoc resolves the link against the man tree's root, not the file's directory. So the
+    example leaves `.so` out, and such a page goes to the other backends.
   - A gzipped page needs `{in}` with its `.gz` name: mandoc decompresses only by the file's name.
     Piped to stdin, the same page gives 6.7 KB of garbage instead of 42 KB.
   - `starts-with` can't name gzip's first bytes, since a TOML string can't hold the byte 0x8b. So
@@ -255,11 +258,7 @@ One checkbox each: a session's work, and a commit that builds and passes on its 
   `src/source/convert.rs`, `src/source.rs`, `src/view/config.rs`, `src/view/mod.rs`, `Cargo.toml`,
   `tests/it/convert.rs`, `tests/it/main.rs`. *Verify:* `cargo test -j 2 --test it convert`: a file
   converted by `cat` and shown as SVG, a converter that fails said with its stderr, a list of three
-  converted once each, a table in an imported file refused with its line. `starts-with` as a list,
-  where one prefix matches, and where none matches (the file left to the other backends); a
-  converter's `1.gz` winning over a lone `.gz` that the tar backend would open, and over a
-  converter with `gz`; the temporary file for `{in}` keeping `.1.gz`; a `starts-with` given as a
-  string refused, with its file and line.
+  converted once each, a table in an imported file refused with its line.
 - [x] **Fences and pictures** — a fenced block in the language `sketch`, and a picture by path
   (`g.sketch`), in Markdown, in a zip and through a pipe, by stdin and by `{in}` with a temporary
   file deleted after; a failed block left as code; a document laid out again with no command run (`ps`, or a counter file that the fake
@@ -275,6 +274,15 @@ One checkbox each: a session's work, and a commit that builds and passes on its 
   `cargo test -j 2 --test it allow_converter`, and Manual: in kitty with `dot` installed, open
   a `.dot` file, see the page that names `A`, press `A`, see the graph; quit and open
   it again, see the graph at once.
+- [x] **starts-with as a list, extensions with dots** — the owner's amendment: `starts-with` an
+  array, an extension of several parts, the longest match winning, `{in}` keeping the extension
+  that matched, and the manual's examples mandoc and pandoc `--sandbox`. *Files:*
+  `src/source/convert.rs`, `tests/it/convert.rs`, docs. *Verify:* `cargo test -j 2 --test it
+  convert_`: `starts-with` as a list, where one prefix matches, and where none matches (the file
+  left to the other backends); a converter's `1.gz` winning over a lone `.gz` that the tar backend
+  would open, and over a converter with `gz`; the temporary file for `{in}` keeping `.1.gz`; a
+  `starts-with` given as a string refused, with its file and line. Manual: mandoc's two tables on a
+  page of `/usr/share/man/man1` and a gzipped copy.
 
 ## Done
 
