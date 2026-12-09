@@ -425,3 +425,25 @@ Six findings on `2d7212d`, all fixed in one commit.
     with `A` going by the message alone, too. `a_messages_part_shown_is_what_cut_keeps_of_it`
     is new, a unit test of `shown_of`;
   - 5: `convert_help_cuts_a_long_program_within_80_columns`, the table 125 columns wide.
+
+## Approving tools for documents
+
+Two bugs that the lead found by hand on `f718efe`.
+
+- **`--approve-tools` refused for a document.** `takes_all` refused an option that no backend
+  of the files takes, and only the external tools take `--approve-tools`. So `clv --approve-tools
+  graphviz plain.md` exited with "doesn't apply to plain.md, which wordcraft opens", and so did a
+  `--config` file that approves a tool. The reader's own config hit it too. The contract now has
+  `Backend::options_apply_to_all`, true for the external tools, and `takes_all` takes such a
+  backend's options for any file, as it takes a setting's.
+- **An approved ` ```dot ` block not drawn.** It did not happen once the config was where clv reads
+  it: the repro's config was in `xdg/clview/`, and clv reads `$XDG_CONFIG_HOME/clv/config.toml`.
+  Graphviz was not approved, and the block stayed code. With the config in `xdg/clv/`, the block
+  hit the first bug. With that fixed, Graphviz draws it.
+- **Seen failing**, with `options_apply_to_all` false for the external tools:
+  - `convert_approve_tools_is_taken_for_any_file`: a document with no blocks, given the option and
+    a `--config` file with it, a list of a document and a drawing, and `--print-config`;
+  - `convert_fence_an_approved_dot_block_is_drawn`: ` ```dot ` and ` ```dot process ` blocks,
+    approved in the reader's config, in a `--config` file and by the option. It runs the real `dot`
+    where it is installed, and a fake one otherwise. Both ways pass.
+  - `an_option_that_applies_to_all_is_taken_for_any_file` is new, a unit test of `takes_all`.

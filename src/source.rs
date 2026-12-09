@@ -148,6 +148,12 @@ pub(crate) trait Backend: Sync {
     fn credits(&self) -> &[&'static str];
     /// The options it takes, beyond the viewer's own.
     fn options(&self) -> &'static [OptionSpec];
+    /// Whether its options are taken for any file, whichever backend opens it: it shows what other
+    /// backends' files hold (a document's blocks, a list's files), so its options hold wherever
+    /// those are. Not by default: an option of a backend that opens none of the files is refused.
+    fn options_apply_to_all(&self) -> bool {
+        false
+    }
     /// The settings it declares: what the reader may change while its files are shown, with keys of
     /// their own, and which [`Source::settings`] says a file has. None by default.
     fn settings(&self) -> &'static [Setting] {
@@ -1960,6 +1966,37 @@ pub(crate) mod tests {
         }
         fn open(&self, input: Input, options: &Parsed<'_>) -> Result<Opened, String> {
             PDF.open(input, options)
+        }
+    }
+
+    /// A backend whose options, `.0`, apply to every file ([`Backend::options_apply_to_all`]), as
+    /// one that draws other files' blocks says. It opens nothing.
+    pub(crate) struct ForAll(pub(crate) &'static [OptionSpec]);
+
+    impl Backend for ForAll {
+        fn name(&self) -> &'static str {
+            "for-all"
+        }
+        fn shows(&self) -> &'static str {
+            "drawings"
+        }
+        fn formats(&self) -> Vec<Format> {
+            Vec::new()
+        }
+        fn credits(&self) -> &[&'static str] {
+            &[]
+        }
+        fn options(&self) -> &'static [OptionSpec] {
+            self.0
+        }
+        fn options_apply_to_all(&self) -> bool {
+            true
+        }
+        fn opens(&self, _path: &str, _head: &[u8]) -> bool {
+            false
+        }
+        fn open(&self, _input: Input, _options: &Parsed<'_>) -> Result<Opened, String> {
+            Err("opens nothing".into())
         }
     }
 

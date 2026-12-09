@@ -1011,6 +1011,11 @@ impl Backend for Converters {
         }]
     }
 
+    /// A document's blocks and a list's files may be any file's, so `--approve-tools` holds for any.
+    fn options_apply_to_all(&self) -> bool {
+        true
+    }
+
     /// A converter's claim is sure: the reader named the format, and the converters are asked first,
     /// so a reader's converter wins over a backend that shows the same extension.
     fn opens(&self, path: &str, head: &[u8]) -> bool {

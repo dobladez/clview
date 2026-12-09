@@ -538,7 +538,9 @@ window's page holds) and the most a number is laid out at there (`most`: the lon
 holds). The level asks when it is made and keeps the answer on its `Nav` (`Nav::bounds`), and `turned`
 takes it. `view::settings` makes the
 build's table, each setting once. The viewer takes a setting's option for any file (`takes_all`),
-reads its value against the catalog ([The options catalog](#the-options-catalog-argsrs)),
+and so the options of a backend whose `options_apply_to_all` is true: the external tools'
+`--approve-tools`, since any document's blocks may need one. The viewer
+reads a setting's value against the catalog ([The options catalog](#the-options-catalog-argsrs)),
 starts each at what its option says or its default, resolving `auto` by the background (`starting`),
 and asks the terminal for its background only when what is shown has a setting with `auto`, or is a
 list. Every request carries the values (`Request::values`, a `Values` of at most `MAX_SETTINGS`, so a

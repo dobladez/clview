@@ -782,3 +782,88 @@ fn approve_tool_help_and_the_template_say_the_presets() {
         assert!(template.lines().any(|l| l == line), "{line} in:\n{template}");
     }
 }
+
+/// The `PATH` that finds Graphviz's `dot`: the real one's directory where it is installed, else a
+/// fake's, which reads its stdin and writes a red drawing, as the real one does for [`RED_GRAPH`].
+/// Whether it is the real one.
+#[cfg(feature = "word")]
+fn graphviz(test: &str) -> (String, bool) {
+    use std::os::unix::fs::PermissionsExt as _;
+    let path = std::env::var("PATH").unwrap_or_default();
+    let real = path.split(':').chain(["/opt/homebrew/bin", "/usr/local/bin", "/usr/bin"]).map(Path::new).find(|dir| dir.join("dot").is_file());
+    if let Some(dir) = real {
+        return (format!("{}:/bin:/usr/bin", dir.display()), true);
+    }
+    let dir = tmp(test, "fake-graphviz");
+    std::fs::create_dir_all(&dir).unwrap();
+    let dot = dir.join("dot");
+    std::fs::write(&dot, format!("#!/bin/sh\ncat > /dev/null\nprintf '%s' '{}'\n", drawing("red"))).unwrap();
+    std::fs::set_permissions(&dot, std::fs::Permissions::from_mode(0o755)).unwrap();
+    (format!("{}:/bin:/usr/bin", dir.display()), false)
+}
+
+/// A graph that Graphviz draws as a red box, large enough to count.
+#[cfg(feature = "word")]
+const RED_GRAPH: &str = r##"digraph { a [shape=box, style=filled, fillcolor="#ff0000", color="#ff0000", width=2, height=1, label=""] }"##;
+
+/// `clv path args…` through a pipe, with the config at `home` and `PATH` as `path` says.
+#[cfg(feature = "word")]
+fn shown_on(home: &Path, path: &str, file: &Path, args: &[&str]) -> Output {
+    view_with(file, &[&["--protocol", "kitty"], args].concat(), &[("XDG_CONFIG_HOME", home.to_str().unwrap()), ("PATH", path)])
+}
+
+/// `--approve-tools` holds for any file, since any document's blocks may be a tool's: a Markdown
+/// document with none, given it on the command line or by a `--config` file, and a list of a
+/// document and a drawing, are shown, never refused as files the option doesn't apply to.
+#[cfg(feature = "word")]
+#[test]
+fn convert_approve_tools_is_taken_for_any_file() {
+    let (path, _) = graphviz("convert-approve-any");
+    let plain = written("convert-approve-any", "plain.md", "# Plain\n\nNo blocks.\n");
+    let given = written("convert-approve-any", "approve.toml", "autosave-to = false\napprove-tools = [\"graphviz\"]\n");
+    let home = home("convert-approve-any", "");
+    for args in [&["--approve-tools", "graphviz"][..], &["--config", given.to_str().unwrap()]] {
+        let out = shown_on(&home, &path, &plain, args);
+        assert!(out.status.success() && out.stderr.is_empty(), "{args:?}: {}", text(&out.stderr));
+        assert_eq!(images(&out.stdout).len(), 1, "{args:?}");
+    }
+    let list = tmp("convert-approve-any", "list");
+    std::fs::create_dir_all(&list).unwrap();
+    std::fs::copy(&plain, list.join("a.md")).unwrap();
+    std::fs::write(list.join("b.svg"), drawing("blue")).unwrap();
+    let out = shown_on(&home, &path, &list, &["--approve-tools", "graphviz"]);
+    assert!(out.status.success() && out.stderr.is_empty(), "a list: {}", text(&out.stderr));
+    assert_eq!(images(&out.stdout).len(), 2, "a list's two tiles");
+    let printed =
+        crate::bin::clv().env("XDG_CONFIG_HOME", &home).env("PATH", &path).args(["--approve-tools", "graphviz", "--print-config"]).output().unwrap();
+    assert!(printed.status.success(), "{}", text(&printed.stderr));
+    assert!(text(&printed.stdout).contains("approve-tools = [\"graphviz\"]"), "{}", text(&printed.stdout));
+}
+
+/// A ` ```dot ` block, and one whose info string says more (` ```dot process `), are drawn by
+/// Graphviz once it is approved: in the reader's own config, in a `--config` file, or by
+/// `--approve-tools`. Not approved, they stay code and the warning says so. The real `dot` draws
+/// them where it is installed.
+#[cfg(feature = "word")]
+#[test]
+fn convert_fence_an_approved_dot_block_is_drawn() {
+    let (path, real) = graphviz("convert-fence-dot");
+    let file = written("convert-fence-dot", "fence.md", format!("# A graph\n\n```dot\n{RED_GRAPH}\n```\n\n```dot process\n{RED_GRAPH}\n```\n"));
+    let approving = "approve-tools = [\"graphviz\"]\n";
+    let given = written("convert-fence-dot", "approve.toml", format!("autosave-to = false\n{approving}"));
+    let (own, none) = (home("convert-fence-dot-own", approving), home("convert-fence-dot-none", ""));
+    let red =
+        |out: &Output| images(&out.stdout).iter().map(|drawn| count(&image::load_from_memory(&drawn.png).unwrap().into_rgba8(), RED)).sum::<usize>();
+    for (how, home, args) in [
+        ("own", &own, &[][..]),
+        ("--config", &none, &["--config", given.to_str().unwrap()][..]),
+        ("option", &none, &["--approve-tools", "graphviz"][..]),
+    ] {
+        let out = shown_on(home, &path, &file, args);
+        assert!(out.status.success() && out.stderr.is_empty(), "{how} (real dot: {real}): {}", text(&out.stderr));
+        assert!(red(&out) > 500, "{how} (real dot: {real}): {} red", red(&out));
+    }
+    let out = shown_on(&none, &path, &file, &[]);
+    assert!(text(&out.stderr).contains("2 of its blocks could not be drawn"), "not approved: {}", text(&out.stderr));
+    assert_eq!(red(&out), 0, "not approved: code");
+}

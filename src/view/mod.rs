@@ -2273,8 +2273,13 @@ pub(super) fn left_out_note(files: &[(String, String)]) -> Option<String> {
 /// Refuses an option that none of `backends` takes, nor the viewer: it would do nothing for
 /// `files`, which those backends open. A setting's option, of any backend `built`, is taken for any
 /// file: the value holds for the whole run, and a file that hasn't the setting is shown as ever.
+/// So is the option of a backend `built` that says its options apply to all
+/// ([`Backend::options_apply_to_all`]).
 fn takes_all(built: &[&dyn Backend], backends: &[&dyn Backend], options: &Parsed<'_>, files: &str) -> Result<(), String> {
-    let setting = |name: &str| built.iter().flat_map(|b| b.settings()).any(|s| s.option.name == name);
+    let setting = |name: &str| {
+        built.iter().flat_map(|b| b.settings()).any(|s| s.option.name == name)
+            || built.iter().filter(|b| b.options_apply_to_all()).flat_map(|b| b.options()).any(|o| o.name == name)
+    };
     let takes = |name: &str| OPTIONS.iter().chain(backends.iter().flat_map(|b| b.options())).any(|o| o.name == name) || setting(name);
     let Some(name) = options.names().find(|name| !takes(name)) else { return Ok(()) };
     let names: Vec<&str> = backends.iter().map(|b| b.name()).collect();
@@ -2887,6 +2892,22 @@ mod tests {
             takes_all(&built, &[&PNG, &PDF], &parsed(&given), "any of these files"),
             Err("--password doesn't apply to any of these files, which png and pdf-one open".into())
         );
+    }
+
+    /// The option of a backend that says its options apply to all is taken whatever the files, as a
+    /// setting's is: `--approve-tools` for a Markdown document, whose blocks it may draw. Without
+    /// the backend in the build, it is refused as one no backend takes.
+    #[test]
+    fn an_option_that_applies_to_all_is_taken_for_any_file() {
+        use crate::source::tests::{Fake, ForAll, PDF};
+        const APPROVE: OptionSpec = OptionSpec { name: "--approve", ..PASSWORD };
+        static TOOLS: ForAll = ForAll(&[APPROVE]);
+        const PNG: Fake = Fake { name: "png", shows: "images", magic: b"\x89PNG", options: &[], holds: false };
+        let given = args(&["a.md", "--approve", "dot"]);
+        let options = Parsed::parse(&given, &Catalog::of(&[OPTIONS, &[APPROVE]].concat())).unwrap();
+        assert_eq!(takes_all(&[&TOOLS, &PDF], &[&PDF], &options, "a.pdf"), Ok(()));
+        assert_eq!(takes_all(&[&TOOLS, &PNG, &PDF], &[&PNG, &PDF], &options, "any of these files"), Ok(()));
+        assert!(takes_all(&[&PDF], &[&PDF], &options, "a.pdf").is_err(), "not this build's");
     }
 
     /// A setting's option is taken whatever the files: a PDF given `--theme dark` is shown as ever.

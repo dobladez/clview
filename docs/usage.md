@@ -1807,7 +1807,7 @@ line names for a block that stayed code. Where the status line names none, `A` n
 again approves it. The [autosave file](#the-config-file) keeps the choice, as `approve-tools`. With
 `autosave-to = false`, `A` approves it for this run only, and the status line says that it is not
 saved. `approve-tools = ["graphviz", "typst"]` in the config, or `--approve-tools graphviz,typst`,
-approves them too.
+approves them too. clv takes either with any file, since any document's blocks may need a tool.
 
 A table of yours with a preset's name, in any case, takes its place and runs without a question.
 `--generate-config` writes the presets as tables, commented out, for you to copy. `clv --help` lists
