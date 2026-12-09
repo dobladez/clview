@@ -47,9 +47,11 @@ config runs without a question.
 
 - **The table.** `[convert.<Name>]` in the config file. `<Name>` is the format's name, as `--help`
   lists it. The keys:
-  - `extensions`: required, an array of extensions without the dot, matched in any case.
-  - `starts-with`: optional, a string. When it is given, the file's first bytes must start with it
-    too.
+  - `extensions`: required, an array of extensions without the leading dot, matched in any case.
+    An extension can have more than one part: `1.gz` matches `ls.1.gz`. A name matches when it
+    ends with a dot and then the extension.
+  - `starts-with`: optional, an array of strings. When it is given, the file's first bytes must
+    start with one of them.
   - `run`: required, a non-empty array: the program, then its arguments. clv never runs a shell.
   - `fences`: optional, an array of fence languages, matched in any case.
   - `time`: optional, the wall-clock seconds that the command may take. The default is 10.
@@ -58,7 +60,9 @@ config runs without a question.
   table there. An error in a table names the file and the line, as other errors in the config do.
 - **The first claim.** clv asks the converters before the built-in backends, and a converter's claim
   is sure ([ADR-0039](../adr/0039-a-backend-sure-of-a-file-wins-over-one-that-finds-a-mark-in-it.md)).
-  So the reader's converter wins over a built-in backend for the same extension.
+  So the reader's converter wins over a built-in backend for the same extension. When two
+  converters claim a file, the one whose extension matches more of the name wins: `1.gz` before
+  `gz`. When their extensions are the same length, the first table in the config wins.
 - **Placeholders.** Each can stand anywhere in an argument (`-Dplantuml.include.path={dir}`), and
   `{{` writes a `{`:
   - `{in}`: the file's absolute path.
@@ -66,7 +70,7 @@ config runs without a question.
   - `{out}`: a path in a private temporary directory, which clv reads after the command exits.
 - **The input.** Without `{in}`, clv writes the file to the command's stdin, and stdin is otherwise
   null. When the file has no path of its own (a pipe, an archive's file, a fenced block) and the
-  command takes `{in}`, clv writes the file to a temporary file with the file's extension, and
+  command takes `{in}`, clv writes the file to a temporary file with the whole extension that matched (`.1.gz`, not `.gz`), and
   deletes it after the command exits. `{dir}` is then that file's private directory.
 - **The output.** Without `{out}`, clv reads the command's stdout.
 - **How the command runs.**
@@ -127,7 +131,25 @@ config runs without a question.
   `D` turns the paper dark
   ([backlog](../backlog.md#a-converters-output-that-follows-the-window-and-the-theme)).
 - **More presets.** D2, `mmdc`, LaTeX, LibreOffice and DjVu stay tables that a reader writes. The
-  manual shows one or two as examples.
+  manual's examples are mandoc for man pages and pandoc with `--sandbox`. mandoc takes two tables:
+
+  ```toml
+  [convert.man]
+  extensions = ["1", "2", "3", "4", "5", "6", "7", "8", "9"]
+  starts-with = [".\\\"", "'\\\"", ".TH", ".Dd", ".so"]
+  run = ["mandoc", "-T", "html"]
+
+  [convert."man (gzip)"]
+  extensions = ["1.gz", "2.gz", "3.gz", "4.gz", "5.gz", "6.gz", "7.gz", "8.gz", "9.gz"]
+  run = ["mandoc", "-T", "html", "{in}"]
+  ```
+
+  The owner measured them on macOS 26 with `/usr/bin/mandoc`:
+  - Of 3,000 man pages under `/usr/share/man` and Homebrew's, the five prefixes start about 98%.
+  - A gzipped page needs `{in}` with its `.gz` name: mandoc decompresses only by the file's name.
+    Piped to stdin, the same page gives 6.7 KB of garbage instead of 42 KB.
+  - `starts-with` can't name gzip's first bytes, since a TOML string can't hold the byte 0x8b. So
+    the example has two tables.
 - **A Typst fence for math** ([backlog](../backlog.md#more-diagram-languages)).
 - **Output that only its name tells** (Markdown, plain text). The output must start with bytes that
   a backend knows.
@@ -233,7 +255,11 @@ One checkbox each: a session's work, and a commit that builds and passes on its 
   `src/source/convert.rs`, `src/source.rs`, `src/view/config.rs`, `src/view/mod.rs`, `Cargo.toml`,
   `tests/it/convert.rs`, `tests/it/main.rs`. *Verify:* `cargo test -j 2 --test it convert`: a file
   converted by `cat` and shown as SVG, a converter that fails said with its stderr, a list of three
-  converted once each, a table in an imported file refused with its line.
+  converted once each, a table in an imported file refused with its line. `starts-with` as a list,
+  where one prefix matches, and where none matches (the file left to the other backends); a
+  converter's `1.gz` winning over a lone `.gz` that the tar backend would open, and over a
+  converter with `gz`; the temporary file for `{in}` keeping `.1.gz`; a `starts-with` given as a
+  string refused, with its file and line.
 - [x] **Fences and pictures** — a fenced block in the language `sketch`, and a picture by path
   (`g.sketch`), in Markdown, in a zip and through a pipe, by stdin and by `{in}` with a temporary
   file deleted after; a failed block left as code; a document laid out again with no command run (`ps`, or a counter file that the fake
@@ -263,3 +289,5 @@ One checkbox each: a session's work, and a commit that builds and passes on its 
 
 - 2026-12-08 — Ready (spec-new).
 - 2026-12-08 — Implementing ([notes](0022-show-a-format-through-a-command-from-the-config-impl-20261208_1955.md)).
+- 2026-12-08 — Amended, with the owner: `starts-with` as a list, extensions with dots, the longest
+  match winning, and mandoc as the manual's example.
