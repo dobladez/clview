@@ -1134,7 +1134,7 @@ case. A command is a list of arguments, each cut into `Piece`s at its placeholde
   even with one page, unless `--no-pager` or a stdout that isn't a terminal forbids it
   (`Paging::pages`). Without the pager, `view` refuses a file whose source stands in for it with
   that line. `r` on such a page opens the file
-  again, changed on disk or not. The card says `A`, the default key: the backend can't see the
+  again, changed on disk or not, and a file held in another from its holder (`Pager::reopen`). The card says `A`, the default key: the backend can't see the
   keymap. A picture or a block (`Open::Whole`) can't show a
   page, so `asked` records the key in `REFUSED` and fails it, and `Backend::refused` gives the
   consent to the pager, which says its key once (`Pager::refused_on`, `say_refused`) and keeps it

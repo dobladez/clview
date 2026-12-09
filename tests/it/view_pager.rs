@@ -6816,10 +6816,38 @@ pub(crate) fn fake_dot(test: &str) -> &'static str {
     // PlantUML's too, which passes its diagram on the same way.
     for name in ["dot", "plantuml"] {
         let program = dir.join(name);
-        std::fs::write(&program, "#!/bin/sh\nexec sed '/^digraph$/d'\n").unwrap();
+        std::fs::write(&program, fake_dot_script()).unwrap();
         std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
     }
     Box::leak(format!("{}:/bin:/usr/bin", dir.display()).into_boxed_str())
+}
+
+/// The fake `dot`'s script ([`fake_dot`]): its `sed` named by its absolute path, so that it runs
+/// on a `PATH` that holds nothing but the fake.
+#[cfg(feature = "convert")]
+fn fake_dot_script() -> String {
+    let sed = ["/usr/bin/sed", "/bin/sed"].into_iter().find(|sed| Path::new(sed).is_file()).unwrap();
+    format!("#!/bin/sh\nexec {sed} '/^digraph$/d'\n")
+}
+
+/// A directory of `test`'s own with nothing in it, and the `PATH` that holds it alone, where no
+/// tool is installed: no `/bin` nor `/usr/bin`, where the machine's own `dot` may be.
+#[cfg(feature = "convert")]
+fn nothing_installed(test: &str) -> (PathBuf, &'static str) {
+    let bin = crate::view::tmp(test, "bin");
+    let _ = std::fs::remove_dir_all(&bin);
+    std::fs::create_dir_all(&bin).unwrap();
+    let path: &'static str = Box::leak(bin.display().to_string().into_boxed_str());
+    (bin, path)
+}
+
+/// Installs the fake `dot` in `bin` ([`fake_dot_script`]).
+#[cfg(feature = "convert")]
+fn install_dot(bin: &Path) {
+    use std::os::unix::fs::PermissionsExt as _;
+    let dot = bin.join("dot");
+    std::fs::write(&dot, fake_dot_script()).unwrap();
+    std::fs::set_permissions(&dot, std::fs::Permissions::from_mode(0o755)).unwrap();
 }
 
 /// `A` approves a document's refused block only as the status line names it when `A` comes. In a
@@ -7184,14 +7212,10 @@ fn approve_tool_a_block_stays_code_until_a() {
 #[cfg(all(feature = "convert", feature = "svg"))]
 #[test]
 fn not_installed_a_card_then_r_once_the_program_is_there() {
-    use std::os::unix::fs::PermissionsExt as _;
     if !pty_works() {
         return;
     }
-    let bin = crate::view::tmp("not-installed-r", "bin");
-    let _ = std::fs::remove_dir_all(&bin);
-    std::fs::create_dir_all(&bin).unwrap();
-    let path: &'static str = Box::leak(format!("{}:/bin:/usr/bin", bin.display()).into_boxed_str());
+    let (bin, path) = nothing_installed("not-installed-r");
     let terminal = Terminal { path: Some(path), ..KITTY };
     let graph = crate::view::tmp("not-installed-r", "g.dot");
     std::fs::write(&graph, dot_text("red")).unwrap();
@@ -7201,11 +7225,64 @@ fn not_installed_a_card_then_r_once_the_program_is_there() {
     let before = view.text().len();
     view.press("A");
     view.wait_until("nothing", |t| t.get(before..).is_some_and(|t| t.contains("nothing here asks to be approved")));
-    let dot = bin.join("dot");
-    std::fs::write(&dot, "#!/bin/sh\nexec sed '/^digraph$/d'\n").unwrap();
-    std::fs::set_permissions(&dot, std::fs::Permissions::from_mode(0o755)).unwrap();
+    install_dot(&bin);
     let before = view.text().len();
     view.press("r");
+    view.wait_until("the graph", |t| t.get(before..).is_some_and(|t| corners(t).last() == Some(&[255, 0, 0])));
+    view.press("q");
+    assert!(view.finish().success());
+}
+
+/// A Graphviz file in a zip, its `dot` not installed, gone into from the zip's list: the card says
+/// so; once `dot` is installed, `r` reads the file again from the zip and shows the graph.
+#[cfg(all(feature = "convert", feature = "svg", feature = "zip"))]
+#[test]
+fn not_installed_r_reads_a_file_held_in_a_zip_again() {
+    if !pty_works() {
+        return;
+    }
+    let (bin, path) = nothing_installed("not-installed-zip");
+    let terminal = Terminal { path: Some(path), ..KITTY };
+    let dir = crate::view::tmp("not-installed-zip", "unused").with_file_name("");
+    let zip = crate::zip::archive(&dir.join("graphs.zip"), &[("g.dot", dot_text("red").into_bytes()), ("h.dot", dot_text("blue").into_bytes())]);
+    let command = format!("exec '{BIN}' '{}' --no-config --approve-tools graphviz", zip.display());
+    let mut view = Session::start_command(terminal, &command, 80, 40);
+    view.wait_until("the list", |t| drawn(t, "1/2 · 2 per row"));
+    let before = view.text().len();
+    view.press("\r");
+    view.wait_until("the card", |t| t.get(before..).is_some_and(|t| pages_sent(t).iter().any(has_a_body)));
+    install_dot(&bin);
+    let before = view.text().len();
+    view.press("r");
+    view.wait_until("the graph", |t| t.get(before..).is_some_and(|t| corners(t).last() == Some(&[255, 0, 0])));
+    view.press("q");
+    assert!(view.finish().success());
+}
+
+/// A Graphviz file whose `dot` is neither installed nor approved: once `dot` is installed, `r`
+/// shows the card that asks, and the status line says what the key bound to `approve-tool` does,
+/// not what it said before; that key then shows the graph.
+#[cfg(all(feature = "convert", feature = "svg"))]
+#[test]
+fn not_installed_then_r_says_the_key_that_approves() {
+    if !pty_works() {
+        return;
+    }
+    let (bin, path) = nothing_installed("not-installed-ask");
+    let terminal = Terminal { path: Some(path), ..KITTY };
+    let graph = crate::view::tmp("not-installed-ask", "g.dot");
+    std::fs::write(&graph, dot_text("red")).unwrap();
+    let config = keys_config("not-installed-ask", "autosave-to = false\n[keys]\nA = \"none\"\nz = \"approve-tool\"\n");
+    let command = format!("exec '{BIN}' '{}' --config '{config}'", graph.display());
+    let mut view = Session::start_command(terminal, &command, 80, 40);
+    view.wait_until("the card", |t| pages_sent(t).iter().any(has_a_body));
+    assert!(!view.text().contains("to allow clv"), "nothing to approve yet");
+    install_dot(&bin);
+    let before = view.text().len();
+    view.press("r");
+    view.wait_until("what z does", |t| t.get(before..).is_some_and(|t| last_bar(t).contains("Press \"z\" to allow clv to use \"dot\"")));
+    let before = view.text().len();
+    view.press("z");
     view.wait_until("the graph", |t| t.get(before..).is_some_and(|t| corners(t).last() == Some(&[255, 0, 0])));
     view.press("q");
     assert!(view.finish().success());
@@ -7218,9 +7295,7 @@ fn not_installed_a_block_stays_code_and_the_status_line_says_so_once() {
     if !pty_works() {
         return;
     }
-    let bin = crate::view::tmp("not-installed-block", "bin");
-    std::fs::create_dir_all(&bin).unwrap();
-    let path: &'static str = Box::leak(format!("{}:/bin:/usr/bin", bin.display()).into_boxed_str());
+    let (_, path) = nothing_installed("not-installed-block");
     let terminal = Terminal { path: Some(path), ..KITTY };
     let md = crate::view::tmp("not-installed-block", "a.md");
     std::fs::write(&md, format!("# A graph\n\n```dot\n{}\n```\n", filled("red"))).unwrap();

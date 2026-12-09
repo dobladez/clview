@@ -599,3 +599,32 @@ card's did not.
   (`approve_tool_on_a_tile_shows_each_tile_that_asked`), and the graph shows.
 - **Seen failing**, with `src/source/convert.rs` as it was: `approve_tool_a_tiles_file_shows_the_full_card`
   never saw a page with the card's gray body after Enter.
+
+### Codex review, round 4
+
+Five findings on `5aa2f53..HEAD`, fixed in one commit:
+
+1. **`r` on a card for a file in an archive did nothing.** `Pager::reload` returned when the file
+   had no path on disk, before the branch that opens a card's file again. A page that stands in
+   for its file now goes to `Pager::reopen` there too, which opens it again from the list's tile it
+   came from. Test: `not_installed_r_reads_a_file_held_in_a_zip_again`.
+2. **A name with a character that XML forbids broke the card.** `card::escaped` kept `U+FFFE` and
+   `U+FFFF`, and the SVG backend refused the drawing. They are left out now, with the controls.
+   Tests: `a_card_opens_whatever_its_program_is_named` (a page, a tile and a whole card, through
+   the SVG backend) and an assertion in `a_cards_text_is_escaped_and_its_title_cut`.
+3. **The pager's tests of a missing program put `/bin:/usr/bin` on `PATH`**, where a Linux
+   machine's own `dot` may be: there they never reached the missing branch. They now give clv only
+   the test's directory (`nothing_installed`), and the fake `dot` runs `sed` by its absolute path
+   (`fake_dot_script`). The tests in `tests/it/convert.rs` gave the directory alone already. On
+   this Mac, `dot` is in `/opt/homebrew/bin`, so the mistake can't be seen failing here; the tests
+   pass with the fixture's directory alone.
+4. **`r` from the not-installed card to the card that asks lost the key's hint.**
+   `Pager::replace_with` gave the new level the old level's message, `None` too. Where the new source
+   asks for a consent and the old one didn't, the new level keeps what `Nav::allows` says. Test:
+   `not_installed_then_r_says_the_key_that_approves`, with `approve-tool` bound to `z`.
+5. **`card::wrapped` measured each prefix of a long word again**: quadratic, and worse. It and
+   `card::cut` now add each character's width once, in one pass. Test:
+   `a_long_name_is_wrapped_and_cut_in_one_pass` (10,000 characters, under 1 s).
+
+Seen failing, each fix reverted alone: item 1 (the graph never came after `r`), item 2 (both tests;
+the SVG backend refused the card), item 4 (the hint for `z` never came), item 5 (3.48 s).

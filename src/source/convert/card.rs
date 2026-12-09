@@ -142,37 +142,41 @@ fn units(glyphs: &[Glyph], plain: usize) -> usize {
     glyphs.iter().fold(0usize, |sum, (_, code)| sum.saturating_add(if *code { MONO } else { plain }))
 }
 
-/// `glyphs` cut into lines that fit `room` pixels at `size`, each character as wide as [`units`]
-/// says, between its words where it can; a word longer than a line is cut where the line ends.
+/// How wide `glyph` is, in thousandths of the font's size: code at [`MONO`], the rest at `plain`.
+fn width(glyph: &Glyph, plain: usize) -> usize {
+    if glyph.1 { MONO } else { plain }
+}
+
+/// `glyphs` cut into lines that fit `room` pixels at `size`, each character as wide as [`width`]
+/// says, between its words where it can; a word longer than a line is cut where the line ends. One
+/// pass, each width added once, so that a long name costs its length and no more.
 fn wrapped(glyphs: &[Glyph], room: usize, size: usize, plain: usize) -> Vec<Vec<Glyph>> {
     let most = room.saturating_mul(1000) / size.max(1);
-    let fits = |line: &[Glyph]| units(line, plain) <= most;
     let mut lines = Vec::new();
-    let mut line: Vec<Glyph> = Vec::new();
+    let (mut line, mut used): (Vec<Glyph>, usize) = (Vec::new(), 0);
     for word in glyphs.split(|(c, _)| c.is_whitespace()).filter(|word| !word.is_empty()) {
-        let mut word = word.to_vec();
         // The space between two words is code's where both sides of it are.
         let space = (' ', line.last().is_some_and(|(_, code)| *code) && word.first().is_some_and(|(_, code)| *code));
-        let mut joined = line.clone();
-        joined.push(space);
-        joined.extend_from_slice(&word);
-        if !line.is_empty() && fits(&joined) {
-            line = joined;
+        let joined = used.saturating_add(width(&space, plain)).saturating_add(units(word, plain));
+        if !line.is_empty() && joined <= most {
+            line.push(space);
+            line.extend_from_slice(word);
+            used = joined;
             continue;
         }
         if !line.is_empty() {
             lines.push(std::mem::take(&mut line));
+            used = 0;
         }
-        while !fits(&word) {
-            let mut end = word.len().saturating_sub(1);
-            while end > 1 && !fits(word.get(..end).unwrap_or_default()) {
-                end -= 1;
+        for glyph in word {
+            let wide = width(glyph, plain);
+            if !line.is_empty() && used.saturating_add(wide) > most {
+                lines.push(std::mem::take(&mut line));
+                used = 0;
             }
-            let rest = word.split_off(end.max(1));
-            lines.push(word);
-            word = rest;
+            line.push(*glyph);
+            used = used.saturating_add(wide);
         }
-        line = word;
     }
     if !line.is_empty() || lines.is_empty() {
         lines.push(line);
@@ -180,15 +184,20 @@ fn wrapped(glyphs: &[Glyph], room: usize, size: usize, plain: usize) -> Vec<Vec<
     lines
 }
 
-/// `glyphs` within `room` pixels at `size`: whole, or their start and a `…`.
+/// `glyphs` within `room` pixels at `size`: whole, or their start and a `…`, in one pass.
 fn cut(glyphs: &[Glyph], room: usize, size: usize, plain: usize) -> Vec<Glyph> {
     let most = room.saturating_mul(1000) / size.max(1);
     if units(glyphs, plain) <= most {
         return glyphs.to_vec();
     }
-    let mut kept = glyphs.to_vec();
-    while !kept.is_empty() && units(&kept, plain).saturating_add(plain) > most {
-        kept.pop();
+    let mut kept = Vec::new();
+    let mut used = plain;
+    for glyph in glyphs {
+        used = used.saturating_add(width(glyph, plain));
+        if used > most {
+            break;
+        }
+        kept.push(*glyph);
     }
     kept.push(('…', false));
     kept
@@ -208,9 +217,11 @@ fn spans(glyphs: &[Glyph]) -> String {
 }
 
 /// `text` as SVG's text may hold it: its markup characters escaped, and the characters that XML
-/// doesn't allow left out.
+/// doesn't allow left out: the controls but a tab and the line ends, and `U+FFFE` and `U+FFFF`
+/// (XML's `Char`; a `char` is never a surrogate). The controls from `U+007F` on, which XML allows,
+/// go too, since no card has a use for them.
 fn escaped(text: &str) -> String {
-    let allowed = |c: &char| !c.is_control() || matches!(c, '\t' | '\n' | '\r');
+    let allowed = |c: &char| matches!(c, '\t' | '\n' | '\r') || !(c.is_control() || matches!(c, '\u{FFFE}' | '\u{FFFF}'));
     text.chars().filter(allowed).collect::<String>().replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;").replace('"', "&quot;")
 }
 
@@ -248,11 +259,32 @@ mod tests {
         assert!(!page.contains('`'), "no backticks");
     }
 
+    /// A long name with no space in it costs its length to wrap and to cut, never its square: 10,000
+    /// characters, which the wrap that measured each line again took seconds over, in well under one.
+    #[test]
+    fn a_long_name_is_wrapped_and_cut_in_one_pass() {
+        let long = "x".repeat(10_000);
+        let start = std::time::Instant::now();
+        let lines = wrapped(&glyphs(&[code(long.clone())]), 640, 20, PLAIN);
+        let title = cut(&glyphs(&[code(long.clone())]), 640, 26, BOLD);
+        let drawn = page(&[code(long.clone())], &[vec![words("by running "), code(long.clone())]]);
+        let tiled = tile(&[code(long)]);
+        let took = start.elapsed();
+        assert!(took < std::time::Duration::from_secs(1), "{took:?}");
+        // 640 pixels at 20: 32,000 thousandths, 53 characters of code.
+        assert!(lines.iter().rev().skip(1).all(|line| line.len() == 53), "full lines");
+        assert_eq!(lines.iter().map(Vec::len).sum::<usize>(), 10_000, "nothing lost");
+        // At 26, 24,615 thousandths: the `…`'s room at the bold title's 650, and 39 characters of code.
+        assert_eq!(title.len(), 39 + 1);
+        assert!(!drawn.is_empty() && !tiled.is_empty());
+    }
+
     /// What a card says is escaped, and what XML can't hold is left out, so a name from the config
     /// can't break the drawing; a long title is cut.
     #[test]
     fn a_cards_text_is_escaped_and_its_title_cut() {
         assert_eq!(escaped("a<b>&\"c\u{1}"), "a&lt;b&gt;&amp;&quot;c");
+        assert_eq!(escaped("missing\u{FFFF}\u{FFFE}\u{FFFD}\u{10FFFF}"), "missing\u{FFFD}\u{10FFFF}");
         let long = "x".repeat(200);
         let page = String::from_utf8(page(&[code(long.clone())], &[vec![words(long.clone())]])).unwrap();
         assert!(page.contains("x</tspan>…") && !page.contains(&long), "the title cut, the text wrapped");

@@ -4226,11 +4226,19 @@ impl Pager<'_> {
             self.relist_from_disk(disk, opener);
             return;
         }
-        let Some((disk, path, stamp)) = self.on_disk_now() else { return };
+        let stands_in = !self.level.nav.list && self.level.source.stands_in().is_some();
+        let Some((disk, path, stamp)) = self.on_disk_now() else {
+            // A page in place of a file held in another, such as an archive's: opened again from
+            // its holder, as `A` opens it ([`Pager::reopen`]).
+            if stands_in {
+                self.reopen(opener);
+            }
+            return;
+        };
         self.level.nav.disk = self.said(disk);
         match disk {
             // A page in place of the file says to install a program, then `r`: it is opened again.
-            Disk::Same if !self.level.nav.list && self.level.source.stands_in().is_some() => self.reopen(opener),
+            Disk::Same if stands_in => self.reopen(opener),
             Disk::Same | Disk::Gone => {}
             Disk::Changed => {
                 let Some(path) = path.to_str().map(str::to_owned) else {
@@ -4462,7 +4470,11 @@ impl Pager<'_> {
         // The keys' reminder stays as the tile left it: it shows until a key.
         level.nav.hint = opened && self.level.nav.hint;
         level.nav.help = self.level.nav.help;
-        level.nav.message.clone_from(&self.level.nav.message);
+        // What the line said goes on, unless the file now asks for a key where it didn't: then what
+        // that key does ([`Nav::allows`]).
+        if level.source.consent().is_none() || self.level.source.consent().is_some() {
+            level.nav.message.clone_from(&self.level.nav.message);
+        }
         // The places to come back to are the file's, whatever its layout: each by its paragraph.
         level.nav.jumps = std::mem::take(&mut self.level.nav.jumps);
         // As deep in links as it was; and the place a link into it named, if it is still waited

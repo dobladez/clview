@@ -2263,6 +2263,27 @@ mod tests {
         assert_eq!(sleeping(), 0);
     }
 
+    /// A card whose program's name holds characters that XML forbids still opens, as a page and as
+    /// a tile: they are left out of its SVG.
+    #[cfg(feature = "svg")]
+    #[test]
+    fn a_card_opens_whatever_its_program_is_named() {
+        let name = "missing\u{FFFF}\u{FFFE}\u{1}";
+        let notice = || Notice {
+            title: vec![code(name), words(" is not installed")],
+            paragraphs: vec![vec![words("by running "), code(name)]],
+            tile: vec![code(name), words(" not installed")],
+            line: String::new(),
+        };
+        let room = Room { cols: 80, rows: 24, cell_w: 10.0, cell_h: 20.0, gap: 2, per_row: None };
+        let options = OwnedOptions::default();
+        for how in [Open::At(room), Open::Tile(room), Open::Whole] {
+            if let Err(why) = carded("a.dot", notice(), None, &options.parsed(), how) {
+                panic!("{why}");
+            }
+        }
+    }
+
     /// The cards and their lines name the program in straight double quotes, `"dot"`: as code on a
     /// card, escaped for SVG, and as they are in a line. The card says what `A` allows, and the
     /// card for a program not installed says to press `"r"`.
