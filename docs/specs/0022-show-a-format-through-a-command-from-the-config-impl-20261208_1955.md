@@ -328,3 +328,31 @@ The owner chose the words that a reader sees: "external tool" and "approve", nev
 - **Seen failing**, each change reverted and copied back (`cmp`):
   - `convert_help_tables_the_external_tools_in_80_columns`, with the last column not wrapped;
   - `convert_help_lists_the_external_tools_of_the_config`, with the cells not made printable.
+
+## A supervisor outlives clv
+
+Round 2's item 3, a Ctrl-C before raw mode, which killed clv before `Backend::stop`. The owner
+chose the supervisor, with a pipe for a lifeline.
+
+- **The supervisor.** `clv --run-capped <dir> <stdin> <program> <args…>` no longer `exec`s the
+  program. It calls `setsid`, caps the files, and starts the program with `process_group(0)`, its
+  stdin the file `<stdin>` or `/dev/null`. It waits for the program with `waitid` and `NOWAIT`,
+  kills its group before the reap, and exits with the program's code, or raises its signal.
+- **The lifeline.** The supervisor's stdin is a pipe from `std::io::pipe`. clv keeps the writer in
+  `ACTIVE`, close-on-exec. The program never gets the reader, since its stdin is its own. At the
+  pipe's end, the supervisor kills the program's group, and removes `<dir>`, the command's
+  `Private` directory. clv stops a command by closing its lifeline, and kills the supervisor only
+  if it hasn't ended 1 s later (`GRACE`).
+- **No feed through a pipe.** The supervisor's stdin is the lifeline, so a file with no path is
+  now written to `in.<extension>` in the `Private` directory for stdin too, and the supervisor
+  opens it. `Feed` is a path or nothing.
+- **The unit tests** run the program with no supervisor (`SUPERVISED` is false), and clv kills the
+  group itself, as before.
+- **A flaky test, fixed.** `convert_r_runs_a_converters_command_again_once_its_file_changed`
+  counted the runs as soon as anything was sent after `r`, which can come before the command runs
+  again. It failed two times in three with the supervisor. It now waits for the third run.
+- **Seen failing**, each change reverted and copied back (`cmp`):
+  - `convert_clv_killed_leaves_no_command_and_no_directory`: on the commit before, and with the
+    supervisor deaf to its lifeline, both `sleep`s stayed; with the directory left, it stayed;
+  - `convert_a_failure_is_said_with_its_stderr`, a command killed by SIGTERM: without the signal
+    raised, `exit status 143`.

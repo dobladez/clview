@@ -157,6 +157,9 @@ fn convert_a_failure_is_said_with_its_stderr() {
     let said = |run: &str| refused(&shown(&home("convert-failed", &sketch(run)), &file, &[]));
     let failed = said(r#"["sh", "-c", "echo 'bad input' >&2; echo more >&2; exit 3"]"#);
     assert!(failed.contains("a.sketch: sh failed (exit status 3): bad input; more"), "{failed}");
+    // Its supervisor ends as it did, by its signal too.
+    let killed = said(r#"["sh", "-c", "echo 'terminated' >&2; kill -TERM $$"]"#);
+    assert!(killed.contains("a.sketch: sh failed (killed by signal 15): terminated"), "{killed}");
     let missing = said(r#"["clv-no-such-converter", "{in}"]"#);
     assert!(missing.contains("a.sketch: its program, clv-no-such-converter, isn't found"), "{missing}");
     let unknown = said(r#"["echo", "hello"]"#);
@@ -468,10 +471,52 @@ fn convert_fence_what_a_converter_wrote_runs_no_converter() {
 /// never reaches the terminal.
 #[test]
 fn convert_run_capped_names_a_program_it_cant_run_printable() {
-    let out = crate::bin::clv().args(["--run-capped", "/no/such/\u{1b}]0;owned\u{7}program"]).output().unwrap();
+    let out = crate::bin::clv().args(["--run-capped", "", "", "/no/such/\u{1b}]0;owned\u{7}program"]).output().unwrap();
     assert!(!out.status.success());
     let said = text(&out.stderr);
-    assert!(said.contains("program") && !said.contains('\u{1b}') && !said.contains('\u{7}'), "{said:?}");
+    assert!(said.contains("/no/such/") && said.contains("program") && !said.contains('\u{1b}') && !said.contains('\u{7}'), "{said:?}");
+}
+
+/// clv killed with SIGKILL while an external tool runs, so that it cleans up nothing itself: the
+/// supervisor that started the tool sees clv gone, kills the tool's processes and removes its
+/// private directory.
+#[test]
+fn convert_clv_killed_leaves_no_command_and_no_directory() {
+    let file = written("convert-killed", "a.sketch", drawing("red"));
+    let temp = file.with_file_name("temp");
+    let _ = std::fs::remove_dir_all(&temp);
+    std::fs::create_dir_all(&temp).unwrap();
+    let started = file.with_file_name("started");
+    let _ = std::fs::remove_file(&started);
+    // A child left in the background, and the command itself, both asleep.
+    let run = format!(r#"["sh", "-c", "sleep 1000043 & echo \"$1\" > '{}'; exec sleep 1000043", "sh", "{{out}}"]"#, started.display());
+    let home = home("convert-killed", &format!("{}time = 300\n", sketch(&run)));
+    let mut clv = crate::bin::clv()
+        .args([file.to_str().unwrap(), "--protocol", "kitty"])
+        .env("XDG_CONFIG_HOME", &home)
+        .env("TMPDIR", &temp)
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .spawn()
+        .unwrap();
+    let sleeping = || {
+        let ps = std::process::Command::new("ps").args(["-axo", "command="]).output().unwrap();
+        String::from_utf8_lossy(&ps.stdout).lines().filter(|line| line.trim_start().starts_with("sleep 1000043")).count()
+    };
+    let waited = |what: &str, done: &dyn Fn() -> bool| {
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
+        while !done() {
+            assert!(std::time::Instant::now() < deadline, "{what} never happened");
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+    };
+    waited("both asleep", &|| sleeping() == 2 && started.exists());
+    let out = PathBuf::from(std::fs::read_to_string(&started).unwrap().trim());
+    assert!(out.parent().unwrap().starts_with(&temp) && out.parent().unwrap().exists(), "{}", out.display());
+    clv.kill().unwrap();
+    let _ = clv.wait();
+    waited("no sleep left", &|| sleeping() == 0);
+    waited("no directory left", &|| std::fs::read_dir(&temp).unwrap().next().is_none());
 }
 
 /// An epub that a converter wrote runs no converter for what is in it, by itself: a picture whose

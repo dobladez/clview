@@ -24,11 +24,16 @@ decision:
 
 ## Decision
 
-- **A trampoline, and a wall-clock limit only.** clv starts the program through itself, as
-  `clv --run-capped <program> <args>`. That process calls `setsid` (rustix) and then `exec`s the
-  program (std's `CommandExt::exec`, which is safe). So the program leads a session and a process
-  group, with no controlling terminal. At the external tool's `time`, or past 128 MiB of output, clv
-  kills the whole group. clv sets no CPU limit and no heap limit.
+- **A supervisor, and a wall-clock limit only.** clv starts the program through itself, as
+  `clv --run-capped <dir> <stdin> <program> <args>`. That process, the supervisor, calls `setsid`
+  (rustix) and starts the program in a process group of its own (std's `process_group(0)`). So the
+  program has no controlling terminal. At the external tool's `time`, or past 128 MiB of output,
+  the program's whole group is killed. clv sets no CPU limit and no heap limit.
+- **A lifeline tells the supervisor that clv is gone.** The supervisor's stdin is a pipe whose one
+  writer is clv, close-on-exec. The pipe ends when clv closes it, or when clv ends, however it
+  ended: SIGKILL, or a Ctrl-C before the pager. Then the supervisor kills the program's group and
+  removes clv's private directory for the command. clv stops a command the same way, by closing its
+  lifeline. The supervisor exits as the program did, with its code or by its signal.
 - **The presets ask first.** Graphviz, PlantUML and Typst are active when their programs are on
   `PATH`. Each runs only once the option `approve-tools` names it. A file shows a page that asks for
   it, and `A` approves it and keeps the choice in the autosave file. An external tool that the
@@ -55,10 +60,15 @@ decision:
 On macOS 26 (arm64), with Homebrew's graphviz 16.1.2 and plantuml 1.2026.10, on
 2026-12-08:
 
-- **The trampoline.** Under script(1), `clv --run-capped sh -c 'ps -o pid=,pgid=,tty= -p $$; :
-  < /dev/tty'` printed the shell's own pid as its group, `??` as its terminal, and
-  `/dev/tty: Device not configured`. `tests/it/convert.rs`'s `convert_the_command_has_no_terminal`
-  checks it.
+- **The supervisor.** On 2026-12-09 (macOS 26.7.3), under script(1), with a stdin that stays
+  open, `sleep 4 | script -q /dev/null sh -c "clv --run-capped '' '' sh -c 'ps -o pid=,pgid=,tty=
+  -p \$\$; ps -o pid=,pgid=,tty= -p \$PPID; : < /dev/tty'"` printed the shell's own pid as its
+  group, and the supervisor's as its own, both with `??` as their terminal, and `/dev/tty: Device
+  not configured`. `tests/it/convert.rs`'s `convert_the_command_has_no_terminal` checks it.
+  Under script(1) alone, clv leads the session, and `setsid` refuses it.
+- **The lifeline.** `convert_clv_killed_leaves_no_command_and_no_directory` kills clv with SIGKILL
+  while a command and a child it left sleep. Both end, and the private directory goes. With the
+  supervisor deaf to its lifeline, both `sleep`s stayed; with the directory left alone, it stayed.
 - **PlantUML's `!include`.** Homebrew's `plantuml` is a script that runs `java -jar plantuml.jar
   "$@"`, so a `-D` argument goes to PlantUML as a preprocessor variable, never to the JVM. The
   security profile is read from the environment. With a diagram that includes a file:
@@ -100,6 +110,14 @@ On macOS 26 (arm64), with Homebrew's graphviz 16.1.2 and plantuml 1.2026.10, on
 - **`pre_exec` with `setsid`**: needs `unsafe`, which the crate forbids.
 - **`process_group(0)` alone**: gives a group to kill, but the program keeps the terminal, and can
   read keys from `/dev/tty` or write to the screen under the pager.
+- **A trampoline that `exec`s the program**, clv's first design: it leaves nothing to clean up after
+  clv. When clv died before its exit, by SIGKILL or a Ctrl-C before raw mode, the command ran on to
+  its end, and its private directory stayed.
+- **The supervisor watching its stderr for clv's end**: the program writes to that pipe too, and
+  how macOS reports a closed reader to a writer (`POLLHUP`, `POLLERR`) would need a check. A pipe
+  for this alone ends plainly.
+- **A handler for SIGINT in clv**: needs `unsafe` or a new crate, and catches neither SIGKILL nor a
+  crash.
 - **The presets run at once**: PlantUML's `!include` and Typst's files under `--root` read more than
   the file shown. A document from elsewhere could make them read the reader's files into a picture.
   The reader approves each once.
@@ -125,8 +143,10 @@ On macOS 26 (arm64), with Homebrew's graphviz 16.1.2 and plantuml 1.2026.10, on
 - **Accepted:** a command has no CPU or heap limit, only its time. A preset not yet approved shows a
   page that asks, and a document's block of it stays code until `A`. PlantUML's local `!include`
   doesn't work in the preset; a reader's own table can set `JAVA_TOOL_OPTIONS`. A build without the
-  SVG backend can't draw the page that asks, so the file fails, saying the same.
-- **Follow-ups:** `[open-with]` can use the same trampoline. The output can't follow the window or
+  SVG backend can't draw the page that asks, so the file fails, saying the same. If a supervisor
+  doesn't end within 1 s of its lifeline's end, clv kills it, and the program may outlive it. A
+  process that leaves the program's group outlives it too.
+- **Follow-ups:** `[open-with]` can use the same supervisor. The output can't follow the window or
   the theme yet
   ([backlog](../backlog.md#an-external-tools-output-that-follows-the-window-and-the-theme)).
 - **Revisit when:** Typst is checked, or PlantUML's include path can be set without the JVM's

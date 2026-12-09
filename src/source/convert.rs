@@ -3,11 +3,13 @@
 //! ([`run`]): without a shell and without a terminal, under a time limit and a cap on its output,
 //! its whole process group killed past either.
 //!
-//! The program is started through clv itself, run again as `clv --run-capped <program> <args…>`
-//! ([`run_capped`]): that trampoline takes a session of its own (`setsid`), so the program has no
-//! controlling terminal and leads a process group, then becomes the program (`exec`). std has no
-//! safe `setsid` before `exec`, and this crate has no `unsafe`. Until the trampoline's `setsid` is
-//! done, the trampoline leads no group, so a kill goes to its process alone.
+//! The program is started through clv itself, run again as a supervisor, `clv --run-capped <dir>
+//! <stdin> <program> <args…>` ([`run_capped`]). The supervisor takes a session of its own
+//! (`setsid`), so the program has no controlling terminal, and starts the program in a process group
+//! of its own. std has no safe `setsid` before `exec`, and this crate has no `unsafe`. The
+//! supervisor's stdin is a lifeline, a pipe whose one writer is clv: at its end, however clv ended,
+//! the supervisor kills the program's group and removes clv's private directory for it. clv stops a
+//! command the same way, by closing its lifeline.
 
 use std::collections::hash_map::DefaultHasher;
 use std::hash::{Hash as _, Hasher as _};
@@ -42,15 +44,110 @@ const POLL: Duration = Duration::from_millis(10);
 /// still hold the pipe.
 const STDERR_GRACE: Duration = Duration::from_millis(100);
 
-/// The trampoline, `clv --run-capped <program> <args…>`: a session of its own, so no controlling
-/// terminal, then `program` run in its place with `args`. Returns only when either fails.
+/// The supervisor, `clv --run-capped <dir> <stdin> <program> <args…>`: a session of its own, so no
+/// controlling terminal, and `program` started with `args` in a process group of its own, its stdin
+/// the file `stdin` (`/dev/null` where it is empty), its stdout and stderr the supervisor's. The
+/// supervisor's own stdin is the lifeline ([`Lifeline`]), which the program never gets. When the
+/// program ends, its group is killed, so that nothing it left goes on, and then it is reaped. The
+/// supervisor then exits as the program did: with its status, or by its signal. Returns only when
+/// the program can't be started.
 pub(crate) fn run_capped(args: &[String]) -> Result<(), String> {
     use std::os::unix::process::CommandExt as _;
-    let Some((program, rest)) = args.split_first() else { return Err("--run-capped needs a program to run".into()) };
+    let [dir, stdin, program, rest @ ..] = args else { return Err("--run-capped needs a directory, a file for stdin and a program".into()) };
     rustix::process::setsid().map_err(|e| format!("{program}: no session of its own ({e})"))?;
     capped_files().map_err(|e| format!("{program}: its files can't be capped ({e})"))?;
-    let error = Command::new(program).args(rest).exec();
-    Err(format!("{program}: {error}"))
+    let stdin = match stdin.is_empty() {
+        true => Stdio::null(),
+        false => Stdio::from(std::fs::File::open(stdin).map_err(|e| format!("{stdin}: {e}"))?),
+    };
+    let lifeline: &'static Lifeline = Box::leak(Box::new(Lifeline { watched: Mutex::new(Watched::default()), dir: PathBuf::from(dir) }));
+    std::thread::Builder::new().name("lifeline".into()).spawn(move || lifeline.watch()).map_err(|e| format!("{program}: no lifeline ({e})"))?;
+    let mut child = {
+        let mut watched = lifeline.lock();
+        if watched.gone {
+            lifeline.clean();
+            std::process::exit(1);
+        }
+        let child = Command::new(program).args(rest).stdin(stdin).process_group(0).spawn().map_err(|e| format!("{program}: {e}"))?;
+        watched.child = Some(rustix::process::Pid::from_child(&child));
+        child
+    };
+    let pid = rustix::process::Pid::from_child(&child);
+    // Waited for without being reaped, so that its id, which its group's is, stays its own until the
+    // group is killed.
+    while let Err(rustix::io::Errno::INTR) = waited_for(pid) {}
+    let (status, gone) = {
+        let mut watched = lifeline.lock();
+        kill(pid);
+        let status = child.wait();
+        watched.reaped = true;
+        (status, watched.gone)
+    };
+    if gone {
+        lifeline.clean();
+    }
+    match status {
+        Ok(status) => exit_as(status),
+        Err(e) => Err(format!("{program}: {e}")),
+    }
+}
+
+/// Until the process `pid` has exited, left unreaped.
+fn waited_for(pid: rustix::process::Pid) -> rustix::io::Result<()> {
+    use rustix::process::{WaitId, WaitIdOptions, waitid};
+    waitid(WaitId::Pid(pid), WaitIdOptions::EXITED | WaitIdOptions::NOWAIT).map(|_| ())
+}
+
+/// The supervisor exited as `status` says its program did: by the same signal, raised on itself, or
+/// with the same code. A signal that doesn't end it (one that Rust's runtime handles, as `SIGPIPE`)
+/// gives the shell's code, 128 and the signal.
+fn exit_as(status: ExitStatus) -> ! {
+    use std::os::unix::process::ExitStatusExt as _;
+    if let Some(signal) = status.signal().and_then(rustix::process::Signal::from_named_raw) {
+        let _ = rustix::process::kill_process(rustix::process::getpid(), signal);
+    }
+    std::process::exit(status.code().unwrap_or_else(|| status.signal().map_or(1, |signal| signal.saturating_add(128))))
+}
+
+/// What the supervisor's lifeline watches over: the program's process, once it is started, and
+/// clv's private directory for it, removed if clv is gone.
+struct Lifeline {
+    watched: Mutex<Watched>,
+    dir: PathBuf,
+}
+
+#[derive(Default)]
+struct Watched {
+    child: Option<rustix::process::Pid>,
+    /// Whether the program has been reaped: its id is no longer its own.
+    reaped: bool,
+    /// Whether the lifeline has ended: clv is gone, or has stopped the command.
+    gone: bool,
+}
+
+impl Lifeline {
+    fn lock(&self) -> std::sync::MutexGuard<'_, Watched> {
+        self.watched.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// The supervisor's stdin read to its end, which clv never writes to: its end, or a failure,
+    /// means that clv is gone, or has stopped the command. Then the program's group is killed, if it
+    /// is running; the supervisor reaps it and exits.
+    fn watch(&self) {
+        let _ = std::io::copy(&mut std::io::stdin().lock(), &mut std::io::sink());
+        let mut watched = self.lock();
+        watched.gone = true;
+        if let (Some(pid), false) = (watched.child, watched.reaped) {
+            kill(pid);
+        }
+    }
+
+    /// clv's private directory for the command removed, if it named one.
+    fn clean(&self) {
+        if !self.dir.as_os_str().is_empty() {
+            let _ = std::fs::remove_dir_all(&self.dir);
+        }
+    }
 }
 
 /// The most a file the program writes may hold ([`MAX_OUTPUT`] and a byte, so that `{out}` past it
@@ -134,10 +231,8 @@ pub(super) fn filled(pieces: &[Piece], places: &Places<'_>) -> String {
 pub(super) enum Feed {
     /// Nothing: `/dev/null`.
     Null,
-    /// A file of its own, from its start.
-    File(std::fs::File),
-    /// These bytes, written to it through a pipe.
-    Bytes(Arc<Vec<u8>>),
+    /// The file at this path, from its start, which the supervisor opens.
+    File(PathBuf),
 }
 
 /// A command to run, its placeholders filled.
@@ -146,6 +241,8 @@ pub(super) struct Job<'a> {
     pub(super) argv: &'a [String],
     /// Where it runs.
     pub(super) dir: &'a Path,
+    /// clv's private directory for it, which its supervisor removes if clv is gone.
+    pub(super) private: Option<&'a Path>,
     /// The environment it gets beside clv's.
     pub(super) env: &'a [(String, String)],
     pub(super) stdin: Feed,
@@ -240,34 +337,14 @@ fn run_now(job: Job<'_>) -> Result<Vec<u8>, Failure> {
     // Run by the path found here, never looked up again by `exec`: a `PATH` with `.` or an empty
     // entry in it would find a program beside the input, in `{dir}`, where the command runs.
     let Some(resolved) = resolved(program, job.dir) else { return Err(Failure::NotFound(program.clone())) };
-    let mut command = started(&resolved, args);
-    let feed = match job.stdin {
-        Feed::Null => {
-            command.stdin(Stdio::null());
-            None
-        }
-        Feed::File(file) => {
-            command.stdin(Stdio::from(file));
-            None
-        }
-        Feed::Bytes(bytes) => {
-            command.stdin(Stdio::piped());
-            Some(bytes)
-        }
-    };
+    let (lifeline, line) = std::io::pipe().map_err(|e| Failure::Broken(format!("no lifeline ({e})")))?;
+    let mut command = started(&resolved, args, job.private, &job.stdin, lifeline)?;
     let stdout = match job.out {
         Some(_) => Stdio::null(),
         None => Stdio::piped(),
     };
     command.current_dir(job.dir).envs(job.env.iter().map(|(key, value)| (key, value))).stdout(stdout).stderr(Stdio::piped());
-    let (mut child, group) = Group::spawned(&mut command, &ACTIVE)?;
-    if let (Some(bytes), Some(mut stdin)) = (feed, child.stdin.take()) {
-        // A program that doesn't read it all ends the write: its pipe closes.
-        let _ = std::thread::Builder::new().name("to converter".into()).spawn(move || {
-            use std::io::Write as _;
-            let _ = stdin.write_all(&bytes);
-        });
-    }
+    let (mut child, group) = Group::spawned(&mut command, line, &ACTIVE)?;
     let stderr = child.stderr.take().map(read_stderr);
     let stdout = child.stdout.take().map(|stdout| read_stdout(stdout, job.most));
     let deadline = Instant::now().checked_add(job.time);
@@ -293,35 +370,50 @@ fn run_now(job: Job<'_>) -> Result<Vec<u8>, Failure> {
     }
 }
 
-/// The command that starts `program` with `args`: through the trampoline ([`run_capped`]), this
-/// clv run again, so that it has a session of its own.
+/// The command that starts `program` with `args`: through the supervisor ([`run_capped`]), this
+/// clv run again, so that it has a session of its own, with `lifeline` for its stdin.
 #[cfg(not(test))]
-fn started(program: &Path, args: &[String]) -> Command {
+fn started(program: &Path, args: &[String], private: Option<&Path>, stdin: &Feed, lifeline: std::io::PipeReader) -> Result<Command, Failure> {
     let exe = std::env::current_exe().unwrap_or_else(|_| PathBuf::from(crate::NAME));
     let mut command = Command::new(exe);
-    command.arg("--run-capped").arg(program).args(args);
-    command
+    let stdin = match stdin {
+        Feed::Null => Path::new(""),
+        Feed::File(path) => path.as_path(),
+    };
+    command.arg("--run-capped").arg(private.unwrap_or(Path::new(""))).arg(stdin).arg(program).args(args).stdin(Stdio::from(lifeline));
+    Ok(command)
 }
 
 /// The command that starts `program` with `args`, for the tests, whose binary can't be run again as
-/// `clv --run-capped`: in a process group of its own at once, as the trampoline's `setsid` makes one
-/// (its session, which the integration tests see, apart).
+/// `clv --run-capped`: in a process group of its own at once, as the supervisor starts it (its
+/// session, which the integration tests see, apart), with no lifeline.
 #[cfg(test)]
-fn started(program: &Path, args: &[String]) -> Command {
+fn started(program: &Path, args: &[String], _private: Option<&Path>, stdin: &Feed, _lifeline: std::io::PipeReader) -> Result<Command, Failure> {
     use std::os::unix::process::CommandExt as _;
     let mut command = Command::new(program);
-    command.args(args).process_group(0);
-    command
+    let stdin = match stdin {
+        Feed::Null => Stdio::null(),
+        Feed::File(path) => Stdio::from(std::fs::File::open(path).map_err(|e| Failure::Broken(e.to_string()))?),
+    };
+    command.args(args).process_group(0).stdin(stdin);
+    Ok(command)
 }
 
-/// What runs for the converters now, for [`Backend::stop`] to stop as clv exits: the groups of the
-/// commands not yet reaped, by their ids, and the private directories not yet removed. A command is
-/// started and a directory made under this lock, and listed before it is let go of, so that clv
-/// can't exit between the two with one unlisted. A group is let go of here before its command is
-/// reaped, under the lock too, so that its id is never another process's when it is signalled from
-/// here.
+/// Whether a command runs under a supervisor, which kills its group when it ends or when its lifeline
+/// does: not in the unit tests, where clv kills the group itself.
+const SUPERVISED: bool = !cfg!(test);
+
+/// How long a supervisor has to end once its lifeline is closed, before clv kills it.
+const GRACE: Duration = Duration::from_secs(1);
+
+/// What runs for the converters now, for [`Backend::stop`] to stop as clv exits: the commands not
+/// yet reaped, by their supervisors' ids, each with the writer of its lifeline, and the private
+/// directories not yet removed. A command is started and a directory made under this lock, and
+/// listed before it is let go of, so that clv can't exit between the two with one unlisted. A
+/// command is let go of here before it is reaped, under the lock too, so that its id is never
+/// another process's when it is signalled from here.
 struct Active {
-    groups: Vec<rustix::process::Pid>,
+    groups: Vec<(rustix::process::Pid, std::io::PipeWriter)>,
     dirs: Vec<PathBuf>,
     /// Whether clv is exiting: no command is started from now on, and no directory made.
     stopped: bool,
@@ -337,64 +429,92 @@ fn locked(active: &Mutex<Active>) -> std::sync::MutexGuard<'_, Active> {
 /// What clv says of a command or a directory refused as it exits.
 const STOPPED: &str = "clv is exiting";
 
-/// Every command still running in `active` killed with its group, and every private directory
-/// removed; and none started or made from now on.
+/// Every command still running in `active` stopped ([`stopped`]), all at once, and every private
+/// directory removed; and none started or made from now on. The lock is held throughout, so that no
+/// command is reaped while it is signalled.
 fn stop_all(active: &Mutex<Active>) {
     let mut active = locked(active);
     active.stopped = true;
-    for group in std::mem::take(&mut active.groups) {
-        kill(group);
+    let pids: Vec<rustix::process::Pid> = std::mem::take(&mut active.groups).into_iter().map(|(pid, _lifeline)| pid).collect();
+    let deadline = Instant::now().checked_add(GRACE);
+    for pid in pids {
+        stopped(pid, deadline);
     }
     for dir in std::mem::take(&mut active.dirs) {
         let _ = std::fs::remove_dir_all(dir);
     }
 }
 
-/// A command's process group: its process's id, which the trampoline's `setsid` makes the group's,
-/// and the list it is in.
+/// A command: its supervisor's id, and the list it is in with its lifeline.
 struct Group(rustix::process::Pid, &'static Mutex<Active>);
 
 impl Group {
-    /// `command` started, and its group listed in `active` under the same lock; or refused, once clv
-    /// is exiting.
-    fn spawned(command: &mut Command, active: &'static Mutex<Active>) -> Result<(Child, Self), Failure> {
+    /// `command` started, and listed in `active` with `lifeline`, the writer of its lifeline, under
+    /// the same lock; or refused, once clv is exiting.
+    fn spawned(command: &mut Command, lifeline: std::io::PipeWriter, active: &'static Mutex<Active>) -> Result<(Child, Self), Failure> {
         let mut list = locked(active);
         if list.stopped {
             return Err(Failure::Broken(STOPPED.into()));
         }
         let child = command.spawn().map_err(|e| Failure::Broken(e.to_string()))?;
         let pid = rustix::process::Pid::from_child(&child);
-        list.groups.push(pid);
+        list.groups.push((pid, lifeline));
         Ok((child, Self(pid, active)))
     }
 
-    /// `child`, this group's command, reaped, once it is let go of as running.
+    /// `child`, this command, reaped, once it is let go of as running.
     fn reap(&self, child: &mut Child) -> std::io::Result<ExitStatus> {
-        locked(self.1).groups.retain(|group| *group != self.0);
+        locked(self.1).groups.retain(|(group, _)| *group != self.0);
         child.wait()
     }
 
-    /// Every process in the group killed ([`kill`]).
+    /// The command stopped ([`stopped`]), or, where it has ended, its lifeline closed.
     fn kill(&self) {
-        kill(self.0);
+        let lifeline = {
+            let mut list = locked(self.1);
+            let at = list.groups.iter().position(|(group, _)| *group == self.0);
+            at.map(|at| list.groups.swap_remove(at))
+        };
+        drop(lifeline);
+        stopped(self.0, Instant::now().checked_add(GRACE));
     }
 
-    /// Whether the command has ended, left unreaped (`WNOWAIT`), so that its id stays its own until
-    /// [`Child::wait`] reaps it. Interrupted, it hasn't yet.
+    /// Whether the command has ended ([`ended`]).
     fn ended(&self) -> std::io::Result<bool> {
-        use rustix::process::{WaitId, WaitIdOptions, waitid};
-        match waitid(WaitId::Pid(self.0), WaitIdOptions::EXITED | WaitIdOptions::NOHANG | WaitIdOptions::NOWAIT) {
-            Ok(status) => Ok(status.is_some()),
-            Err(rustix::io::Errno::INTR) => Ok(false),
-            Err(e) => Err(e.into()),
-        }
+        ended(self.0)
     }
 }
 
-/// The command whose process is `pid` killed, then every process in its group. Its own process
-/// first: before the trampoline's `setsid` it leads no group, and killed by its id, it can't go on to
-/// `exec` and start another. Asked before the command is reaped, so that its id can't be another
-/// process's meanwhile.
+/// Whether the process `pid` has ended, left unreaped (`WNOWAIT`), so that its id stays its own
+/// until [`Child::wait`] reaps it. Interrupted, it hasn't yet.
+fn ended(pid: rustix::process::Pid) -> std::io::Result<bool> {
+    use rustix::process::{WaitId, WaitIdOptions, waitid};
+    match waitid(WaitId::Pid(pid), WaitIdOptions::EXITED | WaitIdOptions::NOHANG | WaitIdOptions::NOWAIT) {
+        Ok(status) => Ok(status.is_some()),
+        Err(rustix::io::Errno::INTR) => Ok(false),
+        Err(e) => Err(e.into()),
+    }
+}
+
+/// The command whose supervisor is `pid`, its lifeline closed, stopped: its supervisor kills the
+/// program's group and ends, and clv waits for that until `deadline`. Past it, clv kills the
+/// supervisor ([`kill`]), and the program, in a group of its own, may outlive it. Unsupervised, in
+/// the unit tests, clv kills the program's group itself. Asked before the command is reaped.
+fn stopped(pid: rustix::process::Pid, deadline: Option<Instant>) {
+    if SUPERVISED {
+        while !ended(pid).unwrap_or(true) && deadline.is_some_and(|deadline| Instant::now() < deadline) {
+            std::thread::sleep(POLL);
+        }
+        if ended(pid).unwrap_or(true) {
+            return;
+        }
+    }
+    kill(pid);
+}
+
+/// The process `pid` killed, then every process in its group. Its own process first: it may lead no
+/// group yet, before the supervisor's `setsid`. Asked before the process is reaped, so that its id
+/// can't be another process's meanwhile.
 fn kill(pid: rustix::process::Pid) {
     use rustix::process::{Signal, kill_process, kill_process_group};
     let _ = kill_process(pid, Signal::KILL);
@@ -417,10 +537,10 @@ enum Output {
 }
 
 /// `child` waited for: until it ends and its `stdout` is read, if it is read; or until `deadline`,
-/// its stdout or its `{out}` past `most`, where its group is killed. Its group is killed when it ends
-/// too, before it is reaped, so that a process it left can't go on writing, and its id, which the
-/// group's is, can't be another process's when the group is signalled. It is reaped either way. How
-/// it ended, and what its stdout came to, if it came to anything.
+/// its stdout or its `{out}` past `most`, where it is stopped ([`Group::kill`]). When it ends, its
+/// lifeline is closed too, before it is reaped. Its supervisor has killed the program's group by
+/// then, so that a process the program left can't go on writing. It is reaped either way. How it
+/// ended, and what its stdout came to, if it came to anything.
 fn waited(
     child: &mut Child,
     group: &Group,
@@ -1075,18 +1195,24 @@ fn ran(converter: &Converter, extension: &str, of: &Of) -> Result<Arc<Vec<u8>>, 
             let dir = real.parent().unwrap_or(Path::new("/")).to_path_buf();
             let stdin = match converter.takes(&Piece::In) {
                 true => Feed::Null,
-                false => Feed::File(std::fs::File::open(real).map_err(|e| format!("it can't be read ({e})"))?),
+                false => {
+                    // Opened here too, to say plainly why it can't be: the supervisor opens it again.
+                    std::fs::File::open(real).map_err(|e| format!("it can't be read ({e})"))?;
+                    Feed::File(real.clone())
+                }
             };
             (real.clone(), dir, stdin)
         }
-        Of::Bytes(_, bytes) => match converter.takes(&Piece::In) {
-            true => {
-                let file = private.path().join(format!("in.{extension}"));
-                std::fs::write(&file, bytes.as_slice()).map_err(|e| format!("it can't be written for {} ({e})", converter.program))?;
-                (file, private.path().to_path_buf(), Feed::Null)
-            }
-            false => (PathBuf::new(), private.path().to_path_buf(), Feed::Bytes(bytes.clone())),
-        },
+        Of::Bytes(_, bytes) => {
+            // Written to a file of its own, given by `{in}` or for its stdin.
+            let file = private.path().join(format!("in.{extension}"));
+            std::fs::write(&file, bytes.as_slice()).map_err(|e| format!("it can't be written for {} ({e})", converter.program))?;
+            let stdin = match converter.takes(&Piece::In) {
+                true => Feed::Null,
+                false => Feed::File(file.clone()),
+            };
+            (file, private.path().to_path_buf(), stdin)
+        }
     };
     let text =
         |path: &Path| path.to_str().map(str::to_owned).ok_or_else(|| format!("its path isn't UTF-8, so {} can't be given it", converter.program));
@@ -1095,7 +1221,16 @@ fn ran(converter: &Converter, extension: &str, of: &Of) -> Result<Arc<Vec<u8>>, 
     let argv: Vec<String> = converter.run.iter().map(|pieces| filled(pieces, &places)).collect();
     let env: Vec<(String, String)> = converter.env.iter().map(|(key, pieces)| (key.clone(), filled(pieces, &places))).collect();
     let wants_out = converter.takes(&Piece::Out);
-    let job = Job { env: &env, argv: &argv, dir: &dir, stdin, out: wants_out.then_some(out.as_path()), time: converter.time, most: MAX_OUTPUT };
+    let job = Job {
+        env: &env,
+        argv: &argv,
+        dir: &dir,
+        private: Some(private.path()),
+        stdin,
+        out: wants_out.then_some(out.as_path()),
+        time: converter.time,
+        most: MAX_OUTPUT,
+    };
     run(job).map(Arc::new).map_err(|failure| failure.said(converter.program))
 }
 
@@ -1479,7 +1614,7 @@ mod tests {
     /// `most` bytes of stdout.
     fn ran(args: &[&str], stdin: Feed, time: Duration, most: u64) -> Result<Vec<u8>, Failure> {
         let argv = argv(args);
-        run(Job { env: &[], argv: &argv, dir: &std::env::temp_dir(), stdin, out: None, time, most })
+        run(Job { env: &[], argv: &argv, dir: &std::env::temp_dir(), private: None, stdin, out: None, time, most })
     }
 
     /// The processes whose command line holds `marker`, as `ps` lists them.
@@ -1507,19 +1642,15 @@ mod tests {
 
     #[test]
     fn a_command_writes_what_it_is_fed_and_its_output_is_read() {
-        let fed = Arc::new(b"<svg/>".to_vec());
-        assert_eq!(ran(&["cat"], Feed::Bytes(fed), Duration::from_secs(10), MAX_OUTPUT), Ok(b"<svg/>".to_vec()));
         assert_eq!(ran(&["cat"], Feed::Null, Duration::from_secs(10), MAX_OUTPUT), Ok(Vec::new()), "stdin is null");
         // Fed a file of its own, from its start; and run from its directory.
         let dir = Private::new().unwrap();
         std::fs::write(dir.path().join("in"), b"from a file").unwrap();
-        let file = std::fs::File::open(dir.path().join("in")).unwrap();
         let argv = argv(&["sh", "-c", "cat; ls"]);
-        let job = Job { env: &[], argv: &argv, dir: dir.path(), stdin: Feed::File(file), out: None, time: Duration::from_secs(10), most: MAX_OUTPUT };
+        let file = Feed::File(dir.path().join("in"));
+        let job =
+            Job { env: &[], argv: &argv, dir: dir.path(), private: None, stdin: file, out: None, time: Duration::from_secs(10), most: MAX_OUTPUT };
         assert_eq!(run(job), Ok(b"from a filein\n".to_vec()));
-        // Fed more than it reads: it ends all the same.
-        let big = Arc::new(vec![b'x'; 4 << 20]);
-        assert_eq!(ran(&["true"], Feed::Bytes(big), Duration::from_secs(10), MAX_OUTPUT), Ok(Vec::new()));
     }
 
     #[test]
@@ -1527,12 +1658,29 @@ mod tests {
         let dir = Private::new().unwrap();
         let out = dir.path().join("out");
         let printed = argv(&["sh", "-c", "printf drawn > \"$0\"", out.to_str().unwrap()]);
-        let job =
-            Job { env: &[], argv: &printed, dir: dir.path(), stdin: Feed::Null, out: Some(&out), time: Duration::from_secs(10), most: MAX_OUTPUT };
+        let job = Job {
+            env: &[],
+            argv: &printed,
+            dir: dir.path(),
+            private: None,
+            stdin: Feed::Null,
+            out: Some(&out),
+            time: Duration::from_secs(10),
+            most: MAX_OUTPUT,
+        };
         assert_eq!(run(job), Ok(b"drawn".to_vec()));
         let truth = argv(&["true"]);
         let none = dir.path().join("none");
-        let job = Job { env: &[], argv: &truth, dir: dir.path(), stdin: Feed::Null, out: Some(&none), time: Duration::from_secs(10), most: 10 };
+        let job = Job {
+            env: &[],
+            argv: &truth,
+            dir: dir.path(),
+            private: None,
+            stdin: Feed::Null,
+            out: Some(&none),
+            time: Duration::from_secs(10),
+            most: 10,
+        };
         assert_eq!(run(job), Err(Failure::Broken("it wrote nothing to {out}".into())));
     }
 
@@ -1567,7 +1715,7 @@ mod tests {
         let dir = Private::new().unwrap();
         let out = dir.path().join("out");
         let argv = argv(&["sh", "-c", "printf '<svg/>' > \"$1\"; sleep 4715 > /dev/null 2>&1 &", "sh", out.to_str().unwrap()]);
-        let job = Job { env: &[], argv: &argv, dir: dir.path(), stdin: Feed::Null, out: Some(&out), time, most: MAX_OUTPUT };
+        let job = Job { env: &[], argv: &argv, dir: dir.path(), private: None, stdin: Feed::Null, out: Some(&out), time, most: MAX_OUTPUT };
         assert_eq!(run(job), Ok(b"<svg/>".to_vec()));
         assert!(running("sleep 4715").is_empty(), "{:?}", running("sleep 4715"));
     }
@@ -1584,7 +1732,16 @@ mod tests {
         let dir = Private::new().unwrap();
         let out = dir.path().join("out");
         let argv = argv(&["sh", "-c", "yes convert-past-its-out > \"$0\"", out.to_str().unwrap()]);
-        let job = Job { env: &[], argv: &argv, dir: dir.path(), stdin: Feed::Null, out: Some(&out), time: Duration::from_secs(20), most: 1 << 20 };
+        let job = Job {
+            env: &[],
+            argv: &argv,
+            dir: dir.path(),
+            private: None,
+            stdin: Feed::Null,
+            out: Some(&out),
+            time: Duration::from_secs(20),
+            most: 1 << 20,
+        };
         assert_eq!(run(job), Err(Failure::TooMuch(1 << 20, String::new())));
         assert!(running("yes convert-past-its-out").is_empty());
     }
@@ -1791,6 +1948,7 @@ mod tests {
                     env: &[],
                     argv: &argv,
                     dir: &dir_path,
+                    private: None,
                     stdin: Feed::Null,
                     out: Some(&out_path),
                     time: Duration::from_secs(10),
@@ -1857,7 +2015,7 @@ mod tests {
     fn once_stopped_nothing_is_started_or_made() {
         let active: &'static Mutex<Active> = Box::leak(Box::new(Mutex::new(Active { groups: Vec::new(), dirs: Vec::new(), stopped: false })));
         let dir = Private::listed_in(active).unwrap();
-        let (mut child, _group) = Group::spawned(Command::new("sleep").arg("1000044"), active).unwrap();
+        let (mut child, _group) = Group::spawned(Command::new("sleep").arg("1000044"), std::io::pipe().unwrap().1, active).unwrap();
         stop_all(active);
         assert!(!dir.path().exists());
         assert!(!child.wait().unwrap().success(), "killed");
@@ -1867,7 +2025,7 @@ mod tests {
         };
         assert!(Private::listed_in(active).is_err(), "no directory made");
         // Killed if it started, so that it can't hold the tests' output open.
-        if let Ok((mut started, _)) = Group::spawned(Command::new("sleep").arg("1000045"), active) {
+        if let Ok((mut started, _)) = Group::spawned(Command::new("sleep").arg("1000045"), std::io::pipe().unwrap().1, active) {
             let _ = started.kill();
             let _ = started.wait();
             panic!("no command started");
@@ -1891,7 +2049,16 @@ mod tests {
         assert_eq!(environment(&env), Ok(vec![("ROOT".to_owned(), vec![Piece::Dir, Piece::Text("/x".into())])]));
         let dir = Private::new().unwrap();
         let (argv, env) = (argv(&["sh", "-c", "printf %s \"$CLV_TEST_VALUE\""]), [("CLV_TEST_VALUE".to_owned(), "given".to_owned())]);
-        let job = Job { env: &env, argv: &argv, dir: dir.path(), stdin: Feed::Null, out: None, time: Duration::from_secs(10), most: MAX_OUTPUT };
+        let job = Job {
+            env: &env,
+            argv: &argv,
+            dir: dir.path(),
+            private: None,
+            stdin: Feed::Null,
+            out: None,
+            time: Duration::from_secs(10),
+            most: MAX_OUTPUT,
+        };
         assert_eq!(run(job), Ok(b"given".to_vec()));
     }
 }

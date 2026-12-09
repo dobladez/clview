@@ -1026,32 +1026,42 @@ case. A command is a list of arguments, each cut into `Piece`s at its placeholde
 
 - **The run.** `run` takes a slot first (`SLOTS`: at most `MAX_RUNNING`, 4, at once, the others
   waiting on a `Condvar`). `resolved` finds the program's file, in `{dir}` only where `run` gives a
-  path with a `/`, otherwise on `PATH` (`on_path`), and `started` runs `clv --run-capped <file>
-  <args>`. Run by name, the program would be looked for again from `{dir}` too, where `PATH` has
-  `.`. That process (`run_capped`, from `main` through `source::run_capped`) calls rustix's
-  `setsid`, sets `RLIMIT_FSIZE` to `MAX_OUTPUT` and a byte (`capped_files`), and then `exec`s the
-  program through `CommandExt::exec`. So the program leads a session and a process group, with no controlling
-  terminal. `pre_exec` would need `unsafe`, which the crate forbids. clv doesn't start the
-  trampoline with `process_group(0)`, since `setsid` refuses a group's leader: until the
-  trampoline's `setsid` is done, a kill reaches its process alone, and `Group` kills the group
-  and the process both.
+  path with a `/`, otherwise on `PATH` (`on_path`), and `started` runs `clv --run-capped <dir>
+  <stdin> <file> <args>`, the supervisor. Run by name, the program would be looked for again from
+  `{dir}` too, where `PATH` has `.`. The supervisor (`run_capped`, from `main` through
+  `source::run_capped`) calls rustix's `setsid` and sets `RLIMIT_FSIZE` to `MAX_OUTPUT` and a byte
+  (`capped_files`). Then it starts the program with `process_group(0)`, its stdin the file
+  `<stdin>` or `/dev/null`. So the program has a process group of its own, in a session with no
+  controlling terminal. `pre_exec` would need `unsafe`, which the crate forbids.
+- **The lifeline.** The supervisor's stdin is a pipe from `std::io::pipe` (`Lifeline`), whose one
+  writer clv keeps in `ACTIVE`, close-on-exec. The program never gets it: its stdin is its own,
+  and every other descriptor is close-on-exec. A thread of the supervisor reads the pipe to its
+  end (`Lifeline::watch`), which comes when clv closes it or ends, however it ended. Then the
+  supervisor kills the program's group, reaps the program, and removes `<dir>`, clv's `Private`
+  directory for it. When the program ends first, the supervisor waits for it with `waitid` and
+  `NOWAIT`, kills its group before the reap, so that no other process can take its id, and exits
+  as the program did (`exit_as`): with its code, or by its signal, raised on itself. A signal that
+  Rust's runtime handles, as `SIGPIPE`, gives 128 and the signal. Only std's pipe on macOS sets
+  close-on-exec after it makes the pipe: a command started on another thread in that moment could
+  hold the writer too.
 - **Its limits.** `waited` reads stdout on a thread (`read_stdout`, at most `MAX_OUTPUT`, 128 MiB,
   and one byte more to tell), stderr on another (`read_stderr`, the first `MAX_STDERR`, 1 KiB,
   kept and the rest read), and waits for the exit until the external tool's `time`. At the time, or
-  past the output, it kills the command (`kill`): its process by its id first, then its group. A
-  trampoline not yet past `setsid` leads no group, and killed by its id, it can't go on to `exec`.
-  Then `waited` reaps the child.
-  When the program exits, `Group::ended` sees it through `waitid` with `NOWAIT`, which leaves it
-  unreaped, so `waited` kills the group before the reap: until then no other process can take its
-  id. So a process the command left in the background ends with it. `read_out` opens `{out}` with
+  past the output, it stops the command (`Group::kill`): it closes the lifeline, and waits `GRACE`,
+  1 s, for the supervisor to end. Past that, it kills the supervisor (`kill`), its process by its
+  id first, then its group: before its `setsid`, it leads no group. Then `waited` reaps the child.
+  When the supervisor exits, `Group::ended` sees it through `waitid` with `NOWAIT`, and `waited`
+  closes its lifeline before the reap. The supervisor has killed the program's group by then, so a
+  process the command left in the background ends with it. In the unit tests, `started` runs the
+  program with no supervisor (`SUPERVISED` is false), and clv kills its group. `read_out` opens `{out}` with
   `O_NOFOLLOW` and `O_NONBLOCK`, and reads it only if it is a regular file.
   `first_lines` makes stderr printable for the message. There is no CPU or heap limit:
   `RLIMIT_CPU` counts every thread, and a JVM would reach it before its time.
 - **The input.** `made` reads what to convert: the file's own path where it has one
   (`Of::Disk`, with its `Stamp`), otherwise its bytes, at most `MAX_INPUT`, 128 MiB (`Of::Bytes`).
-  Without `{in}` the bytes go to stdin from a thread (`Feed`). With `{in}` and no path, `ran`
-  writes them to a file named `in.` and the extension that matched (`in.1.gz`, for a program that
-  goes by it) in a `Private` directory, removed once the command exits.
+  Where it has no path, `ran` writes the bytes to a file named `in.` and the extension that
+  matched (`in.1.gz`, for a program that goes by it) in a `Private` directory, removed once the
+  command exits. Without `{in}`, the supervisor opens the file for the program's stdin (`Feed`).
 - **The cache.** `CACHE` keeps each output, or its failure, by the external tool and the input
   (`Key`: the external tool's place, the extension that matched, and the path and its `Stamp`, or
   the bytes' hash and the bytes), at most `MAX_CACHED`, 1,024, and `MAX_CACHED_BYTES`, 256 MiB, the
@@ -1079,9 +1089,12 @@ case. A command is a list of arguments, each cut into `Piece`s at its placeholde
   `Private` directories not yet removed. `Group::spawned` starts a command, and `Private::new`
   makes a directory, under its lock, and lists it before the lock goes, so that clv can't exit
   between the two. `view::run` calls each backend's `Backend::stop` once the viewer is done, and
-  `stop_all` kills the groups, removes the directories and sets `stopped`. From then on, a command
-  or a directory is refused. A group leaves the list under its lock before it is reaped
-  (`Group::reap`), so `stop_all` never signals an id that another process took.
+  `stop_all` closes every lifeline, waits up to `GRACE` for the supervisors, kills those still
+  there, removes the directories and sets `stopped`. From then on, a command or a directory is
+  refused. A group leaves the list under its lock before it is reaped (`Group::reap`), and
+  `stop_all` holds the lock throughout, so it never signals an id that another process took. When
+  clv ends without `stop_all`, killed or by a signal, each lifeline ends all the same, and each
+  supervisor kills its program's group and removes its directory.
 - **Consent.** A preset runs only once its key is in `ALLOWED`, which `configure` fills from
   `--approve-tools` and `Consent::allow` adds to. Before that, `asked` gives a file or a tile
   one page: `page` writes its lines as an SVG, opened through `opener` as `<path> (asks)`, and

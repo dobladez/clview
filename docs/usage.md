@@ -1729,11 +1729,10 @@ A placeholder stands anywhere in an argument of `run`, or in a value of `env`
 - `{out}`: a path in a private temporary directory. clv reads the output there after the command
   exits, but only from a regular file: never through a link, or from a FIFO.
 
-Without `{in}`, clv writes the file to the command's stdin. Otherwise stdin is empty. A file can
-have no path of its own: from a pipe, in an archive, or a fenced block. Then clv writes it to a
-temporary file for `{in}`, with the whole extension that matched (`in.1.gz`), and deletes it after
-the command exits. Without
-`{out}`, clv reads the command's stdout.
+Without `{in}`, the command reads the file on its stdin. Otherwise stdin is empty. A file can have
+no path of its own: from a pipe, in an archive, or a fenced block. Then clv writes it to a
+temporary file, with the whole extension that matched (`in.1.gz`), and deletes it after the
+command exits. Without `{out}`, clv reads the command's stdout.
 
 clv never runs a shell. A command that needs one names `sh` in `run`, with the script in one
 argument and the path after it, as `$1`:
@@ -1750,7 +1749,8 @@ runs that file. A program beside the file is never run in its place. The command
 with clv's environment and the table's `env`. It has a session of its own and no terminal, so it
 can't read your keys or write on the screen. It can't write a file larger than 128 MiB. When it
 exits, clv stops what it left running. When clv quits, it stops the commands that still run, and
-deletes their temporary files. At most four commands run at once, and the others wait. clv converts a file once in a run:
+deletes their temporary files. A process of clv's own, which starts each command, does the same
+when clv is killed. At most four commands run at once, and the others wait. clv converts a file once in a run:
 a relayout, a tile wanted again and a document laid out again run no command. `r` and auto-reload
 run it again once the file changed on disk.
 

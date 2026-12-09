@@ -6728,7 +6728,9 @@ fn convert_r_runs_a_converters_command_again_once_its_file_changed() {
     view.wait_until("the change said", |t| t.contains("changed on disk, r reloads"));
     let before = view.text().len();
     view.press("r");
-    view.wait_until("reloaded", |t| t.get(before..).is_some_and(|t| transmitted(t) > 0));
+    // What is sent first may come before the command has run again.
+    view.wait_until("reloaded", |t| runs() == 3 && t.get(before..).is_some_and(|t| transmitted(t) > 0));
+    std::thread::sleep(Duration::from_millis(300));
     assert_eq!(runs(), 3);
     view.press("q");
     assert!(view.finish().success());

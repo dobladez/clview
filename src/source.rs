@@ -97,9 +97,9 @@ pub(crate) const BACKENDS: &[&dyn Backend] = &[
     &zip::Zip,
 ];
 
-/// clv run again as `clv --run-capped <program> <args…>`, to start a converter's program in a
-/// session of its own: the converters' trampoline, where this build has them. Returns only when it
-/// can't run the program.
+/// clv run again as `clv --run-capped <dir> <stdin> <program> <args…>`, to start a converter's
+/// program in a session of its own and watch over it: the converters' supervisor, where this build
+/// has them. Returns only when it can't run the program.
 #[cfg(unix)]
 pub(crate) fn run_capped(args: &[String]) -> Result<(), String> {
     #[cfg(feature = "convert")]
