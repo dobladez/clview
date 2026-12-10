@@ -1,6 +1,6 @@
 # Spec-0023: Choose a file's backend by what its claim rests on, and say why
 
-- **Status:** Draft
+- **Status:** Ready
 - **Date:** 2026-12-09
 - **Related:** [ADR-0039](../adr/0039-a-backend-sure-of-a-file-wins-over-one-that-finds-a-mark-in-it.md)
   (a sure claim wins over a loose one, which this would replace);
@@ -26,65 +26,101 @@ went.
 
 ### A claim says what it rests on
 
-- Each backend's claim on a file says its basis. From the strongest to the weakest:
-  1. **The reader's config**: a reader's own `[tool.<Name>]` table, or another explicit choice
-     of the reader's.
-  2. **Content and name**: bytes at a fixed place or a structure, and a name that agrees. An
-     example is Word's `.dot`: an OLE compound file and the name `.dot`.
-  3. **Content**: bytes at a fixed place or a structure alone. Examples are `%PDF-` at byte 0,
-     `PK` with `word/` in it, or a PNG's signature.
-  4. **Name**: an extension, with or without "the file is text". An example is a preset's
-     `.dot` or `.typ`.
-  5. **Mark**: bytes that other formats can hold too, such as a PDF header past byte 0.
-- The strongest claim wins. The order of `source::BACKENDS` settles only a tie at one level.
-- A preset external tool is an ordinary backend that claims by name, or by content where it has
-  `starts-with`. The rule "a preset yields to a backend sure of the file" goes away, because the
-  ladder gives the same result.
-- A reader's own table claims at level 1. A reader who wants it narrower gives it `starts-with`.
+- Each backend's claim on a file says its basis, one of six rungs. From the strongest to the
+  weakest:
+  1. **Config**: a reader's own `[tool.<Name>]` table.
+  2. **Content**: bytes or a structure that only this format has. Examples are `%PDF-` at byte 0,
+     a PNG's signature, a zip with a file in `word/`, a zip whose `mimetype` says epub, a root
+     element `svg`, and a tar header whose checksum adds up.
+  3. **Container and name**: the signature of a container that many formats share (a zip, a
+     compound file, gzip), and a name of the format. An example is Word's `.dot`: a compound file
+     named `.dot`.
+  4. **Container**: such a signature alone. Examples are a zip, and a file that gzip, bzip2 or
+     xz compressed.
+  5. **Name**: an extension, with or without what the text says: that the file is text, a
+     diagram's first word, or an Emacs mode line. An example is a preset's `.dot` or `.typ`.
+  6. **Mark**: bytes that other formats' files can hold too. Examples are a PDF header past
+     byte 0, and a picture's signature in letters (`BM`, `P1` to `P7`, `GIF89a`) at the start of a
+     file that may be text: one with no NUL in its first bytes.
+- The strongest claim wins. The order of `source::BACKENDS` settles only a tie at one rung, and
+  the order stays as it is. At the mark rung, a backend whose formats go by the file's name comes
+  first, as ADR-0039 has it.
+- A preset external tool is an ordinary backend that claims by name. Its `starts-with` narrows
+  the claim, and does not lift it. The rule "a preset yields to a backend sure of the file" goes
+  away.
+- A reader's own table claims at the config rung. A reader who wants it narrower gives it
+  `starts-with`.
+- A file compressed alone (`paper.pdf.gz`) goes to the backend that the same ranking picks for
+  what it unpacks to.
 
 ### The reader sees why
 
 - `clv --which FILE…` prints, for each file, every backend that claims it, with the basis of each
-  claim, and marks the one chosen. It opens nothing and runs no external tool. For example:
+  claim, and marks the one chosen. It reads each file's first bytes, lays nothing out and runs no
+  external tool. For example:
 
   ```
   template.dot
-    Word 97-2003   content and name (OLE compound file, .dot)   chosen
-    Graphviz       name (.dot)
+    Word       container and name (a compound file, .dot)   chosen
+    Graphviz   name (.dot)
   ```
 
-- A file in an archive is said by its path in the archive, as clv's other messages say it.
+- A compressed file is no archive, so `--which` goes one step further: it says the compression,
+  then the claims on what the file unpacks to. That is a tar archive, or one file.
+- An archive is said as an archive. `--which` does not list the files in it. A directory is said
+  as a directory.
+- A file that no backend claims is said so.
 - Everything that `--which` prints goes through `printable`.
 
-### Nothing else changes
+### What changes, and what does not
 
-- Every file in `tests/` and in the samples (`clview-samples`, `samples.toml`) goes to the same
-  backend as before, unless the spec's evidence shows that the old choice was wrong. Each change
-  is listed in the ADR.
+- Every file in `tests/` and in the samples (`clview-samples`) goes to the same backend as
+  before, apart from the changes below. The ADR lists each change, with a file that shows it.
+- These files go to another backend, each of them misnamed or contrived:
+  - A zip that holds another format's files and has a name of Word's goes to that format: an
+    xlsx or an epub named `.docx`, an ods named `.odt`. Word took them and could not read them.
+  - A text file with a preset's extension that starts with a picture's signature in letters
+    (`BM`, `P1`) goes to the preset's tool. The pictures' backend took it and could not read it.
+  - A zip named `.tga` is an archive. The pictures' backend took it.
+  - A file with a preset's extension and an Emacs mode line that names Org goes to the preset's
+    tool, since the tools are asked first. Org took it, by the rule that goes away.
+  - A gzipped PDF with bytes before its header opens. clv refused it.
 
 ## Out of scope
 
 - **A per-run override (`--as NAME`) and a config section that maps extensions to backends.**
-  Both are option 4 of the brainstorm. They can come later as the escape hatch, ranked at level 1.
+  Both are option 4 of the brainstorm. They can come later as the escape hatch, ranked at the
+  config rung.
 - **Fenced blocks.** A block goes to the first backend that lists its language
   ([ADR-0032](../adr/0032-a-fenced-block-is-drawn-by-the-backend-that-lists-its-language.md)). The same ladder
-  could rank two backends that list one language, but this spec leaves blocks as they are.
+  could rank two backends that list one language, but this spec leaves blocks as they are. So the
+  external tools stay first in `BACKENDS`: a reader's tool that lists `mermaid` still draws those
+  blocks.
 - **Weights or priority numbers.** ADR-0039 rejected them: a number means nothing without the
   others beside it. Pairwise "X overrides Y" rules are rejected too: a backend would name another,
   against [CONTRIBUTING's rule](../../CONTRIBUTING.md#rules).
 - **New presets** (pandoc, D2). Those are a spec of their own.
+- **The reason shown in the pager**, beside a file's name or in a key's output. `--which` is the
+  one place for now.
+- **The steps after the first** for a file that a backend turns into another (a workbook into a
+  PDF, a diagram into an SVG, a tool's output). `--which` says who takes the file, and goes
+  further only through a compression.
 
 ## Approach
 
 **Files:**
 
-- `src/source.rs`: `Backend::opens` and `Backend::opens_loosely` become one method that returns a
-  claim with its basis, or none. `source::opener` ranks the claims. `--which` needs the basis and
-  a short reason as text.
-- `src/source/*.rs`: each backend's `opens` says its basis. This is the bulk of the work.
+- `src/source.rs`: `Backend::opens` and `Backend::opens_loosely` become one method, `claim`,
+  which returns a `Claim` or none: its `Basis` (the rung), the format's name, and what the
+  backend found, as words. `source::opener` ranks the claims. `source::claims` gives them all,
+  for `--which`. `Backend::unwrapped` gives the file that a compressed file wraps, and the
+  backends that it is opened among.
+- `src/source/*.rs`: each backend's `claim` says its basis. This is the bulk of the work.
+- `src/source/image.rs`: a signature in letters claims as a mark where the file may be text.
 - `src/source/convert.rs`: `Converter::converts` loses the `yields` rule.
-- `src/view/mod.rs` and `src/args.rs`: the `--which` option. The core prints what the contract
-  gives, and names no backend.
+- `src/source/tar.rs`: `alone` picks through `opener`, and `unwrapped` shares its code.
+- `src/view/mod.rs`: the `--which` option. The core prints what the contract gives, and names no
+  backend.
 
 **Patterns to follow:**
 
@@ -92,56 +128,66 @@ went.
   Tika, which all let content at a fixed place outweigh a name.
 - `--help`'s external tools table (`Backend::tabled`, `view::laid_out`) for a table that the core
   lays out from what backends give.
+- `--print-config` (`view::print_config`) for an option that is the whole of a run.
 
 **Decided:**
 
 - Options 3 and 5 of the brainstorm of 2026-12-09: the owner chose them.
+- Six rungs, not the draft's five (the owner, 2026-12-10). The draft put "content and name"
+  above "content". The inventory showed that each such claim is a shared container and a name,
+  and that a format's own content must win over it: a pptx named `.docx` is a presentation
+  (`tests/it/deckcraft.rs`). The container rung settles the ties among containers with no second
+  rule.
+- A picture's signature in letters is a mark where the file has no NUL in its first bytes, since
+  it may be text. As content, `BM` and `P1` would take a Markdown file that starts with "BM" and
+  a CSV that starts with `P1,P2,P3`. The order alone keeps those right today. Every backend that
+  claims text asks for no NUL, so the same test tells the two apart.
+- A tar header is content, not a container. No backend claims a file by what a tar holds, so a
+  tar needs no weaker rung. A tar's first bytes are its first file's name, which may start as a
+  picture's signature does (`P1/`), and the order settles that tie as it does today.
+- The reader's config outranks content. That is what clv does today.
+- An Emacs mode line that names Org claims at the name rung, so a `.md` with one stays Markdown.
+- "The file is text" is part of a name claim. It lifts nothing.
+- A preset's `starts-with` lifts nothing either: a prefix that a table gives may be as weak as
+  `BM`.
 
 ## Open questions
 
 🔴 blocks it · 🟡 to keep in mind.
 
-- 🔴 **Do the backends' claims fit the ladder?** Make an inventory first: every `opens` and
-  `opens_loosely` in `src/source/`, what each checks, and its level. Ties that the order settles
-  today must be listed.
-- 🔴 **Ties among containers.** zip and docx, epub or pptx are all content claims on `PK`; tar
-  and `.tar.gz` likewise. Choose one rule for them:
-  - keep the order for a tie, which leaves the judgement in the order;
-  - or "a generic container's claim (zip, tar, gzip) is weaker than a format's claim inside it",
-    a second rule but a plain one. The lead's recommendation is this one.
-- 🔴 **Does the reader's config outrank content?** The recommendation is yes: a reader who writes
-  `[tool.antiword] extensions = ["doc"]` means it, `starts-with` narrows it, and `--which` shows
-  it.
-- 🟡 **Where else does the reason show?** Perhaps in the pager, beside the file's name or in a key's
-  output ("Word 97-2003, by its bytes and its name"), so the reader needs no option to see it.
-- 🟡 **A name claim that says "and it is text".** Is "the file is text" content, or part of the
-  name? The ladder above counts it as part of the name.
-- 🟡 **Graphviz's `starts-with`.** `digraph`, `graph` and `strict` would make Graphviz claim at level 2,
-  but a comment before them breaks it. Leave it out unless the inventory shows a need.
+None blocks it. The inventory of every backend's claim is in the implementation notes.
+
+- 🟡 **The samples on this machine** are the books alone (`clview-samples/epub`). The check that
+  nothing else changes runs over them, over `tests/`, and over files made for it.
 
 ## Tasks
 
-- [ ] **The inventory** — a table of every backend's claim, its level, and the ties, written in
-  this spec's notes. It settles the 🔴 questions with the owner. *Files:* none.
-  *Verify:* the owner reads it.
-- [ ] **Claims with a basis** — the contract's claim type, `opener` ranking it, each backend's
-  `opens` saying its basis, the preset rule removed, and the ADR that replaces ADR-0039.
-  *Files:* `src/source.rs`, `src/source/*.rs`, `docs/adr/`. *Verify:* `cargo test -j 2`, with the
-  `.dot` tests of spec 0022 still green.
-- [ ] **`--which`** — the option, its output, and its tests. *Files:* `src/view/mod.rs`,
-  `src/args.rs`, `tests/it/view.rs`. *Verify:* `cargo test -j 2 --test it which`.
-- [ ] **The docs** — usage (how clv picks a backend, and `--which`), architecture's Backends,
-  CHANGELOG. *Files:* `docs/`. *Verify:* `cargo test -j 2 --test docs`.
+- [ ] **The inventory** — a table of every backend's claim and its rung, and the ties that the
+  order settles today, in this spec's notes. *Files:* the notes.
+  *Verify:* the owner read it, and settled the rungs (2026-12-10).
+- [ ] **Claims with a basis** — the contract's `Claim`, `opener` ranking it, each backend's
+  `claim` saying its basis, the picture marks, the preset rule removed, a compressed file picked
+  by the ranking, and the ADR that replaces ADR-0039. Its docs: architecture's Backends, usage's
+  account of how clv picks a backend, CHANGELOG. *Files:* `src/source.rs`, `src/source/*.rs`,
+  `docs/`. *Verify:* `cargo test -j 2`, with the `.dot` tests of spec 0022 still green, and
+  `--bin clv the_strongest_claim` for the ranking.
+- [ ] **`--which`** — the option, its output, one step through a compression, and its tests. Its
+  docs: usage, CHANGELOG, CONTRIBUTING's Tests. *Files:* `src/view/mod.rs`, `src/source.rs`,
+  `src/source/tar.rs`, `tests/it/view.rs`, `docs/`. *Verify:* `cargo test -j 2 --test it which`.
 
 ## Done
 
 - [ ] The quality gates in [`CONTRIBUTING.md`](../../CONTRIBUTING.md#quality-gates) pass.
 - [ ] Tests added, each seen failing without the change: name them.
 - [ ] Every file in the samples goes where it went before, or the ADR lists why not.
-- [ ] Manual: in kitty, `clv --which` on a Word `.dot`, a Graphviz `.dot`, a docx and a zip
-  says what this spec says.
+- [ ] Manual: in kitty, `clv --which` on a Word `.dot`, a Graphviz `.dot`, a docx, a zip and a
+  `.pdf.gz` says what this spec says.
 - [ ] The docs say what shipped ([When a spec is Done](README.md#when-a-spec-is-done)).
 
 ## Changelog
 
 - 2026-12-09 — Draft (from the lead's brainstorm with the owner, for review).
+- 2026-12-10 — Ready. The inventory showed that the draft's five rungs would move files that go
+  to the right backend today, so the ladder has six: content, then container and name, then
+  container. A picture's signature in letters is a mark where the file may be text. `--which` goes one step through a
+  compression. The docs task joined the two that it describes. The owner settled these.
