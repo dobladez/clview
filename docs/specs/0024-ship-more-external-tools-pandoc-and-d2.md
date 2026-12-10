@@ -1,6 +1,6 @@
 # Spec-0024: Ship more external tools: pandoc and D2
 
-- **Status:** Ready
+- **Status:** Implementing
 - **Date:** 2026-12-09
 - **Related:** [Spec-0022](0022-show-a-format-through-a-command-from-the-config.md), which made
   external tools and the Graphviz, PlantUML and Typst presets;
@@ -303,3 +303,4 @@ archives, and clv built from `d1b882b`. `P` stands for
   tool's input and `data:` pictures. D2 takes `--bundle=false --target=`. Weavon went from a
   requirement to a question to keep in mind. The questions on pandoc's math and on
   `document-css` are answered: its defaults stay (spec-update).
+- 2026-12-10 — Implementing ([notes](0024-ship-more-external-tools-pandoc-and-d2-impl-20261210_1819.md)).
