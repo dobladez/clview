@@ -174,3 +174,42 @@ Ties at one rung that the order settles, after the change:
   -D warnings` pass. `cargo test -j 2 --no-fail-fast`: 807 unit tests pass and 1 fails, 13 of
   `tests/docs.rs` pass, 482 of `tests/it/` pass and 4 fail. The 5 that fail are the 5 that fail
   on this machine without the change (above).
+
+## The pager's reason
+
+Taken up again on 2026-12-10, after the branch was merged into `main`, on a new `spec-0023` from
+`main`. This machine has 14 cores and 36 GB.
+
+- **When it is said.** The task said "when more than one backend claims a file". The zip backend
+  claims every docx, xlsx, pptx, odt and epub as a container, so each would open with `Word, by
+  its content, over zip`. The owner chose to say it only where a claim on the file's extension
+  lost: the name said one format, and the file went to another. The spec's requirement and its
+  Done item say so now.
+- **Where it is made.** `source::why` ranks the claims again from the `Input`, as `opener` does.
+  `Opener::file` asks it before the `Input` is consumed. The claims are made on the first 1024
+  bytes, already read, so asking twice costs little. Changing `choose` and `shown_by` to return
+  the claims would have touched each of their callers.
+- **Where it goes.** `Pages::why`, and `Item::Later`'s `why` for a tile opened later, through
+  `GoingInto` and `ToFile`. `Level::new` puts it, after the file's name, in `Nav::notice`, and
+  joins the offer of contents after it with ` · ` where a file has both. The notice of a layout
+  is kept as `Pager` already keeps it, so a layout says nothing again.
+- **The file's name.** The spec's example had no name, but said that a file in an archive is
+  said by its path there. The notice takes the whole status line, the name with it, so the
+  notice starts with the name the status line gives: `docs/page.mermaid` in a zip.
+- **Not said.** An archive shown as a list: `Item::Container` carries no `why`, and a zip named
+  `.tga` opens as its list, with nothing said. A reload (`r`) says nothing either: it is the file
+  opened again, not a file opened. An external tool's claim needs the config, so the unit test
+  has no Graphviz: Word's `.dot` over Graphviz is left to the manual check.
+- **Tests, each seen failing.** The file copied aside, changed, the tests run, copied back and
+  compared with `cmp`.
+  - With `Level::new` dropping the reason,
+    `claimed_by_two_a_file_says_which_backend_won_and_why_once_when_it_opens` fails: the whole
+    status line never says `page.mermaid: HTML, by its content, over Mermaid`.
+  - With `why` counting every claim that lost, not those on the extension alone,
+    `claimed_by_one_or_by_its_name_a_file_says_nothing_more_when_it_opens` fails on `notes.md`
+    (`said why`), and `why_says_the_claim_that_won_over_those_on_the_files_name` fails with
+    `Excel, by its content, over Word and zip`.
+- **The gates before this commit.** `cargo fmt --check` and `cargo clippy --all-targets -j 4 --
+  -D warnings` pass. `cargo test -j 4 --no-fail-fast`, with `TMPDIR` under `target/`: 810 unit
+  tests pass (1 ignored), 13 of `tests/docs.rs` and 488 of `tests/it/`. The 5 that failed on the
+  2-core machine pass here, so the Done item for the gates is checked.

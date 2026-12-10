@@ -426,6 +426,14 @@ too, one step and no further. Only the tar backend implements it, for a compress
 within goes among the tar backend alone, and any other file among the other backends, as
 `Tar::open` picks.
 
+The pager says why a file went to its backend where a claim on the file's extension lost.
+`source::why` gives the words, from the claims on an `Input`: the format chosen, what its claim
+rests on (`Basis::rests_on`), and the formats of the claims that lost and carry an extension.
+It gives none where no such claim lost. `Opener::file` asks it before the `Input` is consumed, and
+keeps it in `Pages::why`, or in `Item::Later` for a tile opened later. `Level::new` puts it, after
+the file's name, in `Nav::notice`, before the offer of a place of contents. A layout keeps the
+notice only as `Pager` keeps it for any file that is laid out again.
+
 The spreadsheet, epub, Org and Mermaid backends go through `opener` too, among the other backends,
 for the PDF, HTML or SVG that they make. So do the tar backend, for what a file compressed alone
 unpacks to, and the external tools' backend, for whatever its program writes. A file's first bytes

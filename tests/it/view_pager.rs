@@ -7325,3 +7325,59 @@ fn not_installed_a_block_stays_code_and_the_status_line_says_so_once() {
     view.press("q");
     assert!(view.finish().success());
 }
+
+/// A file that more than one backend claims, where a claim on its name lost, says once, when it
+/// opens, which backend won and why: HTML named `.mermaid` is HTML by how it starts, over Mermaid,
+/// which its name says. A layout is no file opened, and says nothing. In a zip, the file is said by
+/// its path in the zip.
+#[cfg(all(feature = "word", feature = "mermaid", feature = "zip"))]
+#[test]
+fn claimed_by_two_a_file_says_which_backend_won_and_why_once_when_it_opens() {
+    if !pty_works() {
+        return;
+    }
+    let html = b"<!DOCTYPE html>\n<html><body><p>Not a diagram.</p></body></html>\n".to_vec();
+    let page = crate::view::tmp("pager-claimed", "page.mermaid");
+    std::fs::write(&page, &html).unwrap();
+    let mut view = Session::start_on(KITTY, &page, &["--pager"], 80, 40);
+    whole_line_for_a_moment(&view, "page.mermaid: HTML, by its content, over Mermaid");
+    let before = view.text().len();
+    view.press("40]");
+    view.wait_until("laid out narrower", |t| t.len() > before && bar(&t[before..]).contains("· width 40 ·"));
+    std::thread::sleep(Duration::from_millis(300));
+    assert!(!view.text()[before..].contains(" over Mermaid"), "said again for a layout");
+    view.press("q");
+    assert!(view.finish().success());
+
+    let zip =
+        crate::zip::archive(&page.with_file_name("pages.zip"), &[("docs/page.mermaid", html), ("docs/other.html", b"<html></html>\n".to_vec())]);
+    let mut view = Session::start_on(KITTY, &zip, &["--pager"], 80, 40);
+    view.wait_until("the folder", |t| drawn(t, "1/1 · 2 per row") || bar(t).contains("docs/"));
+    view.press("\r");
+    view.wait_until("its files", |t| drawn(t, "1/2 · 2 per row"));
+    view.press("l\r");
+    whole_line_for_a_moment(&view, "docs/page.mermaid: HTML, by its content, over Mermaid");
+    view.press("qq");
+    assert!(view.finish().success());
+}
+
+/// A file that one backend claims, or that goes where its name says, says nothing more on
+/// opening: a PDF, and a Markdown file whose text starts as a bitmap's signature does, a mark
+/// that the pictures' backend claims and that lost by no name.
+#[cfg(all(feature = "word", feature = "image"))]
+#[test]
+fn claimed_by_one_or_by_its_name_a_file_says_nothing_more_when_it_opens() {
+    if !pty_works() {
+        return;
+    }
+    let notes = crate::view::tmp("pager-claimed-once", "notes.md");
+    std::fs::write(&notes, "BMW builds cars.\n").unwrap();
+    for file in [fixture("claimed-once", 2), notes] {
+        let mut view = Session::start_on(KITTY, &file, &["--pager"], 80, 40);
+        view.wait_until("shown", |t| drawn(t, "page 1/2") || drawn(t, "page 1/1"));
+        std::thread::sleep(Duration::from_millis(1500));
+        assert!(!view.text().contains(" over "), "{}: said why", file.display());
+        view.press("q");
+        assert!(view.finish().success());
+    }
+}

@@ -2508,7 +2508,7 @@ impl Level {
     /// document laid out for its room is never wider than it: the width is one to a row there.
     fn new(id: u64, shown: Shown, zoom: Zoom, nested: bool, settings: Rc<Settings>, room: Room) -> Self {
         let list = shown.is_list();
-        let Shown { pages: Pages { source, name, pages, picked, on_disk }, items, directories, recipe } = shown;
+        let Shown { pages: Pages { source, name, pages, picked, on_disk, why }, items, directories, recipe } = shown;
         let names = items.iter().map(|item| fold(item.name())).collect();
         let has = source.settings();
         // A place it can't be asked by, as a name is asked, is none.
@@ -2530,7 +2530,12 @@ impl Level {
             asks,
             ..Nav::new(pages, source.pages(), zoom)
         };
-        nav.notice = nav.offer();
+        // Why its backend opens it, where its name said another, and then where its contents are.
+        let why = why.map(|why| format!("{name}: {why}"));
+        nav.notice = match (why, nav.offer()) {
+            (Some(why), Some(offer)) => Some(format!("{why} · {offer}")),
+            (why, offer) => why.or(offer),
+        };
         // A page that asks says what its key allows, where a key is bound to it.
         if let Some(consent) = source.consent().filter(|_| !list) {
             nav.message = nav.allows(&consent);
@@ -2753,6 +2758,8 @@ struct GoingInto {
     later: Rc<Later>,
     /// The file on disk, which its pages keep.
     on_disk: Place,
+    /// Why its backend opens it ([`Pages::why`]).
+    why: Option<String>,
 }
 
 /// The file of a list that `next-file` or `previous-file` goes to, waited for until it is opened
@@ -2764,6 +2771,7 @@ struct ToFile {
     name: String,
     later: Rc<Later>,
     on_disk: Place,
+    why: Option<String>,
     skipped: Skipped,
 }
 
@@ -3290,8 +3298,8 @@ impl Pager<'_> {
                 self.arrive();
             }
             // Opened on the openers' threads, as a tile's is: waited for without the keys waiting.
-            Item::Later { name, later, on_disk } => {
-                self.going_into = Some(GoingInto { name, later, on_disk });
+            Item::Later { name, later, on_disk, why } => {
+                self.going_into = Some(GoingInto { name, later, on_disk, why });
                 self.go_on_into()?;
             }
             Item::Container { name, container } => {
@@ -3480,9 +3488,9 @@ impl Pager<'_> {
                 Level::new(self.levels, Shown::file(pages), Zoom::Auto, true, self.settings.clone(), self.room)
             }
             // It may not be open yet, or be the file that turns out not to open.
-            Some(Item::Later { name, later, on_disk }) => {
+            Some(Item::Later { name, later, on_disk, why }) => {
                 let name = format!("{}{name}", self.level.name);
-                self.going_into = Some(GoingInto { name, later: later.clone(), on_disk: on_disk.clone() });
+                self.going_into = Some(GoingInto { name, later: later.clone(), on_disk: on_disk.clone(), why: why.clone() });
                 self.go_on_into()?;
                 return Ok(());
             }
@@ -3632,11 +3640,11 @@ impl Pager<'_> {
             let said = format!("opening {}…", going.name);
             return self.say(said).map(|()| false);
         };
-        let Some(GoingInto { name, on_disk, later }) = self.going_into.take() else { return Ok(false) };
+        let Some(GoingInto { name, on_disk, later, why }) = self.going_into.take() else { return Ok(false) };
         match outcome {
             Ok(source) => {
                 self.level.nav.message = None;
-                let shown = Shown::file(Pages::all(source, name, on_disk));
+                let shown = Shown::file(Pages { why, ..Pages::all(source, name, on_disk) });
                 let mut level = Level::new(self.levels, shown, Zoom::Auto, true, self.settings.clone(), self.room);
                 level.later = Some(later);
                 self.enter(level);
@@ -3782,16 +3790,16 @@ impl Pager<'_> {
             match again.unwrap_or(item) {
                 Item::Container { .. } => {}
                 Item::File(pages) => return self.go_into_file(at, Shown::file(Pages { name, ..pages }), &skipped, end),
-                Item::Later { later, on_disk, .. } => match later.outcome() {
+                Item::Later { later, on_disk, why, .. } => match later.outcome() {
                     Some(Ok(source)) => {
-                        self.go_into_file(at, Shown::file(Pages::all(source, name, on_disk)), &skipped, end)?;
+                        self.go_into_file(at, Shown::file(Pages { why, ..Pages::all(source, name, on_disk) }), &skipped, end)?;
                         self.level.later = Some(later);
                         return Ok(());
                     }
                     Some(Err(why)) => skipped.add(name, why),
                     None => {
                         let said = format!("opening {name}…");
-                        self.to_file = Some(ToFile { to, index: at, name, later, on_disk, skipped });
+                        self.to_file = Some(ToFile { to, index: at, name, later, on_disk, why, skipped });
                         return self.say(said);
                     }
                 },
@@ -3835,10 +3843,10 @@ impl Pager<'_> {
             }
             return self.say(said).map(|()| false);
         };
-        let Some(ToFile { to, index, name, later, on_disk, mut skipped }) = self.to_file.take() else { return Ok(false) };
+        let Some(ToFile { to, index, name, later, on_disk, why, mut skipped }) = self.to_file.take() else { return Ok(false) };
         match outcome {
             Ok(source) => {
-                self.go_into_file(index, Shown::file(Pages::all(source, name, on_disk)), &skipped, to.end)?;
+                self.go_into_file(index, Shown::file(Pages { why, ..Pages::all(source, name, on_disk) }), &skipped, to.end)?;
                 self.level.later = Some(later);
             }
             Err(why) => {

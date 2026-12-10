@@ -70,11 +70,12 @@ went.
 - An archive is said as an archive. `--which` does not list the files in it. A directory is said
   as a directory.
 - A file that no backend claims is said so.
-- In the pager, when more than one backend claims a file, the status line says once, when the
-  file opens, which backend won and why. An example is
-  `Word, by its container and name, over Graphviz`. When only one backend claims the file, the
-  pager says nothing more than today. A file in an archive is said by its path in the archive,
-  as clv's other messages say it.
+- In the pager, when a claim on the file's extension lost, the status line says once, when the
+  file opens, which backend won, why, and over which formats. An example is
+  `template.dot: Word, by its container and name, over Graphviz`. A file that goes where its name
+  says, or whose name no backend that lost took up, says nothing more than today. A docx is one:
+  the zip backend claims it too, by its container and no name. A file in an archive is said by
+  its path in the archive, as clv's other messages say it.
 - Everything that `--which` and the status line print goes through `printable`.
 
 ### What changes, and what does not
@@ -167,6 +168,9 @@ went.
     name agrees. No pair of backends in the tree needs it.
   - The pager says the reason when more than one backend claims the file, as the revision on
     `main` decided. It is the task that stays open.
+- The pager says the reason only where a claim on the file's extension lost (the owner,
+  2026-12-10). The zip backend claims every docx, xlsx, pptx, odt and epub as a container, so
+  "more than one backend" would say `Word, by its content, over zip` for each of them.
 
 ## Open questions
 
@@ -192,16 +196,17 @@ None blocks it. The inventory of every backend's claim is in the implementation 
   docs: usage, CHANGELOG, CONTRIBUTING's Tests. *Files:* `src/view/mod.rs`, `src/source.rs`,
   `src/source/tar.rs`, `tests/it/view.rs`, `docs/`. *Verify:* `cargo test -j 2 --test it which`.
 
-- [ ] **The pager's reason** — the status line for a file that more than one backend claims, and
-  nothing for one that a single backend claims. Its docs: usage, CHANGELOG, CONTRIBUTING's Tests.
+- [x] **The pager's reason** — the status line for a file where a claim on its extension lost,
+  and nothing for one that a single backend claims, or that goes where its name says. Its docs: usage, CHANGELOG, CONTRIBUTING's Tests.
   *Files:* `src/view/pager.rs`, `src/source.rs`, `tests/it/view_pager.rs`, `docs/`.
   *Verify:* `cargo test -j 2 --test it claimed`.
 
 ## Done
 
-- [ ] The quality gates in [`CONTRIBUTING.md`](../../CONTRIBUTING.md#quality-gates) pass.
+- [x] The quality gates in [`CONTRIBUTING.md`](../../CONTRIBUTING.md#quality-gates) pass.
   On the machine it was implemented on, `fmt` and clippy pass, and 5 tests fail with and without
-  the change (the notes name them). Run the tests on a machine where `main` passes.
+  the change (the notes name them). On a 14-core machine, on 2026-12-10, with the pager's reason,
+  every test passes: 810 unit tests, 13 of `tests/docs.rs` and 488 of `tests/it/`.
 - [x] Tests added, each seen failing without the change: name them.
   `the_strongest_claim_on_a_file_wins_wherever_its_backend_is_asked` and
   `a_file_goes_to_the_backend_whose_claim_says_the_most` (`src/source.rs`);
@@ -213,7 +218,7 @@ None blocks it. The inventory of every backend's claim is in the implementation 
   ([ADR-0050](../adr/0050-the-strongest-claim-on-a-file-wins-by-what-it-rests-on.md)'s Evidence).
 - [ ] Manual: in kitty, `clv --which` on a Word `.dot`, a Graphviz `.dot`, a docx, a zip and a
   `.pdf.gz` says what this spec says. Opening the Word `.dot` in the pager says that it won over
-  Graphviz, and opening a PNG says nothing more than today.
+  Graphviz, and opening a PNG or a docx says nothing more than today.
 - [x] The docs say what shipped ([When a spec is Done](README.md#when-a-spec-is-done)).
 
 ## Changelog
@@ -227,3 +232,5 @@ None blocks it. The inventory of every backend's claim is in the implementation 
 - 2026-12-10 — Merged with the revision on `main` (`5b3d4df`), which another session lifted to
   `Ready` the same day. The rungs stay as built. The pager's reason, from that revision, is a
   task again, and it is open. The owner settled both.
+- 2026-12-10 — The pager says the reason only where a claim on the file's extension lost, not
+  wherever two backends claim the file (the owner).

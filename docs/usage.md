@@ -1153,6 +1153,19 @@ approved.
 `--which` says who takes the file, not what happens next: a spreadsheet goes on as the PDF that
 it prints to, and an external tool's output goes to the backend that opens it.
 
+The pager says it too, when a file's name says one format and the file went to another. When the
+file opens, the status line says, whole and for a moment, which format won, what its claim rests
+on, and the formats that the name says:
+
+```
+template.dot: Word, by its container and name, over Graphviz
+```
+
+A file in an archive is said by its path in the archive. A file that goes where its name says
+says nothing more, and neither does a docx, which the zip backend claims too, by no name. A layout
+of the file says nothing again. Only a file shown as pages says it, not an archive shown as a
+list.
+
 ### PDFs
 
 PDFs are rendered by [pdfcraft](https://github.com/storytold/pdfcraft), the way its app draws them:

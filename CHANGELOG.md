@@ -44,6 +44,8 @@ works today. A version's section becomes the notes of its
 - `clv --which FILE…` says which backend shows each file and why: each backend's claim, what it
   rests on, and the one chosen. For a compressed file, it also says what the file unpacks to. It
   opens nothing and runs no external tool.
+- When a file's name says one format and the file opens as another, the pager says so when it
+  opens: `template.dot: Word, by its container and name, over Graphviz`.
 
 ### Changed
 

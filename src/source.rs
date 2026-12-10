@@ -178,6 +178,19 @@ pub(crate) struct Claim {
     allow(dead_code, reason = "how a claim is made depends on the backends built")
 )]
 impl Basis {
+    /// What a claim on this rung rests on, as the pager says why a file went to its backend
+    /// ([`why`]): `its container and name`.
+    pub(crate) fn rests_on(self) -> &'static str {
+        match self {
+            Self::Mark => "a mark",
+            Self::Name => "its name",
+            Self::Container => "its container",
+            Self::ContainerAndName => "its container and name",
+            Self::Content => "its content",
+            Self::Config => "your config",
+        }
+    }
+
     /// The rung, as `--which` says it.
     pub(crate) fn says(self) -> &'static str {
         match self {
@@ -1091,6 +1104,29 @@ pub(crate) fn chosen(claims: &[(&dyn Backend, Claim)], path: &str) -> Option<usi
     Some(named.unwrap_or(first).0)
 }
 
+/// What the pager says, when `input` opens, of the backend
+/// that `backends` give it to: the format chosen, what its claim rests on, and the formats whose
+/// claims rest on the file's extension and lost (`Word, by its container and name, over
+/// Graphviz`). `None` where no claim on the extension lost: the file went where its name says, or
+/// its name says nothing that another backend took up, as a docx's that the zip backend claims as
+/// a container.
+pub(crate) fn why(backends: &[&dyn Backend], input: &Input) -> Option<String> {
+    let claims = claims(backends, &input.path, &input.head);
+    let at = chosen(&claims, &input.path)?;
+    let (_, won) = claims.get(at)?;
+    let mut over: Vec<&str> = Vec::new();
+    for (other, (_, claim)) in claims.iter().enumerate() {
+        if other != at && claim.name.is_some() && claim.format != won.format && !over.contains(&claim.format) {
+            over.push(claim.format);
+        }
+    }
+    let over = match over.split_last()? {
+        (last, []) => (*last).to_owned(),
+        (last, rest) => format!("{} and {last}", rest.join(", ")),
+    };
+    Some(format!("{}, by {}, over {over}", won.format, won.basis.rests_on()))
+}
+
 /// The first of `backends` that draws a fenced block written in `language` as a picture, and the
 /// format of its that lists it ([`Format::fences`]), in any case; `None` for a language none lists,
 /// whose blocks stay code. Only a backend that [draws pictures](Backend::draws_pictures) is asked.
@@ -1839,6 +1875,28 @@ pub(crate) mod tests {
         assert_eq!(went("notes.bin", b"junk\n%PDF-1.7\n"), Some(("PDF", Basis::Mark)));
         assert_eq!(went("notes.bmp", b"BM junk\n%PDF-1.7\n"), Some(("BMP", Basis::Mark)), "of two marks, the name's");
         assert_eq!(went("notes.bin", b"BM junk\n%PDF-1.7\n"), Some(("PDF", Basis::Mark)), "else the first asked");
+    }
+
+    /// Why a file went to its backend is said where a claim on the file's extension lost: the
+    /// format chosen, what its claim rests on, and the formats that its name said. A file that
+    /// goes where its name says, or whose name no backend took up, says nothing.
+    /// The external tools claim nothing here, unconfigured.
+    #[cfg(all(feature = "image", feature = "mermaid", feature = "zip", feature = "word", feature = "sheet"))]
+    #[test]
+    fn why_says_the_claim_that_won_over_those_on_the_files_name() {
+        use head::zip_head;
+        let why = |path: &str, head: &[u8]| why(BACKENDS, &Input::held(path.into(), head.to_vec(), Arc::new(|| Ok(Vec::new()))));
+        let workbook = zip_head(&[("[Content_Types].xml", b"<Types/>"), ("xl/workbook.xml", b"<w/>")]);
+        let document = zip_head(&[("[Content_Types].xml", b"<Types/>"), ("word/document.xml", b"<w/>")]);
+        let plain = zip_head(&[("readme.txt", b"hello")]);
+        assert_eq!(why("misnamed.docx", &workbook).as_deref(), Some("Excel, by its content, over Word"));
+        assert_eq!(why("notes.tga", &plain).as_deref(), Some("zip, by its container, over TGA"));
+        assert_eq!(why("page.mermaid", b"<!DOCTYPE html>\n<html></html>\n").as_deref(), Some("HTML, by its content, over Mermaid"));
+        // The zip backend claims a docx too, as a container, by no name.
+        assert_eq!(why("letter.docx", &document), None);
+        assert_eq!(why("notes.md", b"BMW builds cars.\n"), None, "a mark lost, by no name");
+        assert_eq!(why("photo.png", b"\x89PNG\r\n\x1a\n"), None, "one claim");
+        assert_eq!(why("notes.bin", b"nothing"), None, "no claim");
     }
 
     /// A claim by a signature wins over one by a mark, wherever each backend is in the order;

@@ -1597,13 +1597,16 @@ pub(super) struct Pages {
     pub(super) picked: bool,
     /// The file on disk, for another app to open (`o`), or why there is none.
     pub(super) on_disk: Place,
+    /// Why its backend opens it, where a claim on its name lost ([`crate::source::why`]): said
+    /// when the file opens.
+    pub(super) why: Option<String>,
 }
 
 impl Pages {
     /// All of `source`'s pages, in order, called `name`, opened from `on_disk`.
     pub(super) fn all(source: Rc<dyn Source>, name: String, on_disk: Place) -> Self {
         let pages = (0..source.pages()).collect();
-        Self { source, name, pages, picked: false, on_disk }
+        Self { source, name, pages, picked: false, on_disk, why: None }
     }
 }
 
@@ -1636,6 +1639,8 @@ pub(super) enum Item {
         name: String,
         later: Rc<Later>,
         on_disk: Place,
+        /// As [`Pages::why`].
+        why: Option<String>,
     },
     /// Its name ends with `/`.
     Container {
@@ -2237,13 +2242,14 @@ impl<'o, 'a> Opener<'o, 'a> {
         let path = input.path.clone();
         let room = if defer { self.preview } else { self.room };
         // Asked before the input is consumed, which it is opened through.
+        let why = crate::source::why(self.backends, &input);
         let opened = std::path::PathBuf::from(&input.path);
         let on_disk = input.on_disk().map(|path| OnDisk { named: crate::source::named_as(backend, &path), stamp: Stamp::of(&path), path, opened });
         let input = match input.deferred_by(backend).filter(|_| defer) {
             Some(deferred) => match input.later() {
                 Ok(file) => {
                     let later = Later::new(file, path, deferred.settings, backend, self.owned.clone(), self.openers.clone(), room);
-                    return Ok(Some((backend, Item::Later { name: name.to_owned(), later: Rc::new(later), on_disk })));
+                    return Ok(Some((backend, Item::Later { name: name.to_owned(), later: Rc::new(later), on_disk, why })));
                 }
                 // A pipe, which can't be read twice.
                 Err(input) => *input,
@@ -2258,7 +2264,7 @@ impl<'o, 'a> Opener<'o, 'a> {
             Opened::Pages(source) if source.pages() == 0 => return Err(format!("{path}: no pages to show")),
             Opened::Pages(source) => {
                 let source: Box<dyn Source> = source;
-                Item::File(Pages::all(Rc::from(source), name.to_owned(), on_disk))
+                Item::File(Pages { why, ..Pages::all(Rc::from(source), name.to_owned(), on_disk) })
             }
         };
         Ok(Some((backend, item)))
