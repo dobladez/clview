@@ -162,7 +162,7 @@ None blocks it. The inventory of every backend's claim is in the implementation 
 
 ## Tasks
 
-- [ ] **The inventory** — a table of every backend's claim and its rung, and the ties that the
+- [x] **The inventory** — a table of every backend's claim and its rung, and the ties that the
   order settles today, in this spec's notes. *Files:* the notes.
   *Verify:* the owner read it, and settled the rungs (2026-12-10).
 - [ ] **Claims with a basis** — the contract's `Claim`, `opener` ranking it, each backend's
