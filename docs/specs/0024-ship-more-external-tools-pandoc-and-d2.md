@@ -1,112 +1,109 @@
-# Spec-0024: Ship more external tools: pandoc, Weavon and D2
+# Spec-0024: Ship more external tools: pandoc and D2
 
 - **Status:** Ready
 - **Date:** 2026-12-09
 - **Related:** [Spec-0022](0022-show-a-format-through-a-command-from-the-config.md), which made
   external tools and the Graphviz, PlantUML and Typst presets;
   [ADR-0049](../adr/0049-converters-run-the-readers-programs-and-presets-ask-first.md) (presets run
-  only once approved); [ADR-0037](../adr/0037-what-is-beside-a-held-file-is-read-from-its-holder.md)
-  (what is beside a held file is read from its holder);
-  [Spec-0023](0023-choose-a-files-backend-by-what-its-claim-rests-on.md), which changes how a
-  preset's claim is ranked; [External tools](../usage.md#external-tools); the backlog's
-  [More diagram languages](../backlog.md#more-diagram-languages) and
-  [More documents](../backlog.md#more-documents). It delivers none of README's Plans.
+  only once approved); [Spec-0023](0023-choose-a-files-backend-by-what-its-claim-rests-on.md), which
+  ranks a preset's claim at the name rung; [External tools](../usage.md#external-tools) and
+  [Documents](../usage.md#documents); the backlog's
+  [More diagram languages](../backlog.md#more-diagram-languages),
+  [More documents](../backlog.md#more-documents) and
+  [The fonts a drawing embeds](../backlog.md#the-fonts-a-drawing-embeds). It delivers none of
+  README's Plans: those two bullets are for formats that clv draws by itself.
 
 ## Summary
 
 Spec 0022 ships three presets: Graphviz, PlantUML and Typst. Each one runs only after the reader
-approves it, and only where its program is installed. This spec adds three more presets. pandoc and
-Weavon, a pandoc in Rust, show the document formats that clv doesn't show by itself. D2 shows its
-diagrams and its fenced blocks. Weavon gets a preset of its own, so a reader can keep pandoc's own
-`pandoc` command and still use Weavon. When two presets claim a file, clv takes the one that is
-installed and approved. A preset can also carry a hint, which the "not installed" card and `--help`
-show: pandoc's says that Weavon shows the same files. A tool's HTML now gets the pictures beside
-its file, as an Org document's does. LilyPond and LaTeX don't fit a preset yet, so the manual gets
-an example table for each instead.
+approves it, and only where its program is installed. This spec adds a preset for D2, and eight
+presets that run pandoc, one for each document format that pandoc reads and clv doesn't. The
+reader approves pandoc once for all eight. Two changes to documents come with them, because a
+pandoc document is poor without them. A document that an external tool writes draws its pictures
+from beside the tool's input. A document draws a picture that it holds in a `data:` URL, which is
+how a notebook's plots arrive. LilyPond and LaTeX to PDF don't fit a preset yet, so the manual
+gets an example table for each instead.
 
 ## Requirements
 
-### A tool's output finds the pictures beside its file
+### Pictures in a document that an external tool writes
 
-- clv gives the output of an external tool what is beside the tool's input: the input's directory
-  on disk, or the archive that holds it. This is what clv gives an Org document's HTML
-  (`org.rs`'s `on_disk`). So an `<img src="fig.png">` in pandoc's HTML is drawn from beside the
-  `.rst` file.
-- The output stays marked as made by a program. So a picture or a block that needs an external tool
-  is still not drawn in it, as the manual says now.
-- This holds for every external tool, the reader's own tables too.
+- A document that an external tool writes draws its pictures by path from beside the tool's
+  input. For a file on disk, that is the file's directory. For a file in an archive, that is the
+  archive, and a path never leads above the archive's top. An input from a pipe has nothing beside
+  it, so its pictures by path are not drawn.
+- The rules for a path are those of a Markdown document's pictures
+  ([Documents](../usage.md#documents)): a relative path only, and clv fetches nothing.
+- No program runs for such a picture. A picture that only an external tool could draw
+  (`<img src="graph.dot">`) is not shown, and a fenced block stays code, as Spec 0022 has them.
+- This holds for every external tool, a table of the reader's too.
+- The output is still opened by its first bytes, under a name that no backend goes by.
+
+### Pictures in `data:` URLs
+
+- A document draws a picture whose address is a `data:` URL, in base64 or percent-encoded. This
+  holds for every document that draws pictures by path: Markdown, HTML, Org, a book's chapters, and
+  a document that an external tool writes.
+- The backend that draws the picture is chosen by the picture's first bytes, never by a name. It
+  is never an external tool.
+- A `data:` picture is held to limits, as a picture file is. One that is past them, or broken,
+  costs only itself: the document shows its `alt` text.
+- The manual says the limits. `docs/architecture.md` says the numbers and what they rest on.
 
 ### pandoc
 
-- A preset named `Pandoc`, with the program `pandoc`, that shows the formats that pandoc reads and
-  clv doesn't:
-  - reStructuredText (`.rst`);
-  - LaTeX (`.tex`, `.latex`);
-  - Textile (`.textile`);
-  - MediaWiki (`.mediawiki`, `.wiki`);
-  - Jupyter notebooks (`.ipynb`);
-  - DocBook (`.dbk`);
-  - OPML (`.opml`);
-  - AsciiDoc (`.adoc`, `.asciidoc`), only if pandoc's current release reads it (see the open
-    questions).
-- RTF isn't among them: the Word backend shows RTF.
-- It never takes a format that another backend shows: Markdown, Org, RTF, Word, epub, HTML and
-  Typst stay where they are.
-- It runs `pandoc --sandbox --standalone --to html {in}`, with a time of 20 s. pandoc picks the
-  input format by the extension. `--sandbox` keeps pandoc from reading any file but its input, or
-  the network.
-- pandoc reads a file whose extension it doesn't know as Markdown, and says nothing. So the preset
-  lists an extension only if a real pandoc reads a sample of it as its format, not as Markdown.
-- The HTML goes to the backend that shows HTML, as any external tool's output does.
-- pandoc writes math in its default way, as text. `--mathml` is not used.
+- Eight presets run the program `pandoc`. Each is named by its format:
 
-### Weavon
+  | Name | Extensions | `--from` |
+  |---|---|---|
+  | reStructuredText | `rst` | `rst` |
+  | LaTeX | `tex`, `latex` | `latex` |
+  | Textile | `textile` | `textile` |
+  | MediaWiki | `mediawiki`, `wiki` | `mediawiki` |
+  | Jupyter | `ipynb` | `ipynb` |
+  | DocBook | `dbk` | `docbook` |
+  | OPML | `opml` | `opml` |
+  | AsciiDoc | `adoc`, `asciidoc` | `asciidoc` |
 
-- A preset named `Weavon`, with the program `weavon`, after `Pandoc` in the list of presets.
-- It runs `weavon --compat=pandoc --sandbox --standalone --to html {in}`, with a time of 20 s.
-  `--compat=pandoc` makes Weavon take pandoc's arguments, as it does when it runs as `pandoc`.
-- It lists the extensions of the Pandoc preset that a real `weavon` reads, each checked on a sample
-  as for pandoc. The manual lists the extensions it leaves out.
-- `weavon setup --as-pandoc` links a `pandoc` command to Weavon. Then the Pandoc preset runs Weavon,
-  and that works too. The manual says so.
-
-### When two presets claim a file
-
-- Two presets can match a file as well as each other: Pandoc and Weavon both match `.rst`. Of
-  those, clv takes the first whose program is installed and that the reader approved. If none is
-  both, clv takes the first whose program is installed. If none is installed, clv takes the first.
-- So with both installed, `--approve-tools weavon` alone makes Weavon show the files, and approving
-  both makes Pandoc show them.
-- A reader's own table matches as it does now: one that matches as much as a preset wins over it.
-- A fenced block goes to the first tool whose `fences` name its language, as now. Neither Pandoc
-  nor Weavon has fences.
-
-### A preset's hint
-
-- A preset can carry a hint: one sentence that helps the reader get its program. A config never
-  sets a hint.
-- The "not installed" card shows the hint as a paragraph, before "Install it, then press "r"".
-- `--help` shows each preset's hint under the external tools table, after the preset's name:
-  `Pandoc: Weavon, a pandoc in Rust, shows these files too (its preset is Weavon).`
-- `Tabled` (`src/source.rs`) gets a list of notes, which the viewer writes after the rows. Each note
-  goes through `printable`, and the viewer wraps it within the table's width. The viewer knows no
-  format: it writes what the backend gives.
-- The Pandoc preset's hint names Weavon. The Weavon preset's hint names pandoc. The wording follows
-  `CONTRIBUTING.md`'s "Writing" rules.
+- Each runs `pandoc --sandbox --standalone --from <format> --to html {in}`. `--sandbox` keeps
+  pandoc from reading any file but its input, or the network. The Jupyter preset adds
+  `--embed-resources`, which writes a notebook's plots as `data:` pictures.
+- Each names its format with `--from`, because pandoc reads a file whose extension it doesn't know
+  as Markdown: `.mediawiki` and `.dbk` are two (see Evidence).
+- **One approval.** The reader approves pandoc once, and all eight presets may run:
+  `approve-tools = ["pandoc"]`, `--approve-tools pandoc`, or `A` on any of their cards. The card
+  names the file's format and the program: `This is a reStructuredText file. clv can show it by
+  running the "pandoc" command`. Graphviz, PlantUML and Typst keep the names that they are approved
+  by.
+- A table of the reader's with a preset's name (`[tool.LaTeX]`) takes that preset's place alone.
+- No preset takes a format that another backend shows: Markdown, Org, Word, RTF, epub and HTML
+  stay with their backends.
+- The HTML goes to the backend that shows HTML, as any external tool's output does. pandoc's own
+  stylesheet and its MathML stay as pandoc writes them: clv draws both (see Evidence).
+- The manual says what the presets leave out:
+  - A reStructuredText or LaTeX file's included files are left out (`.. include::`, `\input`).
+  - An AsciiDoc file with an `include::` fails, with pandoc's message.
+  - A pandoc too old to read AsciiDoc fails those files, with pandoc's message.
+  - To read included files, the reader writes a table without `--sandbox`.
 
 ### D2
 
 - A preset named `D2`, with the program `d2`, for `.d2` files and ` ```d2 ` fenced blocks. It
-  writes SVG, which the SVG backend draws.
-- It runs `d2 --bundle=false --allow-local-files=false --stdout-format svg {in} -`, with a time of
-  20 s:
-  - `-` as the output makes `d2` write to stdout, in the format of `--stdout-format`.
-  - `--bundle=false` keeps `d2` from fetching remote pictures to put them in the SVG. A remote icon
-    stays a link in the SVG, and the SVG backend doesn't fetch it, so the icon is blank.
-  - `--allow-local-files=false` keeps a diagram from reading imports and local pictures. `d2`'s
-    manual says to turn it off for untrusted diagrams.
-- The manual says that remote icons and imports don't show, and gives a table of the reader's own
-  that allows them, as it does for PlantUML's `!include`.
+  runs `d2 --bundle=false --target= {in} -`, which writes SVG to stdout. The SVG backend draws it.
+- `--bundle=false` keeps d2 from the network: d2 fetches no icon, and leaves its address in the
+  SVG, which clv doesn't fetch either. An icon at a web address is not shown.
+- d2 still reads local files: an icon by any path, and the files that a diagram imports. The
+  card that asks for approval says that the program is external, as for the other presets. The
+  manual says that d2 reads these files, and names `--allow-local-files=false` for a table that
+  reads nothing but the diagram.
+- `--target=` draws the root board of a diagram that has several boards (layers, scenarios,
+  steps). Without it, d2 refuses to write such a diagram to stdout.
+- The manual says the known differences:
+  - A drawing's text is in a font of the system, not in the fonts that d2 embeds. A label in a
+    box reads well. The words of a Markdown label run into each other
+    ([backlog](../backlog.md#the-fonts-a-drawing-embeds)).
+  - A fenced block, and a diagram from a pipe or in an archive, has no files beside it: an import
+    or an icon by a relative path fails it.
 
 ### Examples in the manual, not presets
 
@@ -114,125 +111,195 @@ an example table for each instead.
   An external tool takes one output, so the manual gives a table for a one-page score, as an
   example.
 - **LaTeX to PDF** (through `tectonic` or `latexmk`): it is slow, and the install is large. The
-  manual gives a table as an example. The pandoc preset already shows `.tex` as HTML.
+  manual gives a table as an example. The LaTeX preset already shows `.tex` as HTML.
 - **mandoc** stays an example, as spec 0022 left it (see the open questions).
+- The reStructuredText table leaves the manual's examples, since it is a preset now.
 
 ### Each preset
 
 - It runs only after the reader approves it (`A`, `--approve-tools`, `approve-tools`), as the
   other presets do.
 - A missing program gets the "not installed" notice card.
-- It is in `--help`'s table of external tools, and in `--generate-config`'s template. The template
-  shows no hint: its comments are checked line by line (`src/view/mod.rs`).
-- It has samples in `clview-samples/tools/`, and entries in `samples.toml`.
+- It is in `--help`'s table of external tools, and in `--generate-config`'s template.
+- It has samples in the samples' repository (`clview-samples`, beside this one), in a folder for
+  each format (`rst/`, `ipynb/`, `d2/`), as its README has them, and entries in `samples.toml`.
+  Each entry approves its tool in `args`. A render shows the tool's page only on a machine that
+  has the program.
 
 ## Out of scope
 
 - **Search in a drawing's text.** clv doesn't search an SVG's text, so Graphviz, PlantUML and D2
   drawings have no text to search, while a Typst PDF has. Reading an SVG's `<text>` for a search
   is a feature of the SVG backend, and a spec of its own.
-- **A preset for each pandoc format, each with its own name.** One `Pandoc` preset is enough
-  unless the reader needs to approve formats one by one.
+- **The fonts that a drawing embeds.** The SVG backend would read them for D2's text. That is a
+  feature of the SVG backend, in the
+  [backlog](../backlog.md#the-fonts-a-drawing-embeds).
+- **An approval for each pandoc format.** The reader approves the program, once.
 - **Chains**, such as pandoc's LaTeX through Typst. Spec 0022 forbids a tool's output going to
   another tool.
-- **A hint in a reader's own table**, and a hint for Graphviz, PlantUML or Typst. Only Pandoc and
-  Weavon get one now.
-- **Weavon's native mode.** The preset uses `--compat=pandoc`, so it gets pandoc's arguments and
-  output. Weavon's own options are for a table of the reader's own.
+- **A drawing's pictures by path.** A drawing that an external tool writes still reads nothing
+  but itself.
+- **An output that follows the window and the theme**
+  ([backlog](../backlog.md#an-external-tools-output-that-follows-the-window-and-the-theme)). A
+  D2 drawing stays on white.
 
 ## Approach
 
 **Files:**
 
-- `src/source/convert.rs`: `presets()` and `presets_written()`, beside Graphviz, PlantUML and
-  Typst; `shown()`, which hands the output to its backend; `converted()` and `chosen()`, which
-  pick the tool; `uninstalled()`, the card; `tabled()`, the `--help` table.
-- `src/source/org.rs`: `opened()` and `on_disk()` show how to give an output what is beside its
-  input.
-- `src/source.rs`: `Tabled`, which gets its notes.
-- `src/view/mod.rs`: `laid_out()`, which writes `Tabled`, and the template's check.
-- `tests/it/convert.rs` and `tests/it/view_pager.rs`: fake `pandoc`, `weavon` and `d2` scripts, as
-  the tests of spec 0022 fake `dot`.
-- `docs/usage.md`'s External tools section, `docs/architecture.md` if it names `Tabled`'s fields,
-  the CHANGELOG, and an ADR for the rule between two presets.
+- `src/source/convert.rs`: `presets_written()` and `presets()`, beside Graphviz, PlantUML and
+  Typst. `Converter::key` is the name a preset is approved by: it becomes the program's for the
+  pandoc presets. `shown()` opens the output with `Input::held`, which has nothing beside it: it
+  hands on what is beside the input. `a_file()` and `unapproved()` write the card.
+- `src/source.rs`: `Input`'s `beside` and `near()`, which say what a held file has beside it.
+- `src/source/picture.rs`: `local()` refuses a `data:` URL today, and `Where` and `Origin` say
+  where a picture is read from. `src/source/wordcraft.rs`'s `beside()` gives `Where::Nowhere` for
+  a held file with nothing beside it.
+- `tests/it/convert.rs` and `tests/it/view_pager.rs`: fake `pandoc` and `d2` scripts, as the tests
+  of spec 0022 fake `dot` (`fake_dot`). The unit test of the presets' list in `convert.rs`.
+- `docs/usage.md`'s External tools and Documents sections, `CHANGELOG.md`,
+  `docs/architecture.md`, and ADR-0049.
 
 **Patterns to follow:**
 
 - The Graphviz preset and its tests: a preset whose program is missing, one not approved, one
   approved, and a fenced block.
-- The PlantUML preset's `env` and its paragraph in the manual: a preset kept from reading files,
-  and the table that allows them.
-- A Markdown document's pictures in a zip (`tests/it/zip.rs`), for a tool's output in an archive.
+- A Markdown document's pictures in an archive (`tests/it/zip.rs`), for pictures beside a tool's
+  input.
 
 **Decided:**
 
-- A tool's output gets what is beside its input, as Org's HTML does
-  ([ADR-0037](../adr/0037-what-is-beside-a-held-file-is-read-from-its-holder.md)). No `--embed-resources`
-  for pandoc: it would need pandoc to read the pictures, which `--sandbox` forbids.
-- Weavon is a preset of its own, not only a hint. A reader can keep pandoc's own `pandoc`, and run
-  Weavon too, without `--as-pandoc`'s link.
-- Between two presets that claim a file, an installed and approved one wins, then an installed one,
-  then the first. Record it in a new ADR, with the alternatives: the first preset always (Weavon
-  would never run), and the order of the config's `approve-tools` (it is a set, not an order).
-- D2 runs offline as far as its flags allow, and reads no local file, as PlantUML's preset does.
-- The hint is on the card and in `--help`, never in the template.
-- The times: 20 s for Pandoc, Weavon and D2.
+- A `.rtf` preset would never run. Under Spec-0022's rule, a preset yields an RTF file to Word,
+  which is sure of it by its first bytes. Under Spec-0023's ranking, Word's claim by content wins
+  over a preset's claim by name.
+- The two tasks for pictures start from `main` as it is: they touch no claim. The presets' tasks
+  touch what Spec-0023 changes (`Converter::converts`, `tests/it/convert.rs`). Merge `main` into
+  the branch once it has Spec-0023.
+- A preset for each format, not one `Pandoc` preset. A preset's name is its format's name on the
+  card and in `--help`, and one command can't give `--from` for each extension.
+- The approval of the pandoc presets is the program's name. The other presets keep theirs, so an
+  autosave file that approves `graphviz` still does. Record the choice in ADR-0049, or in an ADR
+  of its own.
+- D2 reads local files and stays off the network (the owner, 2026-12-10). The strict form,
+  `--allow-local-files=false`, fails every diagram that has an import or a local icon.
+- `data:` pictures are part of this spec (the owner, 2026-12-10), though they change every
+  document.
+- pandoc's defaults stay: its stylesheet, its MathML and its highlighted code. clv draws them as
+  well with the flags that turn them off as without (see Evidence).
 
 ## Open questions
 
 🔴 blocks it · 🟡 to keep in mind.
 
-- 🟡 **After Spec-0022.** Spec-0022 is still `Implementing`, with its manual checks open. Start
-  this spec once it is `Done`.
-- 🟡 **Spec-0023's ladder.** If Spec-0023 lands first, each preset may be a claim of its own on the
-  ladder. Then the rule between two presets must still hold: check `--which` on an `.rst` with both
-  installed.
-- 🟡 **AsciiDoc.** Keep `.adoc` and `.asciidoc` only if `pandoc --list-input-formats` lists
-  `asciidoc` in pandoc's current release. Else leave them out, and give `asciidoctor` an example
-  table in the manual.
-- 🟡 **The flags, on the real programs.** `d2`'s `--allow-local-files` and `--stdout-format` come
-  from its current manual. Weavon's `--compat=pandoc` comes from its README. Check each on the
-  version that Homebrew installs, and say the versions in the ADR.
-- 🟡 **Weavon's coverage.** Its README says that it reads 56 formats, and doesn't list them. The
-  Weavon task lists those of the Pandoc preset that it doesn't read.
+- 🟡 **Weavon.** `weavon-cli` 0.3.0 (crates.io) says it replaces pandoc 3.14, and can install a
+  `pandoc` command. Nobody has run it with the presets' command. The manual names it only once
+  someone has tried `--sandbox`, `--standalone`, `--from` and `--embed-resources` with it, and
+  lists the formats that it doesn't read.
+- 🟡 **AsciiDoc's first version.** pandoc 3.14 reads AsciiDoc. Find the first version that does,
+  so the manual can say it. If Homebrew's pandoc is older, give `asciidoctor` an example table.
+- 🟡 **The limits of a `data:` picture.** `src/source/wordcraft.rs` counts on such a picture costing
+  next to nothing (`MAX_MARKED_UP`). Measure what a document of many large plots costs before
+  choosing the limits, and write an ADR if the choice is between real alternatives.
+- 🟡 **pandoc and the network.** `--sandbox` is said to keep pandoc from the network. It was
+  tested for files only.
+- 🟡 **d2 and a public address.** `--bundle=false` made no request to a listener on this machine.
+  It was not tried against a public address.
 - 🟡 **mandoc as a preset.** It is on macOS by default. A preset with `starts-with` for `.TH` and
-  `.Dd` would claim a man page by content and name. Decide after spec 0023's ladder.
+  `.Dd` would claim a man page by its name, narrowed by its first bytes. Decide once Spec-0023 is
+  `Done`.
+- 🟡 **Its size.** Five tasks is more than a spec has by the conventions. The pictures' two tasks
+  stand alone, and could be a spec of their own if this one stalls.
 
 ## Tasks
 
-- [ ] **Pictures beside a tool's output** — `shown()` gives the output what is beside its input, on
-  disk or in an archive; the manual's paragraph on pictures in a tool's output. *Files:*
-  `src/source/convert.rs`, `tests/it/convert.rs`, `docs/usage.md`. *Verify:*
-  `cargo test -j 2 --test it convert`, with a table whose `sh` writes HTML with an `<img>` beside
-  the file, and in a zip.
-- [ ] **The Pandoc preset and its hint** — the preset, each extension checked against a real pandoc
-  on a sample; `Tabled`'s notes and the card's hint paragraph; its tests, samples, and the manual.
-  *Files:* `src/source/convert.rs`, `src/source.rs`, `src/view/mod.rs`, `tests/it/convert.rs`,
-  `docs/usage.md`. *Verify:* `cargo test -j 2 --test it convert`, and `clv --help` at 80 columns
-  shows the note under the table.
-- [ ] **The Weavon preset and the rule between two presets** — the preset, its extensions checked
-  against a real `weavon`; an installed and approved preset winning; the ADR. *Files:*
-  `src/source/convert.rs`, `tests/it/convert.rs`, `docs/usage.md`, `docs/adr/`. *Verify:*
-  `cargo test -j 2 --test it convert`, with fake `pandoc` and `weavon`: each missing, each approved
-  alone, and both.
-- [ ] **The D2 preset and the examples** — the preset, its fence, its tests, samples, and the
-  manual; LilyPond and LaTeX tables in the manual, tried on this Mac. *Files:*
-  `src/source/convert.rs`, `tests/it/convert.rs`, `docs/usage.md`. *Verify:*
-  `cargo test -j 2 --test it convert`, `cargo test -j 2 --test docs`, and
-  `Manual: in kitty, a .d2 file and a d2 block in Markdown`.
+- [ ] **Pictures beside a tool's input** — a document that an external tool writes draws its
+  pictures by path from beside the input: on disk, in an archive, never from a pipe, and never
+  through a program. *Files:* `src/source/convert.rs`, `src/source.rs`, `tests/it/convert.rs`,
+  `docs/usage.md`, `CHANGELOG.md`. *Verify:* `cargo test -j 2 --test it convert`.
+- [ ] **Pictures in `data:` URLs** — a document draws them, within limits, by their first bytes;
+  a broken one costs only itself. *Files:* `src/source/picture.rs`, `src/source/wordcraft.rs`,
+  their unit tests, `tests/it/wordcraft.rs`, `docs/usage.md`, `docs/architecture.md`,
+  `CHANGELOG.md`. *Verify:* `cargo test -j 2 --test it wordcraft`, and
+  `cargo test -j 2 --bin clv picture`.
+- [ ] **The D2 preset** — the preset, its fence, its tests, samples, and the manual with its known
+  differences. *Files:* `src/source/convert.rs`, `tests/it/convert.rs`,
+  `tests/it/view_pager.rs`, `docs/usage.md`, `CHANGELOG.md`. *Verify:*
+  `cargo test -j 2 --test it convert`, and `Manual: in kitty, with d2 installed, open a .d2 file
+  and a Markdown file with a d2 block: each asks for approval, and A shows the diagram`.
+- [ ] **The pandoc presets** — the eight presets, the approval that they share, the card that
+  names the format, their tests, samples, the manual and the ADR. *Files:*
+  `src/source/convert.rs`, `tests/it/convert.rs`, `tests/it/view_pager.rs`, `docs/usage.md`,
+  `docs/adr/`, `CHANGELOG.md`. *Verify:* `cargo test -j 2 --test it convert`, and
+  `cargo test -j 2 --test it approve_tool`.
+- [ ] **The examples** — LilyPond and LaTeX to PDF tables in the manual, each tried with its
+  program installed. *Files:* `docs/usage.md`. *Verify:* `cargo test -j 2 --test docs`, and
+  `Manual: in kitty, a one-page .ly through the LilyPond table, and a .tex through the LaTeX to
+  PDF table`.
 
 ## Done
 
 - [ ] The quality gates in [`CONTRIBUTING.md`](../../CONTRIBUTING.md#quality-gates) pass.
 - [ ] Tests added, each seen failing without the change: name them.
-- [ ] Manual: in kitty, a `.rst` with a picture beside it, a `.tex` and an `.ipynb` through pandoc,
-  and through Weavon with only `weavon` approved; a `.d2` file and a ` ```d2 ` block; each one asks
-  for approval first.
-- [ ] Manual: with `pandoc` off `PATH`, a `.rst`'s card shows the hint that names Weavon.
+- [ ] Manual: in kitty, a `.rst` with a picture beside it, a `.tex` and an `.ipynb` with a plot
+  through pandoc: the first asks for approval, `A` shows it with its picture, and the others then
+  show without a question, the notebook with its plot.
+- [ ] Manual: in kitty, a `.d2` file and a ` ```d2 ` block: each asks for approval first.
+- [ ] Manual: an HTML file with a `data:` picture shows it, on light and dark paper.
 - [ ] The docs say what shipped ([When a spec is Done](README.md#when-a-spec-is-done)).
+
+## Evidence
+
+Measured on 2026-12-10, on Linux (x86_64), with pandoc 3.14 and d2 v0.11.0 from their release
+archives, and clv built from `d1b882b`. `P` stands for
+`pandoc --sandbox --standalone --to html`.
+
+**pandoc**
+
+- **Extensions.** `P x.mediawiki` and `P x.dbk` warned `Could not deduce format from file
+  extension`, read the file as Markdown, and exited 0. `.rst`, `.tex`, `.latex`, `.textile`,
+  `.wiki`, `.opml`, `.adoc`, `.asciidoc` and `.ipynb` were deduced.
+- **Pictures.** `P --from rst a.rst` wrote `<img src="pic.png">` and `<img src="sub/fig.png">`.
+  clv drew both from the HTML file on disk. Through a `[tool.reStructuredText]` table, clv drew
+  neither, and showed their `alt` text.
+- **A notebook's plot.** `P --from ipynb` wrote `<img src="f40493e0….png">`, a file that exists
+  nowhere. With `--embed-resources` it wrote `<img src="data:image/png;base64,…">`, and left a
+  picture by path as it was, with a warning.
+- **Math.** pandoc's default wrote MathML. clv drew a fraction, an integral and a sum, on light
+  and dark paper. `--math-method=mathjax` showed TeX's source.
+- **The stylesheet.** With pandoc's default stylesheet and with `-M document-css=false`, clv drew
+  the same page but for a centered title, on light and dark paper.
+- **Code.** A `.. code:: mermaid` block was drawn as a diagram, with pandoc's highlighting and
+  with `--syntax-highlighting=none`. clv showed no colors in a Python block either way.
+- **Includes.** Under `--sandbox`, `.. include:: other.rst` and `\input{part}` were left out with
+  a warning, and pandoc exited 0. An AsciiDoc `include::other.rst[]` failed the file: exit 99,
+  `File 'other.rst' not found in resource path`.
+- **Time.** 0.13 s for a file of 20 lines.
+
+**D2**
+
+- **Output.** `d2 a.d2 -` wrote 12,422 bytes of SVG to stdout in 20 ms, and exited 0, with
+  warnings on stderr. A syntax error exited 1 with the line and the reason.
+- **The network.** A diagram named an icon at `http://127.0.0.1:18473/pic.png`, where a listener
+  logged its requests. By default d2 refused the private address and exited 1. With
+  `--allow-private-network` it made one request and embedded the picture. With `--bundle=false`
+  added, it made none, left the address in the SVG, and exited 0.
+- **Local files.** `icon: ./pic.png` was embedded as a `data:` picture, with `--bundle=false`
+  too, and clv drew it. `icon: /etc/hostname` was read and refused as no image. `...@imp`
+  imported `imp.d2`. With `--allow-local-files=false`, the icon and the import each failed the
+  diagram, exit 1. A relative icon that is missing failed it too.
+- **Several boards.** A diagram with a layer and a scenario failed: `multiboard output cannot be
+  written to stdout`. `--target=` drew its root board. For a diagram with one board, `--target=`
+  changed nothing.
+- **Text.** The SVG has three `@font-face` rules with `data:font/woff2` fonts, and no
+  `<foreignObject>`. clv drew its text in a serif font. Labels in boxes, a table and the edges'
+  labels read well. A Markdown label read `Somebold text and alink`.
 
 ## Changelog
 
 - 2026-12-09 — Draft (from the lead's brainstorm with the owner, for review).
-- 2026-12-10 — Ready: pictures beside a tool's output and D2's flags decided; RTF dropped; a Weavon
-  preset, the rule between two presets and a preset's hint added (spec-update).
+- 2026-12-10 — Ready: both blocking questions answered by running pandoc and d2 (Evidence). One
+  `Pandoc` preset became a preset for each format with one approval, so "a preset for each pandoc
+  format" left Out of scope. RTF dropped: Word shows it. Two tasks added, for pictures beside a
+  tool's input and `data:` pictures. D2 takes `--bundle=false --target=`. Weavon went from a
+  requirement to a question to keep in mind. The questions on pandoc's math and on
+  `document-css` are answered: its defaults stay (spec-update).

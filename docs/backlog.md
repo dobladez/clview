@@ -179,6 +179,18 @@ checks that the message is not said again past that length. A redraw that is sti
 when the length is taken puts the same message past it. The test could wait for the screen to
 settle before it takes the length.
 
+### The fonts a drawing embeds
+
+A drawing can carry its fonts in its stylesheet: an `@font-face` rule whose `src` is a `data:`
+URL. D2 writes its drawings that way, with three WOFF2 fonts. The SVG backend reads such a font
+only for a drawing's HTML labels. The drawing's own `<text>` falls back to a font of the system,
+whose letters have other widths. A label that is centered in its box still reads well. A line that
+the program placed word by word does not: the words of a D2 Markdown label run into each other
+(d2 v0.11.0, measured on 2026-12-10 for
+[Spec-0024](specs/0024-ship-more-external-tools-pandoc-and-d2.md)). The SVG backend could read a
+stylesheet's `data:` fonts for the drawing's own text too, within the limits that a drawing has.
+It would still fetch nothing.
+
 ### A tar member's head without unpacking it whole
 
 Past 8,192 headers, tar reads a member's head, for the backend that opens it, by unpacking the
