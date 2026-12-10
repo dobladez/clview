@@ -1879,9 +1879,15 @@ starts wins: a Word 97-2003 template named `.dot`, a compound file, is Word's, n
 A fenced block
 goes to the first external tool whose `fences` name its language. An external tool's output never
 goes to an external tool, and nothing in it runs one by itself: a block in it stays code, and a
-picture by path in it isn't shown. A file in an archive that an external tool writes is a file
-that you open, as in any archive, so its external tool runs then. When no backend opens the
-output, clv says so and names the external tool.
+picture by path that only an external tool could draw isn't shown. A file in an archive that an
+external tool writes is a file that you open, as in any archive, so its external tool runs then.
+When no backend opens the output, clv says so and names the external tool.
+
+**Pictures in what it writes.** A document that an external tool writes, such as HTML, draws its
+pictures by path from beside the tool's input, as a Markdown document draws its own
+([Documents](#documents)). For a file on disk, a path starts from the file's directory, `..`
+included. For a file in an archive, clv reads the picture from the archive. An input from a pipe
+has nothing beside it, so clv draws none of its pictures by path. clv fetches nothing.
 
 **When it fails.** A command fails the file when it exits with an error, takes longer than its
 `time`, or writes more than 128 MiB. clv kills the command with every process that it started, and

@@ -528,6 +528,94 @@ fn convert_fence_a_document_a_tool_wrote_gzipped_runs_no_tool() {
     assert_eq!(std::fs::read_to_string(&counter).unwrap().lines().count(), 1, "one run");
 }
 
+#[cfg(feature = "word")]
+const LIME: [u8; 4] = [0, 255, 0, 255];
+
+/// A config whose tool of `.page` files writes each as it is, and whose tool of `.sketch` files
+/// writes each without its first line ([`sketched`]), after a line in `counter` for each run.
+#[cfg(feature = "word")]
+fn paged(counter: &Path) -> String {
+    format!(
+        "[tool.Page]\nextensions = [\"page\"]\nrun = [\"cat\"]\n\n[tool.Sketch]\nextensions = [\"sketch\"]\nrun = [\"sh\", \"-c\", \"echo run >> '{}'; sed 1d\"]\n",
+        counter.display()
+    )
+}
+
+/// A `.sketch` file that only its tool ([`paged`]) can draw, in `fill`: a drawing after a line that
+/// makes it no drawing as it is, so that no backend opens it by its first bytes.
+#[cfg(feature = "word")]
+fn sketched(fill: &str) -> String {
+    format!("a sketch\n{}", drawing(fill))
+}
+
+/// An HTML document whose pictures are `pictures`, by path.
+#[cfg(feature = "word")]
+fn page_of(pictures: &[&str]) -> String {
+    let pictures: String = pictures.iter().map(|path| format!("<p><img src=\"{path}\" alt=\"\"></p>")).collect();
+    format!("<!DOCTYPE html><html><body><p>Made.</p>{pictures}</body></html>")
+}
+
+/// A document that an external tool writes draws its pictures by path from beside the tool's input,
+/// `..` included, as a Markdown document on disk does. A picture that only an external tool could
+/// draw is not shown, and its tool doesn't run: a program made the document.
+#[cfg(feature = "word")]
+#[test]
+fn convert_a_document_a_tool_wrote_draws_the_pictures_beside_its_input() {
+    let docs = tmp("convert-beside", "docs");
+    std::fs::create_dir_all(&docs).unwrap();
+    let file = docs.join("a.page");
+    std::fs::write(&file, page_of(&["blue.svg", "../red.svg", "lime.sketch"])).unwrap();
+    std::fs::write(docs.join("blue.svg"), drawing("blue")).unwrap();
+    std::fs::write(docs.join("lime.sketch"), sketched("lime")).unwrap();
+    written("convert-beside", "red.svg", drawing("red"));
+    let counter = tmp("convert-beside", "counter");
+    let _ = std::fs::remove_file(&counter);
+    let (drawn, _) = pages(&home("convert-beside", &paged(&counter)), &file);
+    let [page] = drawn.as_slice() else { panic!("{} pages", drawn.len()) };
+    assert!(count(page, BLUE) > 100, "the picture beside the input: {} blue", count(page, BLUE));
+    assert!(count(page, RED) > 100, "the picture a directory up: {} red", count(page, RED));
+    assert_eq!(count(page, LIME), 0, "a picture that only a tool could draw");
+    assert!(!counter.exists(), "the tool ran for a picture: {:?}", std::fs::read_to_string(&counter));
+    // The tool does draw that picture where no program made the document: the color is its own.
+    let markdown = written("convert-beside", "by-hand.md", "![](docs/lime.sketch)\n");
+    let (drawn, _) = pages(&home("convert-beside", &paged(&counter)), &markdown);
+    assert!(drawn.len() == 1 && count(&drawn[0], LIME) > 100, "a Markdown document's picture through the tool");
+}
+
+/// A tool's input from a pipe has nothing beside it, so the document made of it draws no picture
+/// by path, though one of that name is in the pipe's directory. An input held in a zip has the
+/// zip beside it: the document's picture is read from there.
+#[cfg(feature = "word")]
+#[test]
+fn convert_a_document_a_tool_wrote_from_a_pipe_draws_no_picture_and_in_a_zip_the_zips() {
+    let counter = tmp("convert-beside-held", "counter");
+    let home = home("convert-beside-held", &paged(&counter));
+    written("convert-beside-held", "blue.svg", drawing("blue"));
+    let pipe = tmp("convert-beside-held", "piped.page");
+    let _ = std::fs::remove_file(&pipe);
+    assert!(std::process::Command::new("mkfifo").arg(&pipe).status().unwrap().success());
+    let (to, contents) = (pipe.clone(), page_of(&["blue.svg"]));
+    let writer = std::thread::spawn(move || std::fs::write(to, contents).unwrap());
+    let (piped, _) = pages(&home, &pipe);
+    writer.join().unwrap();
+    assert!(piped.len() == 1 && count(&piped[0], BLUE) == 0, "through a pipe: {} blue", count(&piped[0], BLUE));
+    #[cfg(feature = "zip")]
+    {
+        use std::io::Write as _;
+        let archive = tmp("convert-beside-held", "docs.zip");
+        let mut zip = ::zip::ZipWriter::new(std::fs::File::create(&archive).unwrap());
+        zip.start_file("a.page", ::zip::write::SimpleFileOptions::default()).unwrap();
+        zip.write_all(page_of(&["red.svg"]).as_bytes()).unwrap();
+        zip.start_file("red.svg", ::zip::write::SimpleFileOptions::default()).unwrap();
+        zip.write_all(drawing("red").as_bytes()).unwrap();
+        zip.finish().unwrap();
+        // The zip's two files are its tiles, by name: the document with its picture, then the picture.
+        let (tiles, _) = pages(&home, &archive);
+        let counts: Vec<_> = tiles.iter().map(|tile| count(tile, RED)).collect();
+        assert!(matches!(counts.as_slice(), [document, picture] if *document >= 100 && *picture >= 1000), "in a zip: {counts:?}");
+    }
+}
+
 /// The supervisor opens the file it feeds a tool only if it is a regular file, never through a link
 /// and never waiting on a FIFO, whose open would block until a writer came.
 #[test]

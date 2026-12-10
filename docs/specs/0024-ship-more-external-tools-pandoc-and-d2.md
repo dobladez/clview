@@ -201,7 +201,7 @@ each instead.
 
 ## Tasks
 
-- [ ] **Pictures beside a tool's input** — a document that an external tool writes draws its
+- [x] **Pictures beside a tool's input** — a document that an external tool writes draws its
   pictures by path from beside the input: on disk, in an archive, never from a pipe, and never
   through a program. *Files:* `src/source/convert.rs`, `src/source.rs`, `tests/it/convert.rs`,
   `docs/usage.md`, `CHANGELOG.md`. *Verify:* `cargo test -j 2 --test it convert`.

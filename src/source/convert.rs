@@ -27,8 +27,8 @@ use card::{Run, code, words};
 
 use super::later::Reopen;
 use super::{
-    Again, BACKENDS, Backend, Basis, Claim, Consent, Data, Deferred, Format, HEAD, Input, Item, Opened, Pool, Render, Reopener, Room, Source, Stamp,
-    Table, Tabled, Values, opener,
+    Again, BACKENDS, Backend, Basis, Beside, Claim, Consent, Data, Deferred, Format, HEAD, Input, Item, Opened, Pool, Render, Reopener, Room, Source,
+    Stamp, Table, Tabled, Values, opener,
 };
 use crate::args::{OptionSpec, OwnedOptions, Parsed, Settable, Shape};
 
@@ -1258,8 +1258,11 @@ fn converted(input: Input, options: &Parsed<'_>, how: Open) -> Result<Opened, St
     if !converter.allowed() {
         return asked(&path, converter, reopener(input), options, how);
     }
+    // What a document made of it reads its pictures from: what is beside the file, never what is
+    // beside what the command wrote.
+    let beside = input.beside();
     let made = made(at, converter, extension, input).map_err(|why| format!("{path}: {why}"))?;
-    shown(&path, converter, made, options, how)
+    shown(&path, converter, made, beside, options, how)
 }
 
 /// How `input`, a file held in another, is opened again once its converter is allowed: from its
@@ -1468,8 +1471,9 @@ fn ran(converter: &Converter, extension: &str, of: &Of) -> Result<Arc<Vec<u8>>, 
 
 /// What `converter` made of the file at `path`, opened by the backend that opens it by its first
 /// bytes, never a converter, under a name that no backend goes by: so a converter's HTML from a
-/// `.md` is HTML.
-fn shown(path: &str, converter: &Converter, made: Arc<Vec<u8>>, options: &Parsed<'_>, how: Open) -> Result<Opened, String> {
+/// `.md` is HTML. A document among what is made reads its pictures from `beside`, what is beside
+/// the file ([`Input::beside`]), and through no program, since a program made it.
+fn shown(path: &str, converter: &Converter, made: Arc<Vec<u8>>, beside: Option<Beside>, options: &Parsed<'_>, how: Open) -> Result<Opened, String> {
     let head = made.get(..HEAD as usize).unwrap_or(&made).to_vec();
     let path = format!("{path} (converted)");
     let others: Vec<&dyn Backend> = BACKENDS.iter().copied().filter(|backend| backend.name() != Converters.name()).collect();
@@ -1483,7 +1487,10 @@ fn shown(path: &str, converter: &Converter, made: Arc<Vec<u8>>, options: &Parsed
         ));
     };
     let again: Again = Arc::new(move || Ok(made.to_vec()));
-    let input = Input::held(path, head, again).made_by_a_program(true);
+    let mut input = Input::held(path, head, again).made_by_a_program(true);
+    if let Some((near, from_top)) = beside {
+        input = input.held_near(near, from_top);
+    }
     match how {
         Open::Whole => backend.open(input, options),
         Open::At(room) => backend.open_at(input, options, room),
