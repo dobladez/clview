@@ -869,8 +869,8 @@ impl Input {
     /// This held file, at `path` from its holder's top, where `near` reads what is beside it
     /// ([`Beside`]). A file of its own has its directory.
     #[cfg_attr(
-        not(any(feature = "zip", feature = "tar", feature = "epub", feature = "org", test)),
-        expect(dead_code, reason = "only archives, books and Org documents say what is beside a file")
+        not(any(feature = "zip", feature = "tar", feature = "epub", feature = "org", feature = "convert", test)),
+        expect(dead_code, reason = "only archives, books, Org documents and external tools say what is beside a file")
     )]
     fn held_near(mut self, near: Near, path: String) -> Self {
         if let Rest::Held { beside, .. } = &mut self.rest {
@@ -886,6 +886,27 @@ impl Input {
             Rest::File(_) => None,
             Rest::Held { beside, .. } => beside.clone(),
         }
+    }
+
+    /// What is beside this file, for a document made from it to read its pictures from
+    /// ([`Input::held_near`]): in the file holding it, if it is held in one that says. Else on disk,
+    /// if it is a file of its own: any file, by its path from the root of the file system, as a
+    /// held file's are by theirs from its holder's top
+    /// ([ADR-0037](../docs/adr/0037-what-is-beside-a-held-file-is-read-from-its-holder.md)), with
+    /// this file's own path. So a picture's path is read from this file's directory, `..` included,
+    /// as a document's on disk is. `None` for a file come through a pipe.
+    #[cfg_attr(
+        not(any(feature = "convert", feature = "org", test)),
+        expect(dead_code, reason = "only what an external tool or the Org backend makes is read as its input's neighbour")
+    )]
+    pub(crate) fn beside(&self) -> Option<Beside> {
+        if let Some(beside) = self.near() {
+            return Some((beside.0.clone(), beside.1.clone()));
+        }
+        let real = self.on_disk().ok()?;
+        let from_top = real.to_str()?.strip_prefix('/')?.to_owned();
+        let near: Near = Arc::new(|path: &str| Self::open(&format!("/{path}")));
+        Some((near, from_top))
     }
 
     /// How to read this file's first bytes alone, if it is held in a file that can give them

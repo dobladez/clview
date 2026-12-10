@@ -15,7 +15,8 @@ works today. A version's section becomes the notes of its
   notice card that asks, or `--approve-tools graphviz,typst`. The card has a blue-gray band, so
   that it never looks like the file. Where a tool's program isn't installed, its files show a
   notice card that says so: install it, then press `r`. The cards and the messages quote the
-  program's name: `"dot" is not approved yet`.
+  program's name: `"dot" is not approved yet`. A document that a tool writes, such as HTML, draws
+  its pictures by path from beside the tool's input.
 - `L` and `H` in a file opened from a list show the list's next file and its previous one, from
   any page. They pass over folders, and over files that did not open, and say so. Esc goes back to
   the list on the file that you see. The commands are `next-file` and `previous-file`.

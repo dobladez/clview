@@ -31,7 +31,7 @@ use super::slug::slugged;
 use super::worker::{self, Died, FAILED, Session, WALL, Worker};
 use super::{
     Again, Anchor, Ask, Auto, BACKENDS, Backend, Basis, Bounded, Bounds, Claim, Deferred, Effect, Format, HEAD, Input, Job, Keys, Landmark, Links,
-    Named, Near, Numbers, Opened, Pool, Render, Room, Setting, Source, Target, Texts, Told, Value, Values, opener,
+    Named, Numbers, Opened, Pool, Render, Room, Setting, Source, Target, Texts, Told, Value, Values, opener,
 };
 use crate::args::{OptionSpec, Parsed, Settable, Shape};
 
@@ -386,7 +386,7 @@ fn opened(input: Input, options: &Parsed<'_>, room: Option<Room>, convert: Conve
     let made = input.made();
     let error = |e: String| format!("{path}: {e}");
     // What is beside it: in the file holding it, if it is held in one that says; else on disk.
-    let beside = input.near().map(|beside| (beside.0.clone(), beside.1.clone())).or_else(|| on_disk(&input));
+    let beside = input.beside();
     // Read again from where it is, never further than the documents' limit: a pipe is read to a
     // byte past it, and kept; a file held in another to a bound, where its holder can stop early.
     let kept = match input.holder() {
@@ -534,18 +534,6 @@ fn told(mut link: super::Link) -> super::Link {
 fn as_html(path: &str, why: &str) -> String {
     let why = why.strip_prefix(path).and_then(|rest| rest.strip_prefix(": ")).unwrap_or(why);
     format!("{path}: as the HTML it is written as, {why}")
-}
-
-/// What is beside the Org file `input` is, if it is a file on disk: any file, by its path from the
-/// root of the file system, as a held file's are by theirs from its holder's top
-/// ([ADR-0037](../../docs/adr/0037-what-is-beside-a-held-file-is-read-from-its-holder.md)), and
-/// the document's own; so that a picture's path is read from the document's directory, `..`
-/// included, as a document's on disk are.
-fn on_disk(input: &Input) -> Option<(Near, String)> {
-    let real = input.on_disk().ok()?;
-    let from_top = real.to_str()?.strip_prefix('/')?.to_owned();
-    let near: Near = Arc::new(|path: &str| Input::open(&format!("/{path}")));
-    Some((near, from_top))
 }
 
 /// The HTML of the Org file `bytes`, from `cache` or written through `convert`; or why not.

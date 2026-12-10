@@ -1189,7 +1189,12 @@ case. A command is a list of arguments, each cut into `Piece`s at its placeholde
   It is named `<path> (converted)`, which ends in no extension, so no backend takes it by the
   input's name. Under the name `table.csv`, the spreadsheet backend took a `.csv` external tool's
   HTML, and handed its PDF on under that name to the external tool, again and again until the stack
-  ran out. The input is marked `Input::made_by_a_program`, and the Org and epub backends mark the
+  ran out. `converted` asks `Input::beside` what is beside the tool's input, before `made` consumes
+  it, and `shown` hands that on with `Input::held_near`: the holder's `Near` for a file in an
+  archive, and for a file on disk a `Near` that opens any path from the file system's root, with
+  the input's own path. So a document among the output reads its pictures by path from beside the
+  input, as the Org backend's HTML does, which asks the same function. An input from a pipe has
+  none. The input is marked `Input::made_by_a_program`, and the Org and epub backends mark the
   HTML they make from it the same. The Word backend keeps the mark in its `At`, and its `Pictures`
   (`running_no_program`) leave out every backend whose `runs_programs` is true, for its blocks and
   for its pictures by path (`Origin::Path` and `Origin::Near` carry `programs`), whatever reads
