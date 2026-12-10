@@ -18,11 +18,11 @@
 Spec 0022 ships three presets: Graphviz, PlantUML and Typst. Each one runs only after the reader
 approves it, and only where its program is installed. This spec adds a preset for D2, and eight
 presets that run pandoc, one for each document format that pandoc reads and clv doesn't. The
-reader approves pandoc once for all eight. Two changes to documents come with them, because a
-pandoc document is poor without them. A document that an external tool writes draws its pictures
-from beside the tool's input. A document draws a picture that it holds in a `data:` URL, which is
-how a notebook's plots arrive. LilyPond and LaTeX to PDF don't fit a preset yet, so the manual
-gets an example table for each instead.
+reader approves pandoc once for all eight. One change to documents comes with them, because a
+pandoc document is poor without it: a document that an external tool writes draws its pictures
+from beside the tool's input. A notebook's plots arrive in `data:` URLs, which a document draws
+already. LilyPond and LaTeX to PDF don't fit a preset yet, so the manual gets an example table for
+each instead.
 
 ## Requirements
 
@@ -38,17 +38,6 @@ gets an example table for each instead.
   (`<img src="graph.dot">`) is not shown, and a fenced block stays code, as Spec 0022 has them.
 - This holds for every external tool, a table of the reader's too.
 - The output is still opened by its first bytes, under a name that no backend goes by.
-
-### Pictures in `data:` URLs
-
-- A document draws a picture whose address is a `data:` URL, in base64 or percent-encoded. This
-  holds for every document that draws pictures by path: Markdown, HTML, Org, a book's chapters, and
-  a document that an external tool writes.
-- The backend that draws the picture is chosen by the picture's first bytes, never by a name. It
-  is never an external tool.
-- A `data:` picture is held to limits, as a picture file is. One that is past them, or broken,
-  costs only itself: the document shows its `alt` text.
-- The manual says the limits. `docs/architecture.md` says the numbers and what they rest on.
 
 ### pandoc
 
@@ -67,7 +56,10 @@ gets an example table for each instead.
 
 - Each runs `pandoc --sandbox --standalone --from <format> --to html {in}`. `--sandbox` keeps
   pandoc from reading any file but its input, or the network. The Jupyter preset adds
-  `--embed-resources`, which writes a notebook's plots as `data:` pictures.
+  `--embed-resources`, which writes a notebook's plots as `data:` pictures. A document draws
+  such a picture already, if it is a PNG, JPEG, GIF, WebP or BMP
+  ([Documents](../usage.md#documents)). The manual says that a plot in another format, such as
+  SVG, is not shown.
 - Each names its format with `--from`, because pandoc reads a file whose extension it doesn't know
   as Markdown: `.mediawiki` and `.dbk` are two (see Evidence).
 - **One approval.** The reader approves pandoc once, and all eight presets may run:
@@ -121,8 +113,9 @@ gets an example table for each instead.
   other presets do.
 - A missing program gets the "not installed" notice card.
 - It is in `--help`'s table of external tools, and in `--generate-config`'s template.
-- It has samples in the samples' repository (`clview-samples`, beside this one), in a folder for
-  each format (`rst/`, `ipynb/`, `d2/`), as its README has them, and entries in `samples.toml`.
+- It has samples in the samples' repository (`clview-samples`, beside this one), and entries in
+  `samples.toml`. D2's samples go in `tools/d2/`, beside those of Graphviz, PlantUML and Typst.
+  pandoc's samples are in `pandoc/` already, a folder for each format: they get their entries.
   Each entry approves its tool in `args`. A render shows the tool's page only on a machine that
   has the program.
 
@@ -152,9 +145,9 @@ gets an example table for each instead.
   pandoc presets. `shown()` opens the output with `Input::held`, which has nothing beside it: it
   hands on what is beside the input. `a_file()` and `unapproved()` write the card.
 - `src/source.rs`: `Input`'s `beside` and `near()`, which say what a held file has beside it.
-- `src/source/picture.rs`: `local()` refuses a `data:` URL today, and `Where` and `Origin` say
-  where a picture is read from. `src/source/wordcraft.rs`'s `beside()` gives `Where::Nowhere` for
-  a held file with nothing beside it.
+- `src/source/picture.rs`: `Where` and `Origin` say where a picture is read from.
+  `src/source/wordcraft.rs`'s `beside()` gives `Where::Nowhere` for a held file with nothing
+  beside it.
 - `tests/it/convert.rs` and `tests/it/view_pager.rs`: fake `pandoc` and `d2` scripts, as the tests
   of spec 0022 fake `dot` (`fake_dot`). The unit test of the presets' list in `convert.rs`.
 - `docs/usage.md`'s External tools and Documents sections, `CHANGELOG.md`,
@@ -172,7 +165,7 @@ gets an example table for each instead.
 - A `.rtf` preset would never run. Under Spec-0022's rule, a preset yields an RTF file to Word,
   which is sure of it by its first bytes. Under Spec-0023's ranking, Word's claim by content wins
   over a preset's claim by name.
-- The two tasks for pictures start from `main` as it is: they touch no claim. The presets' tasks
+- The task for pictures starts from `main` as it is: it touches no claim. The presets' tasks
   touch what Spec-0023 changes (`Converter::converts`, `tests/it/convert.rs`). Merge `main` into
   the branch once it has Spec-0023.
 - A preset for each format, not one `Pandoc` preset. A preset's name is its format's name on the
@@ -182,8 +175,9 @@ gets an example table for each instead.
   of its own.
 - D2 reads local files and stays off the network (the owner, 2026-12-10). The strict form,
   `--allow-local-files=false`, fails every diagram that has an import or a local icon.
-- `data:` pictures are part of this spec (the owner, 2026-12-10), though they change every
-  document.
+- No task draws `data:` pictures: a document draws them already (see Evidence). The review said
+  that it didn't, from a unit test of `picture.rs` that is about paths, and the owner added a task
+  for them on that word. The task came out when the manual and a real notebook showed otherwise.
 - pandoc's defaults stay: its stylesheet, its MathML and its highlighted code. clv draws them as
   well with the flags that turn them off as without (see Evidence).
 
@@ -197,9 +191,6 @@ gets an example table for each instead.
   lists the formats that it doesn't read.
 - 🟡 **AsciiDoc's first version.** pandoc 3.14 reads AsciiDoc. Find the first version that does,
   so the manual can say it. If Homebrew's pandoc is older, give `asciidoctor` an example table.
-- 🟡 **The limits of a `data:` picture.** `src/source/wordcraft.rs` counts on such a picture costing
-  next to nothing (`MAX_MARKED_UP`). Measure what a document of many large plots costs before
-  choosing the limits, and write an ADR if the choice is between real alternatives.
 - 🟡 **pandoc and the network.** `--sandbox` is said to keep pandoc from the network. It was
   tested for files only.
 - 🟡 **d2 and a public address.** `--bundle=false` made no request to a listener on this machine.
@@ -207,8 +198,6 @@ gets an example table for each instead.
 - 🟡 **mandoc as a preset.** It is on macOS by default. A preset with `starts-with` for `.TH` and
   `.Dd` would claim a man page by its name, narrowed by its first bytes. Decide once Spec-0023 is
   `Done`.
-- 🟡 **Its size.** Five tasks is more than a spec has by the conventions. The pictures' two tasks
-  stand alone, and could be a spec of their own if this one stalls.
 
 ## Tasks
 
@@ -216,11 +205,6 @@ gets an example table for each instead.
   pictures by path from beside the input: on disk, in an archive, never from a pipe, and never
   through a program. *Files:* `src/source/convert.rs`, `src/source.rs`, `tests/it/convert.rs`,
   `docs/usage.md`, `CHANGELOG.md`. *Verify:* `cargo test -j 2 --test it convert`.
-- [ ] **Pictures in `data:` URLs** — a document draws them, within limits, by their first bytes;
-  a broken one costs only itself. *Files:* `src/source/picture.rs`, `src/source/wordcraft.rs`,
-  their unit tests, `tests/it/wordcraft.rs`, `docs/usage.md`, `docs/architecture.md`,
-  `CHANGELOG.md`. *Verify:* `cargo test -j 2 --test it wordcraft`, and
-  `cargo test -j 2 --bin clv picture`.
 - [ ] **The D2 preset** — the preset, its fence, its tests, samples, and the manual with its known
   differences. *Files:* `src/source/convert.rs`, `tests/it/convert.rs`,
   `tests/it/view_pager.rs`, `docs/usage.md`, `CHANGELOG.md`. *Verify:*
@@ -244,7 +228,6 @@ gets an example table for each instead.
   through pandoc: the first asks for approval, `A` shows it with its picture, and the others then
   show without a question, the notebook with its plot.
 - [ ] Manual: in kitty, a `.d2` file and a ` ```d2 ` block: each asks for approval first.
-- [ ] Manual: an HTML file with a `data:` picture shows it, on light and dark paper.
 - [ ] The docs say what shipped ([When a spec is Done](README.md#when-a-spec-is-done)).
 
 ## Evidence
@@ -263,7 +246,12 @@ archives, and clv built from `d1b882b`. `P` stands for
   neither, and showed their `alt` text.
 - **A notebook's plot.** `P --from ipynb` wrote `<img src="f40493e0….png">`, a file that exists
   nowhere. With `--embed-resources` it wrote `<img src="data:image/png;base64,…">`, and left a
-  picture by path as it was, with a warning.
+  picture by path as it was, with a warning. clv drew the 14 plots of the samples'
+  `pdsh-simple-line-plots.ipynb` from that HTML.
+- **The samples.** The presets' command, run over the 24 files of their formats in the samples'
+  `pandoc/` folder, wrote 21 of them. `docbook/bochs-development.dbk` failed on an entity of its
+  DTD (exit 44). Two AsciiDoc files failed on an `include::` (exit 99): one names Antora's
+  resource ids, and `git/git-commit.adoc` includes files beside it, which `--sandbox` refuses.
 - **Math.** pandoc's default wrote MathML. clv drew a fraction, an integral and a sum, on light
   and dark paper. `--math-method=mathjax` showed TeX's source.
 - **The stylesheet.** With pandoc's default stylesheet and with `-M document-css=false`, clv drew
@@ -304,3 +292,7 @@ archives, and clv built from `d1b882b`. `P` stands for
   requirement to a question to keep in mind. The questions on pandoc's math and on
   `document-css` are answered: its defaults stay (spec-update).
 - 2026-12-10 — Implementing ([notes](0024-ship-more-external-tools-pandoc-and-d2-impl-20261210_1819.md)).
+- 2026-12-10 — The samples go where the samples' repository has them, `tools/` and `pandoc/`,
+  not in a folder for each format at its top: the owner pushed them after the review.
+- 2026-12-10 — The task for `data:` pictures came out, with its requirement, its open question
+  and its Done item: a document draws them already. The review was wrong to say otherwise.
