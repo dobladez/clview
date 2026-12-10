@@ -1099,7 +1099,7 @@ that only another backend takes is refused, since it would do nothing for the fi
 
 | Files | Known by | Their options |
 |---|---|---|
-| [External tools](#external-tools): yours, and Graphviz, PlantUML and Typst where their programs are found | An external tool's `extensions`, in any case, the longest that matches winning, and one of its `starts-with` too where it has them. A table of yours claims by your config, so it wins over every backend. An external tool that clv ships claims by the name | `--approve-tools NAMES`: the external tools that clv ships that may run |
+| [External tools](#external-tools): yours, and those that clv ships, such as Graphviz, where their programs are found | An external tool's `extensions`, in any case, the longest that matches winning, and one of its `starts-with` too where it has them. A table of yours claims by your config, so it wins over every backend. An external tool that clv ships claims by the name | `--approve-tools NAMES`: the external tools that clv ships that may run |
 | [SVG drawings](#svg-drawings), and svgz, gzipped | XML whose root element is `<svg>`, after whatever may come first (a declaration, comments, a doctype), and svgz by what it unpacks to; a `.svg` or `.svgz` name when the first 1024 bytes end before the root element. Other XML is not one | none |
 | [Mermaid diagrams](#mermaid-diagrams) | Their name: `.mermaid`, and that it is text; `.mmd`, and that its first line past blank lines, `%%` comments and front matter, within its first 1024 bytes, names a kind of diagram merman draws (`flowchart`, `graph`, `sequenceDiagram`, `stateDiagram-v2`…) or is an `%%{init: …}%%` directive, since MultiMarkdown names its files `.mmd` too, which clv doesn't open. Not through a pipe, as a diagram has no signature | none |
 | [Tar archives and compressed files](#archives) | A POSIX or GNU tar header, as directories; files compressed with gzip, bzip2 or xz by their signature, a container's: a compressed tar as an archive, anything else as the file it unpacks to | none |
@@ -1921,10 +1921,11 @@ not:
 |---|---|---|---|---|
 | Graphviz | `dot`, `gv` | `dot`, `graphviz` | `dot -Tsvg` | 10 s |
 | PlantUML | `puml`, `plantuml`, `pu` | `plantuml`, `puml` | `plantuml -tsvg -pipe`, with `PLANTUML_SECURITY_PROFILE = "ALLOWLIST"` in `env` | 30 s |
+| D2 | `d2` | `d2` | `d2 --bundle=false --target= {in} -` | 10 s |
 | Typst | `typ` | none | `typst compile --root {dir} --format pdf {in} {out}` | 20 s |
 
 clv runs one only once you approve it, because its program can read more than the file: PlantUML's
-`!include`, and Typst's files under its root. Until you approve it:
+`!include`, D2's imports and icons, and Typst's files under its root. Until you approve it:
 
 - A file shows a notice card in place of the file, whether you open it alone or from a list's
   tile. On a terminal, the card opens the pager though it is one page, so that `A` works on it;
@@ -1970,6 +1971,27 @@ none of yours.
 PlantUML's preset reads only PlantUML's own library with `!include` (`<C4/C4_Container>`), never a
 file or an address. To include your own files, write a `[tool.PlantUML]` table without that
 `env`. clv has not checked the Typst preset's flags against a real `typst`: tell us if it fails.
+
+D2's preset keeps `d2` off the network, and lets it read your files:
+
+- `--bundle=false` tells `d2` to fetch no icon. `d2` leaves the icon's address in the drawing, and
+  clv fetches nothing, so clv doesn't show an icon at a web address.
+- `d2` reads the files that a diagram names: an icon by any path, and the files that it imports.
+  To let `d2` read nothing but the diagram, write a `[tool.D2]` table of your own that adds
+  `--allow-local-files=false`. Then `d2` fails a diagram that has an import or a local icon.
+- `--target=` draws the root board of a diagram that has several (layers, scenarios or steps).
+  Without it, `d2` refuses to write such a diagram to its stdout, or writes an animation of the
+  boards where the diagram asks for one (`animate-interval`).
+
+A D2 drawing has these known differences:
+
+- clv draws a drawing's text in a font of your system, not in the fonts that `d2` puts in the
+  drawing. A label in a shape reads well. The words of a Markdown label (`|md … |`) run into each
+  other.
+- A fenced block has no files beside it, and neither has a diagram from a pipe or in an archive:
+  `d2` runs on a temporary file. An import, or an icon by a relative path, fails such a diagram.
+- The drawing stays on white, in the dark theme too.
+
 Why external tools work this way is in
 [ADR-0049](adr/0049-converters-run-the-readers-programs-and-presets-ask-first.md).
 
