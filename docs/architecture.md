@@ -1116,7 +1116,7 @@ The external tools' backend shows a format through a program of the reader's
 program found or not. `converted` asks whether the program is there as each file opens
 (`Converter::installed`, through `found`, from the file's directory), so that a program installed
 meanwhile is found. Where it isn't, `missing` shows the card of `Converter::uninstalled`, which
-asks for nothing; a block or a picture (`Open::Whole`) records the key in `MISSING`, and
+asks for nothing; a block or a picture (`Open::Whole`) records the converter's id in `MISSING`, and
 `Backend::not_run` gives `Graphviz not run: "dot" is not installed`, which the pager says once
 (`Pager::refused_on`) and `view` warns of after the pages. They are kept in `CONVERTERS`, a `OnceLock`, set once.
 `Converter::converts` gives the extension by which an external tool takes a file: the longest of its
@@ -1217,7 +1217,12 @@ case. A command is a list of arguments, each cut into `Piece`s at its placeholde
   clv ends without `stop_all`, killed or by a signal, each lifeline ends all the same, and each
   supervisor kills its program's group and removes its directory.
 - **Consent.** A preset runs only once its key is in `ALLOWED`, which `configure` fills from
-  `--approve-tools` and `Consent::allow` adds to. Before that, `asked` gives a file or a tile
+  `--approve-tools` and `Consent::allow` adds to. `Converter::key` is the preset's own name in
+  lowercase (`graphviz`). Where presets run one program, `presets` gives them the program's name
+  as their key: the eight pandoc presets share `pandoc`, and one approval allows them all.
+  `Converter::id` stays a converter's own name: `REFUSED` and `MISSING` hold ids, so a warning
+  names the format that did not run, and `Backend::refused` gives one consent for each key.
+  Until a preset is allowed, `asked` gives a file or a tile
   a card in its place (`carded`), from what `Converter::unapproved` says (a `Notice`).
   `convert/card.rs` draws it as SVG: `card::page` for a file, a blue-gray band with a sign (a blue
   circle with a white `!`, drawn as shapes) and a bold title over a gray card of wrapped
@@ -1236,7 +1241,7 @@ case. A command is a list of arguments, each cut into `Piece`s at its placeholde
   that line. `r` on such a page opens the file
   again, changed on disk or not, and a file held in another from its holder (`Pager::reopen`). The card says `A`, the default key: the backend can't see the
   keymap. A picture or a block (`Open::Whole`) can't show a
-  page, so `asked` records the key in `REFUSED` and fails it, and `Backend::refused` gives the
+  page, so `asked` records the converter's id in `REFUSED` and fails it, and `Backend::refused` gives the
   consent to the pager, which says its key once (`Pager::refused_on`, `say_refused`) and keeps it
   with the words it said (`Pager::prompt`). Without the pager, `view` warns once for each consent
   that `Opener::refused` gives, after the pages, and names its option. `Nav::painted` records the message that it draws

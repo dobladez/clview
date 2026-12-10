@@ -210,7 +210,7 @@ each instead.
   `tests/it/view_pager.rs`, `docs/usage.md`, `CHANGELOG.md`. *Verify:*
   `cargo test -j 2 --test it convert`, and `Manual: in kitty, with d2 installed, open a .d2 file
   and a Markdown file with a d2 block: each asks for approval, and A shows the diagram`.
-- [ ] **The pandoc presets** — the eight presets, the approval that they share, the card that
+- [x] **The pandoc presets** — the eight presets, the approval that they share, the card that
   names the format, their tests, samples, the manual and the ADR. *Files:*
   `src/source/convert.rs`, `tests/it/convert.rs`, `tests/it/view_pager.rs`, `docs/usage.md`,
   `docs/adr/`, `CHANGELOG.md`. *Verify:* `cargo test -j 2 --test it convert`, and
@@ -296,3 +296,9 @@ archives, and clv built from `d1b882b`. `P` stands for
   not in a folder for each format at its top: the owner pushed them after the review.
 - 2026-12-10 — The task for `data:` pictures came out, with its requirement, its open question
   and its Done item: a document draws them already. The review was wrong to say otherwise.
+- 2026-12-10 — Found while implementing, and kept in the
+  [notes](0024-ship-more-external-tools-pandoc-and-d2-impl-20261210_1819.md): d2 writes a diagram
+  of several boards to stdout without `--target=` when the diagram is animated, so "d2 refuses"
+  holds for a plain diagram alone. The pandoc presets take 30 s, since pandoc took 8 s for a
+  sample. `A` on a pandoc format's card says `pandoc approved`. The presets were built before
+  `main` had Spec-0023. The examples' task waits: its programs are not on the machine.

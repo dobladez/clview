@@ -43,6 +43,14 @@ decision:
   names it. A file shows a card that asks for it, and `A` approves it and keeps the choice in the
   autosave file. An external tool that the
   reader writes in the config runs without a question: the reader chose it.
+- **Presets of one program are approved together** (added on 2026-12-10, for
+  [Spec-0024](../specs/0024-ship-more-external-tools-pandoc-and-d2.md)). Eight presets run
+  `pandoc`, one for each format, and each names its format with `--from`. The reader approves
+  `pandoc` once, for all eight. Where presets share a program, the name that approves them is the
+  program's (`Converter::key`). Any other preset keeps its format's name, so an autosave file that
+  approves `graphviz` still does. The card names the file's format and the program. Each pandoc
+  preset runs with `--sandbox`. D2's preset runs with `--bundle=false`, which keeps `d2` off the
+  network, and `d2` still reads the local files that a diagram names.
 - **A backend may declare a table of the config.** `Backend::table` names it (`tool`). The
   viewer reads `[tool.<Name>]` and hands it over as `source::Table`, never as the `toml` crate's
   types. The rest of the config stays flat. An imported file and the autosave file hold no table,
@@ -95,6 +103,15 @@ On macOS 26 (arm64), with Homebrew's graphviz 16.1.2 and plantuml 1.2026.10, on
 - **Typst** was not installed, so the preset's flags (`typst compile --root {dir} --format pdf {in}
   {out}`) are unchecked here. `--format pdf` is there because `{out}` has no extension for typst to
   go by. Check them against the version that Homebrew installs before this is relied on.
+- **pandoc 3.14 and d2 v0.11.0** (their release binaries for Linux x86_64, 2026-12-10). Spec-0024's
+  [Evidence](../specs/0024-ship-more-external-tools-pandoc-and-d2.md#evidence) has the commands and
+  what they printed:
+  - pandoc reads `.mediawiki` and `.dbk` as Markdown without `--from`, and exits with 0.
+  - Under `--sandbox`, pandoc leaves out what a reStructuredText or LaTeX file includes, with a
+    warning, and fails an AsciiDoc file that has an `include::` (exit status 99).
+  - With `--bundle=false`, `d2` made no request to a listener on the machine for an icon at its
+    address, and left the address in the SVG. It still read an icon by a local path, and a file
+    that the diagram imports. With `--allow-local-files=false`, both fail the diagram.
 - **man pages through mandoc** (`/usr/bin/mandoc` on macOS 26; the owner's count and clv's run on
   2026-12-08):
   - Of 3,000 man pages under `/usr/share/man` and Homebrew's, `.\"`, `'\"`, `.TH`, `.Dd` and `.so`
@@ -129,6 +146,15 @@ On macOS 26 (arm64), with Homebrew's graphviz 16.1.2 and plantuml 1.2026.10, on
 - **The presets run at once**: PlantUML's `!include` and Typst's files under `--root` read more than
   the file shown. A document from elsewhere could make them read the reader's files into a picture.
   The reader approves each once.
+- **One `Pandoc` preset for all its formats**: one command can't give `--from` for each extension,
+  and pandoc reads a file whose extension it doesn't know as Markdown. The card and `--help` would
+  name the program where they name a format.
+- **An approval for each pandoc format**: the reader would answer eight times for one program,
+  which reads no more for one format than for another.
+- **The program's name as every preset's approval** (`dot` for Graphviz): an autosave file that
+  approves `graphviz` would stop working.
+- **D2 with `--allow-local-files=false`**: it fails every diagram that has an import or a local
+  icon. The owner chose local files, off the network (2026-12-10).
 - **An external tool from an imported file or the autosave file**: a file that someone else wrote,
   or that clv wrote, could name a program to run. Only the reader's own config may.
 - **Flat keys for external tools** (`tool-graphviz-run = […]`): an external tool has several keys,
@@ -153,7 +179,9 @@ On macOS 26 (arm64), with Homebrew's graphviz 16.1.2 and plantuml 1.2026.10, on
   doesn't work in the preset; a reader's own table can set `JAVA_TOOL_OPTIONS`. A build without the
   SVG backend can't draw the page that asks, so the file fails, saying the same. If a supervisor
   doesn't end within 1 s of its lifeline's end, clv kills it, and the program may outlive it. A
-  process that leaves the program's group outlives it too.
+  process that leaves the program's group outlives it too. `--approve-tools latex` approves
+  nothing: a pandoc format has no approval of its own. A preset that comes to share another's
+  program changes the name that approves both.
 - **Follow-ups:** `[open-with]` can use the same supervisor. The output can't follow the window or
   the theme yet
   ([backlog](../backlog.md#an-external-tools-output-that-follows-the-window-and-the-theme)).

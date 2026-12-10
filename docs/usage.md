@@ -64,7 +64,7 @@ clv --password PW secret.pdf
 | `--protocol kitty` | skip the check and send the escape codes anyway, even to a file or a pipe |
 | `--protocol blocks` | [text cells](#text-cells) of half-blocks and colours, even where images would show |
 | `--protocol ascii` | [text cells](#text-cells) of ASCII characters |
-| `--approve-tools graphviz,typst` | the external tools that clv ships that may run, by name, in any case ([External tools](#external-tools)). `A` in the pager approves one |
+| `--approve-tools graphviz,pandoc` | the external tools that clv ships that may run, by name, in any case ([External tools](#external-tools)). `A` in the pager approves one |
 | `--config FILE` | read this file as the config, not your own ([The config file](#the-config-file)). The file must be there |
 | `--no-config` | read no config. Not with `--config` |
 | `--generate-config` | write a config that sets nothing, each setting commented out, where clv reads one; print its path, whole; and exit ([The config file](#the-config-file)). It takes no file |
@@ -1817,10 +1817,6 @@ format's name, as `--help` lists it. clv reads external tools only from your own
 a table in an imported file, and leaves one out of the autosave file.
 
 ```toml
-[tool.reStructuredText]
-extensions = ["rst"]
-run = ["pandoc", "--sandbox", "--standalone", "--from", "rst", "--to", "html"]
-
 [tool.man]
 extensions = ["1", "2", "3", "4", "5", "6", "7", "8", "9"]
 starts-with = [".\\\"", "'\\\"", ".TH", ".Dd"]
@@ -1831,7 +1827,7 @@ extensions = ["1.gz", "2.gz", "3.gz", "4.gz", "5.gz", "6.gz", "7.gz", "8.gz", "9
 run = ["mandoc", "-T", "html", "{in}"]
 ```
 
-`--sandbox` keeps pandoc from reading any file but its input. The man pages need two tables:
+The man pages need two tables:
 
 - `starts-with` keeps the first table to the files that start as most man pages do, so `notes.1`
   of another kind is left alone. It can't name a gzipped file's first bytes, because a TOML string
@@ -1938,8 +1934,23 @@ not:
 | D2 | `d2` | `d2` | `d2 --bundle=false --target= {in} -` | 10 s |
 | Typst | `typ` | none | `typst compile --root {dir} --format pdf {in} {out}` | 20 s |
 
+Eight more run `pandoc`, which writes the file as HTML. Each has no fences, may take 30 s, and
+runs `pandoc --sandbox --standalone --from <format> --to html {in}`:
+
+| Name | Extensions | `--from` |
+|---|---|---|
+| reStructuredText | `rst` | `rst` |
+| LaTeX | `tex`, `latex` | `latex` |
+| Textile | `textile` | `textile` |
+| MediaWiki | `mediawiki`, `wiki` | `mediawiki` |
+| Jupyter | `ipynb` | `ipynb`, and `--embed-resources` before it |
+| DocBook | `dbk` | `docbook` |
+| OPML | `opml` | `opml` |
+| AsciiDoc | `adoc`, `asciidoc` | `asciidoc` |
+
 clv runs one only once you approve it, because its program can read more than the file: PlantUML's
-`!include`, D2's imports and icons, and Typst's files under its root. Until you approve it:
+`!include`, D2's imports and icons, and Typst's files under its root. You approve `pandoc` once
+for its eight formats (below). Until you approve it:
 
 - A file shows a notice card in place of the file, whether you open it alone or from a list's
   tile. On a terminal, the card opens the pager though it is one page, so that `A` works on it;
@@ -1970,8 +1981,22 @@ asked for that external tool. Where no page asks, `A` approves the external tool
 line names for a block that stayed code. Where the status line names none, `A` names one, and `A`
 again approves it. The [autosave file](#the-config-file) keeps the choice, as `approve-tools`. With
 `autosave-to = false`, `A` approves it for this run only, and the status line says that it is not
-saved. `approve-tools = ["graphviz", "typst"]` in the config, or `--approve-tools graphviz,typst`,
+saved. `approve-tools = ["graphviz", "pandoc"]` in the config, or `--approve-tools graphviz,pandoc`,
 approves them too. clv takes either with any file, since any document's blocks may need a tool.
+
+**The name that approves a tool.** Graphviz, PlantUML, D2 and Typst are each approved by the
+format's name: `graphviz`, `plantuml`, `d2`, `typst`. The eight formats that pandoc reads are
+approved together, by the program's name: `approve-tools = ["pandoc"]`, `--approve-tools pandoc`,
+or `A` on the card of any of them. The card names the file's format and the program:
+
+```
+This is a reStructuredText file. clv can show it by running the "pandoc" command, an external program.
+Press "A" to allow clv to use the "pandoc" command to show it.
+clv remembers it as approve-tools = ["pandoc"].
+```
+
+After `A`, the status line says `pandoc approved`, and a file of another of the eight formats
+shows without a question.
 
 A table of yours with a preset's name, in any case, takes its place and runs without a question.
 `--generate-config` writes the presets as tables, commented out, for you to copy. `clv --help` lists
@@ -1996,6 +2021,34 @@ D2's preset keeps `d2` off the network, and lets it read your files:
 - `--target=` draws the root board of a diagram that has several (layers, scenarios or steps).
   Without it, `d2` refuses to write such a diagram to its stdout, or writes an animation of the
   boards where the diagram asks for one (`animate-interval`).
+
+The pandoc presets read nothing but the file. `--sandbox` keeps pandoc from every other file, and
+each preset names its format with `--from`, because pandoc reads a file whose extension it
+doesn't know as Markdown. So:
+
+- pandoc leaves out the files that a reStructuredText or LaTeX file includes (`.. include::`,
+  `\input`). It says so on stderr, which clv shows only when the command fails.
+- An AsciiDoc file that has an `include::` fails, with pandoc's message.
+- A pandoc too old to read AsciiDoc fails every AsciiDoc file, with pandoc's message. pandoc 3.14
+  reads AsciiDoc.
+- `--embed-resources` writes a notebook's plots into the HTML as `data:` pictures. clv draws a
+  plot that is a PNG, JPEG, GIF, WebP or BMP ([Documents](#documents)), and doesn't show a plot
+  in another format, such as SVG.
+- clv draws a picture by path from beside the file, as it does for any external tool (above).
+- pandoc's own stylesheet and its MathML stay as pandoc writes them.
+
+To read the files that a document includes, write a table of your own without `--sandbox`. A
+table with a preset's name takes the place of that preset alone, and the other seven still ask
+for `pandoc`:
+
+```toml
+[tool.LaTeX]
+extensions = ["tex", "latex"]
+run = ["pandoc", "--standalone", "--from", "latex", "--to", "html", "{in}"]
+```
+
+No preset takes a format that a backend of clv's shows: Markdown, Org, Word, RTF, epub and HTML
+stay with their backends.
 
 A D2 drawing has these known differences:
 

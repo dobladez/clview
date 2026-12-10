@@ -884,6 +884,9 @@ pub(super) struct Converter {
     env: Vec<(String, Vec<Piece>)>,
     /// Whether clv ships it, and runs it only once the reader allows it ([`ALLOW`]).
     preset: bool,
+    /// The name a preset is allowed by ([`ALLOW`]), in lowercase: its own, or its program's where
+    /// presets share a program ([`presets`]). A reader's own table has its own, and never asks.
+    approval: String,
 }
 
 impl Converter {
@@ -912,9 +915,21 @@ impl Converter {
         self.run.iter().flatten().chain(self.env.iter().flat_map(|(_, pieces)| pieces)).any(|p| p == piece)
     }
 
-    /// Its name as [`ALLOW`] gives it: in lowercase.
-    fn key(&self) -> String {
+    /// Its own name in lowercase, which tells it from every other converter.
+    fn id(&self) -> String {
         self.name.to_lowercase()
+    }
+
+    /// The name [`ALLOW`] allows it by, in lowercase: its own, `graphviz`, or its program's where
+    /// presets share one, `pandoc`.
+    fn key(&self) -> String {
+        self.approval.clone()
+    }
+
+    /// What the reader allows, as they are told it: its format, `Graphviz`, or its program where
+    /// allowing it allows every preset of that program, `pandoc`.
+    fn approved(&self) -> &'static str {
+        if self.approval == self.id() { self.name } else { self.short() }
     }
 
     /// Whether it may run: the reader's own always, a preset once allowed.
@@ -927,7 +942,7 @@ impl Converter {
         let key = self.key();
         let (allowing, given) = (key.clone(), key.clone());
         Consent {
-            name: self.name.to_owned(),
+            name: self.approved().to_owned(),
             subject: self.quoted(),
             option: ALLOW,
             value: key,
@@ -1026,8 +1041,8 @@ struct Notice {
     line: String,
 }
 
-/// The presets the reader allowed, by their names in lowercase: the option's, then each allowed in
-/// this run ([`Consent::allow`]).
+/// The presets the reader allowed, by the names that allow them ([`Converter::key`]): the option's,
+/// then each allowed in this run ([`Consent::allow`]).
 static ALLOWED: Mutex<Vec<String>> = Mutex::new(Vec::new());
 
 /// The presets refused for want of consent where no page could ask for it (a document's pictures),
@@ -1035,7 +1050,7 @@ static ALLOWED: Mutex<Vec<String>> = Mutex::new(Vec::new());
 static REFUSED: Mutex<Vec<String>> = Mutex::new(Vec::new());
 
 /// The converters whose program was missing where no page could say so (a document's pictures),
-/// by their names in lowercase.
+/// by their own names in lowercase ([`Converter::id`]).
 static MISSING: Mutex<Vec<String>> = Mutex::new(Vec::new());
 
 /// `key` added to `list`, once.
@@ -1097,7 +1112,7 @@ impl Backend for Converters {
             name: ALLOW,
             short: None,
             value: Some("NAMES"),
-            help: "the external tools clv ships that may run, as graphviz,typst (press A in the pager to approve one)",
+            help: "the external tools clv ships that may run, as graphviz,pandoc (press A in the pager to approve one)",
             alias: None,
             shape: Shape::Names,
             config: Settable::Yes,
@@ -1197,13 +1212,20 @@ impl Backend for Converters {
 
     fn refused(&self) -> Vec<Consent> {
         let refused = REFUSED.lock().unwrap_or_else(PoisonError::into_inner).clone();
-        let wanted = |converter: &&Converter| refused.contains(&converter.key()) && !converter.allowed();
-        converters().iter().filter(wanted).map(|converter| converter.consent(None)).collect()
+        let wanted = |converter: &&Converter| refused.contains(&converter.id()) && !converter.allowed();
+        // One for each name to allow: the presets of one program ask for it once.
+        let mut asked: Vec<Consent> = Vec::new();
+        for converter in converters().iter().filter(wanted) {
+            if !asked.iter().any(|consent| consent.value == converter.approval) {
+                asked.push(converter.consent(None));
+            }
+        }
+        asked
     }
 
     fn not_run(&self) -> Vec<String> {
         let missing = MISSING.lock().unwrap_or_else(PoisonError::into_inner).clone();
-        converters().iter().filter(|converter| missing.contains(&converter.key())).map(Converter::not_run).collect()
+        converters().iter().filter(|converter| missing.contains(&converter.id())).map(Converter::not_run).collect()
     }
 }
 
@@ -1282,7 +1304,7 @@ fn reopener(input: Input) -> Option<Reopener> {
 fn asked(path: &str, converter: &Converter, reopen: Option<Reopener>, options: &Parsed<'_>, how: Open) -> Result<Opened, String> {
     let notice = converter.unapproved();
     if matches!(how, Open::Whole) {
-        noted(&REFUSED, converter.key());
+        noted(&REFUSED, converter.id());
         return Err(format!("{path}: {}", notice.line));
     }
     carded(path, notice, Some(converter.consent(reopen)), options, how)
@@ -1294,7 +1316,7 @@ fn asked(path: &str, converter: &Converter, reopen: Option<Reopener>, options: &
 fn missing(path: &str, converter: &Converter, options: &Parsed<'_>, how: Open) -> Result<Opened, String> {
     let notice = converter.uninstalled();
     if matches!(how, Open::Whole) {
-        noted(&MISSING, converter.key());
+        noted(&MISSING, converter.id());
         return Err(format!("{path}: {}", notice.line));
     }
     carded(path, notice, None, options, how)
@@ -1563,7 +1585,7 @@ fn converter(name: &str, keys: &Table) -> Result<Converter, (Option<usize>, Stri
     }
     let format =
         Format { name: leaked(name), extensions: leaked_all(extensions), fences: leaked_all(fences), settings: &[], names: leaked_all(names) };
-    Ok(Converter { name: format.name, format, starts_with, run, program, time, env, preset: false })
+    Ok(Converter { name: format.name, format, starts_with, run, program, time, env, preset: false, approval: name.to_lowercase() })
 }
 
 /// `value` as a list of extensions or fences (each `what`): an array of words, in lowercase here;
@@ -1666,6 +1688,13 @@ fn presets_written() -> Vec<(&'static str, Table)> {
     let item = |key: &str, value: Data| Item { key: key.to_owned(), line: 0, value };
     let texts = |texts: &[&str]| Data::Array(texts.iter().map(|text| Data::Text((*text).to_owned())).collect());
     let seconds = |seconds: i64| Data::Integer(seconds);
+    // A format that pandoc reads, as HTML. The sandbox keeps pandoc to its input: no other file,
+    // and no address. The format is named, since pandoc reads an extension it doesn't know as
+    // Markdown. `more` is what one format's command adds.
+    let pandoc = |name: &'static str, extensions: &[&str], from: &str, more: &[&str]| {
+        let run = [&["pandoc", "--sandbox", "--standalone"][..], more, &["--from", from, "--to", "html", "{in}"][..]].concat();
+        (name, Table(vec![item(EXTENSIONS, texts(extensions)), item(RUN, texts(&run)), item(TIME, seconds(30))]))
+    };
     vec![
         (
             "Graphviz",
@@ -1706,16 +1735,35 @@ fn presets_written() -> Vec<(&'static str, Table)> {
                 item(TIME, seconds(20)),
             ]),
         ),
+        pandoc("reStructuredText", &["rst"], "rst", &[]),
+        pandoc("LaTeX", &["tex", "latex"], "latex", &[]),
+        pandoc("Textile", &["textile"], "textile", &[]),
+        pandoc("MediaWiki", &["mediawiki", "wiki"], "mediawiki", &[]),
+        // A notebook's plots are its cells' outputs: written into the HTML as `data:` pictures,
+        // not named as files that pandoc never writes.
+        pandoc("Jupyter", &["ipynb"], "ipynb", &["--embed-resources"]),
+        pandoc("DocBook", &["dbk"], "docbook", &[]),
+        pandoc("OPML", &["opml"], "opml", &[]),
+        pandoc("AsciiDoc", &["adoc", "asciidoc"], "asciidoc", &[]),
     ]
 }
 
-/// The presets, read from their tables: each that reads, which is each ([`tests`]).
+/// The presets, read from their tables: each that reads, which is each ([`tests`]). Those that
+/// run one program are allowed together, by that program's name: the reader allows a program,
+/// and pandoc is one program for eight formats. Any other is allowed by its own name.
 fn presets() -> Vec<Converter> {
-    presets_written()
+    let mut presets: Vec<Converter> = presets_written()
         .into_iter()
         .filter_map(|(name, keys)| converter(name, &keys).ok())
         .map(|converter| Converter { preset: true, ..converter })
-        .collect()
+        .collect();
+    let programs: Vec<&'static str> = presets.iter().map(|preset| preset.program).collect();
+    for preset in &mut presets {
+        if programs.iter().filter(|program| **program == preset.program).count() > 1 {
+            preset.approval = preset.program.to_lowercase();
+        }
+    }
+    presets
 }
 
 /// `text`, kept for the rest of the run: the converters are read once, and a format's names are
@@ -2328,19 +2376,69 @@ mod tests {
         assert_eq!(graphviz.consent(None).subject, "\"dot\"");
     }
 
+    /// The presets that run pandoc are allowed together, by the program's name. A card names its
+    /// own format, and the one name that allows all eight. Every other preset keeps its own name.
+    #[test]
+    fn the_presets_of_one_program_are_allowed_by_its_name() {
+        let presets = presets();
+        for preset in &presets {
+            let wanted = if preset.program == "pandoc" { "pandoc".to_owned() } else { preset.name.to_lowercase() };
+            assert_eq!(preset.key(), wanted, "{}", preset.name);
+            assert_eq!(preset.id(), preset.name.to_lowercase());
+        }
+        assert_eq!(presets.iter().filter(|preset| preset.key() == "pandoc").count(), 8);
+        let Some(latex) = presets.iter().find(|preset| preset.name == "LaTeX") else { panic!("LaTeX") };
+        let asks = latex.unapproved();
+        assert_eq!(asks.line, "\"pandoc\" is not approved yet. It shows LaTeX files: give --approve-tools pandoc, or press A in the pager.");
+        let svg = String::from_utf8(card::page(&asks.title, &asks.paragraphs)).unwrap();
+        for said in ["This is a LaTeX file.", "approve-tools = [&quot;pandoc&quot;]", "&quot;pandoc&quot;</tspan> is not approved yet"] {
+            assert!(svg.contains(said), "{said}: {svg}");
+        }
+        let consent = latex.consent(None);
+        assert_eq!((consent.name.as_str(), consent.value.as_str(), consent.subject.as_str()), ("pandoc", "pandoc", "\"pandoc\""));
+        assert_eq!(latex.not_run(), "LaTeX not run: \"pandoc\" is not installed");
+        let Some(graphviz) = presets.first() else { panic!("Graphviz") };
+        let consent = graphviz.consent(None);
+        assert_eq!((consent.name.as_str(), consent.value.as_str()), ("Graphviz", "graphviz"));
+        // A table of the reader's is itself, whatever it runs.
+        let keys = table(&[(EXTENSIONS, 1, Data::Array(vec![Data::Text("tex".into())])), (RUN, 2, Data::Array(vec![Data::Text("pandoc".into())]))]);
+        let Ok(own) = converter("LaTeX", &keys) else { panic!("a table of the reader's") };
+        assert_eq!((own.key().as_str(), own.preset, own.allowed()), ("latex", false, true));
+    }
+
     /// The presets each read as a converter would from the config, each run only once allowed; and
     /// a table's `env` is read with its placeholders, and given to the command beside clv's own.
     #[test]
     fn the_presets_read_and_a_commands_env_is_its_own() {
         let presets = presets();
         let names: Vec<_> = presets.iter().map(|preset| (preset.name, preset.program, preset.time.as_secs(), preset.preset)).collect();
-        assert_eq!(names, [("Graphviz", "dot", 10, true), ("PlantUML", "plantuml", 30, true), ("D2", "d2", 10, true), ("Typst", "typst", 20, true)]);
+        let diagrams = [("Graphviz", "dot", 10, true), ("PlantUML", "plantuml", 30, true), ("D2", "d2", 10, true), ("Typst", "typst", 20, true)];
+        assert_eq!(names.get(..4), Some(&diagrams[..]));
+        let formats = ["reStructuredText", "LaTeX", "Textile", "MediaWiki", "Jupyter", "DocBook", "OPML", "AsciiDoc"];
+        assert_eq!(names.get(4..), Some(&formats.map(|format| (format, "pandoc", 30, true))[..]));
         let Some([plantuml, d2, typst]) = presets.get(1..4) else { panic!("four") };
         // D2 is given its file by path, so that a diagram's imports are found beside it, and writes
         // to stdout: off the network, and the root board alone.
         let texts = |run: &[Vec<Piece>]| run.iter().map(|pieces| filled(pieces, &Places { input: "IN", dir: "DIR", out: "OUT" })).collect::<Vec<_>>();
         assert_eq!(texts(&d2.run), ["d2", "--bundle=false", "--target=", "IN", "-"]);
         assert_eq!((d2.format.extensions, d2.format.fences, d2.key().as_str()), (&["d2"][..], &["d2"][..], "d2"));
+        // Each of pandoc's names its format, and reads nothing but its input. A notebook's plots
+        // are written into the HTML.
+        let from = |name: &str, extensions: &[&str], format: &str, more: &[&str]| {
+            let Some(preset) = presets.iter().find(|preset| preset.name == name) else { panic!("{name}") };
+            let wanted = [&["pandoc", "--sandbox", "--standalone"][..], more, &["--from", format, "--to", "html", "IN"][..]].concat();
+            assert_eq!(texts(&preset.run), wanted, "{name}");
+            assert_eq!(preset.format.extensions, extensions, "{name}");
+            assert!(preset.format.fences.is_empty() && preset.env.is_empty(), "{name}");
+        };
+        from("reStructuredText", &["rst"], "rst", &[]);
+        from("LaTeX", &["tex", "latex"], "latex", &[]);
+        from("Textile", &["textile"], "textile", &[]);
+        from("MediaWiki", &["mediawiki", "wiki"], "mediawiki", &[]);
+        from("Jupyter", &["ipynb"], "ipynb", &["--embed-resources"]);
+        from("DocBook", &["dbk"], "docbook", &[]);
+        from("OPML", &["opml"], "opml", &[]);
+        from("AsciiDoc", &["adoc", "asciidoc"], "asciidoc", &[]);
         assert_eq!(plantuml.env, [("PLANTUML_SECURITY_PROFILE".to_owned(), vec![Piece::Text("ALLOWLIST".into())])]);
         assert!(typst.takes(&Piece::In) && typst.takes(&Piece::Out) && typst.takes(&Piece::Dir));
         let env = Data::Table(table(&[("ROOT", 4, Data::Text("{dir}/x".into())), ("bad name", 5, Data::Text(String::new()))]));

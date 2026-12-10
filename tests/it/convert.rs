@@ -288,8 +288,8 @@ fn convert_help_lists_the_external_tools_of_the_config() {
     assert!(out.contains("External tools: Sketch"), "{out}");
     assert_eq!(row(&out, "Sketch"), ["Sketch", "cat", "yes", "your", "config", ".sketch"], "{out}");
     assert!(err.is_empty(), "{err}");
-    let (out, err) = help(&home("convert-help-missing", &sketch(r#"["clv-no-such-converter"]"#)), None);
-    assert_eq!(row(&out, "Sketch"), ["Sketch", "clv-no-such-converter", "no", "your", "config", ".sketch"], "{out}");
+    let (out, err) = help(&home("convert-help-missing", &sketch(r#"["clv-no-program"]"#)), None);
+    assert_eq!(row(&out, "Sketch"), ["Sketch", "clv-no-program", "no", "your", "config", ".sketch"], "{out}");
     assert!(err.is_empty(), "{err}");
     let (out, err) = help(&home("convert-help-wrong", "[tool.Sketch]\nrun = [\"cat\"]\n"), None);
     assert!(out.contains("General Options:") && !out.contains("Sketch"), "{out}");
@@ -353,21 +353,32 @@ fn convert_help_tables_the_external_tools_in_80_columns() {
     let config = format!("approve-tools = [\"graphviz\"]\n[tool.man]\nextensions = [{}]\nrun = [\"/bin/cat\"]\n", extensions.join(", "));
     let (out, err) = help(&home("convert-help-table", &config), Some(&bin));
     assert!(err.is_empty(), "{err}");
-    assert!(out.contains("  External tools: man, Graphviz, PlantUML, D2, Typst (see below)\n"), "{out}");
+    let listed = "  External tools: man, Graphviz, PlantUML, D2, Typst, reStructuredText, LaTeX, Textile, MediaWiki,\n                  Jupyter, DocBook, OPML, AsciiDoc (see below)\n";
+    assert!(out.contains(listed), "{out}");
     let table = out.get(out.find("External tools (").unwrap()..).unwrap();
     let table = table.get(..table.find("\n\n").unwrap()).unwrap();
     let wanted = "\
 External tools (press A in the pager, or give
 --approve-tools NAME, to approve one):
-  Format    Program   Installed  Approved     Files
-  man       /bin/cat  yes        your config  .1 .2 .3 .4 .5 .6 .7 .8 .9 .1.gz
-                                              .2.gz .3.gz .4.gz .5.gz .6.gz
-                                              .7.gz .8.gz .9.gz
-  Graphviz  dot       yes        yes          .dot .gv ```dot ```graphviz
-  PlantUML  plantuml  yes        not yet      .puml .plantuml .pu ```plantuml
-                                              ```puml
-  D2        d2        no         not yet      .d2 ```d2
-  Typst     typst     no         not yet      .typ";
+  Format            Program   Installed  Approved     Files
+  man               /bin/cat  yes        your config  .1 .2 .3 .4 .5 .6 .7 .8 .9
+                                                      .1.gz .2.gz .3.gz .4.gz
+                                                      .5.gz .6.gz .7.gz .8.gz
+                                                      .9.gz
+  Graphviz          dot       yes        yes          .dot .gv ```dot
+                                                      ```graphviz
+  PlantUML          plantuml  yes        not yet      .puml .plantuml .pu
+                                                      ```plantuml ```puml
+  D2                d2        no         not yet      .d2 ```d2
+  Typst             typst     no         not yet      .typ
+  reStructuredText  pandoc    no         not yet      .rst
+  LaTeX             pandoc    no         not yet      .tex .latex
+  Textile           pandoc    no         not yet      .textile
+  MediaWiki         pandoc    no         not yet      .mediawiki .wiki
+  Jupyter           pandoc    no         not yet      .ipynb
+  DocBook           pandoc    no         not yet      .dbk
+  OPML              pandoc    no         not yet      .opml
+  AsciiDoc          pandoc    no         not yet      .adoc .asciidoc";
     assert_eq!(table, wanted);
     assert!(table.lines().all(|line| line.chars().count() <= 80));
 }
@@ -906,16 +917,37 @@ fn approve_tool_help_and_the_template_say_the_presets() {
     assert_eq!(row(&help("approve-tools = [\"graphviz\"]\n"), "Graphviz").get(..4), Some(&["Graphviz", "dot", "yes", "yes"][..]));
     assert_eq!(row(&said, "D2"), ["D2", "d2", "yes", "not", "yet", ".d2", "```d2"], "{said}");
     assert_eq!(row(&help("approve-tools = [\"d2\"]\n"), "D2").get(..4), Some(&["D2", "d2", "yes", "yes"][..]));
+    // One approval holds for each of pandoc's formats, and for nothing else.
+    let formats = ["reStructuredText", "LaTeX", "Textile", "MediaWiki", "Jupyter", "DocBook", "OPML", "AsciiDoc"];
+    let with_pandoc = help("approve-tools = [\"pandoc\"]\n");
+    for format in formats {
+        assert_eq!(row(&said, format).get(..4), Some(&[format, "pandoc", "yes", "not"][..]), "{said}");
+        assert_eq!(row(&with_pandoc, format).get(..4), Some(&[format, "pandoc", "yes", "yes"][..]), "{with_pandoc}");
+    }
+    assert_eq!(row(&said, "Jupyter").get(5..), Some(&[".ipynb"][..]), "{said}");
+    assert_eq!(row(&with_pandoc, "Graphviz").get(..4), Some(&["Graphviz", "dot", "yes", "not"][..]), "{with_pandoc}");
     let config = crate::view::tmp("allow-template", "config.toml");
     let _ = std::fs::remove_file(&config);
     let out = crate::bin::clv().args(["--generate-config", "--config", config.to_str().unwrap()]).output().unwrap();
     assert!(out.status.success(), "{}", text(&out.stderr));
     let template = std::fs::read_to_string(&config).unwrap();
     let d2 = "# run = [\"d2\", \"--bundle=false\", \"--target=\", \"{in}\", \"-\"]";
-    for line in
-        ["# approve-tools = []", "# [tool.Graphviz]", "# run = [\"dot\", \"-Tsvg\"]", "# [tool.PlantUML]", "# [tool.Typst]", "# [tool.D2]", d2]
-    {
+    let notebook =
+        "# run = [\"pandoc\", \"--sandbox\", \"--standalone\", \"--embed-resources\", \"--from\", \"ipynb\", \"--to\", \"html\", \"{in}\"]";
+    for line in [
+        "# approve-tools = []",
+        "# [tool.Graphviz]",
+        "# run = [\"dot\", \"-Tsvg\"]",
+        "# [tool.PlantUML]",
+        "# [tool.Typst]",
+        "# [tool.D2]",
+        d2,
+        notebook,
+    ] {
         assert!(template.lines().any(|l| l == line), "{line} in:\n{template}");
+    }
+    for format in formats {
+        assert!(template.lines().any(|l| l == format!("# [tool.{format}]")), "{format} in:\n{template}");
     }
 }
 
@@ -934,6 +966,127 @@ fn approve_tool_a_d2_file_is_refused_then_drawn_by_the_presets_command() {
     let out = view_with(&diagram, &["--protocol", "kitty"], &[("XDG_CONFIG_HOME", none.to_str().unwrap()), ("PATH", &path)]);
     let line = "g.d2: \"d2\" is not installed. clv shows D2 files by running \"d2\", and can't find it on your PATH.";
     assert!(refused(&out).contains(line), "{}", text(&out.stderr));
+}
+
+/// The files of pandoc's eight formats, by each extension that a preset takes: a file's name, the
+/// preset's name, the format that its command names, and a text of that format.
+#[cfg(feature = "word")]
+const PANDOC_FILES: [(&str, &str, &str, &str); 11] = [
+    ("a.rst", "reStructuredText", "rst", "A title\n=======\n\nWords.\n"),
+    ("a.tex", "LaTeX", "latex", LATEX),
+    ("a.latex", "LaTeX", "latex", LATEX),
+    ("a.textile", "Textile", "textile", "h1. A title\n\nWords.\n"),
+    ("a.mediawiki", "MediaWiki", "mediawiki", "== A title ==\n\nWords.\n"),
+    ("a.wiki", "MediaWiki", "mediawiki", "== A title ==\n\nWords.\n"),
+    ("a.ipynb", "Jupyter", "ipynb", "{\"cells\": [], \"metadata\": {}, \"nbformat\": 4, \"nbformat_minor\": 5}\n"),
+    (
+        "a.dbk",
+        "DocBook",
+        "docbook",
+        "<?xml version=\"1.0\"?>\n<article xmlns=\"http://docbook.org/ns/docbook\" version=\"5.0\"><title>A title</title><para>Words.</para></article>\n",
+    ),
+    (
+        "a.opml",
+        "OPML",
+        "opml",
+        "<?xml version=\"1.0\"?>\n<opml version=\"2.0\"><head><title>A title</title></head><body><outline text=\"Words\"/></body></opml>\n",
+    ),
+    ("a.adoc", "AsciiDoc", "asciidoc", "= A title\n\nWords.\n"),
+    ("a.asciidoc", "AsciiDoc", "asciidoc", "= A title\n\nWords.\n"),
+];
+
+/// A LaTeX document, for [`PANDOC_FILES`].
+#[cfg(feature = "word")]
+const LATEX: &str = "\\documentclass{article}\n\\begin{document}\nWords.\n\\end{document}\n";
+
+/// The files of [`PANDOC_FILES`] in a directory of `test`'s own, each with the picture that the
+/// fake `pandoc` names for its format (`rst.svg`), red.
+#[cfg(feature = "word")]
+fn pandoc_files(test: &str) -> PathBuf {
+    let dir = tmp(test, "docs");
+    std::fs::create_dir_all(&dir).unwrap();
+    for (name, _, from, text) in PANDOC_FILES {
+        std::fs::write(dir.join(name), text).unwrap();
+        std::fs::write(dir.join(format!("{from}.svg")), drawing("red")).unwrap();
+    }
+    dir
+}
+
+/// Each of pandoc's eight formats is a preset, by each of its extensions. Through a pipe, its file
+/// is refused until pandoc is approved, and the refusal names the file's format, the program, and
+/// the one name that approves it. One approval of pandoc, in the config or on the command line,
+/// shows them all. Each is shown as what `pandoc` writes for that format's own command, which the
+/// fake checks, with the picture beside the file: red, by the name of the format that the command
+/// gave.
+#[cfg(feature = "word")]
+#[test]
+fn approve_tool_pandoc_once_shows_each_of_its_formats_by_its_own_command() {
+    let dir = pandoc_files("allow-pandoc");
+    let (none, approved) = (home("allow-pandoc", ""), home("allow-pandoc-approved", "approve-tools = [\"pandoc\"]\n"));
+    for (name, format, from, _) in PANDOC_FILES {
+        let file = dir.join(name);
+        let said = refused(&with_dot(&none, &file, &[]));
+        let refusal = format!("\"pandoc\" is not approved yet. It shows {format} files: give --approve-tools pandoc, or press A in the pager.");
+        assert_eq!(said, format!("clv: {name}: {refusal}\n"));
+        for (how, home, args) in [("the config", &approved, &[][..]), ("the option", &none, &["--approve-tools", "Pandoc"][..])] {
+            let out = with_dot(home, &file, args);
+            assert!(out.status.success() && out.stderr.is_empty(), "{name}, {how}: {}", text(&out.stderr));
+            let drawn: Vec<image::RgbaImage> =
+                images(&out.stdout).iter().map(|drawn| image::load_from_memory(&drawn.png).unwrap().into_rgba8()).collect();
+            let [page] = drawn.as_slice() else { panic!("{name}, {how}: {} pages", drawn.len()) };
+            assert!(count(page, RED) > 100, "{name}, {how}: the picture {from}.svg, {} red", count(page, RED));
+        }
+    }
+    // A format's own name approves nothing: the approval is the program's.
+    let said = refused(&with_dot(&none, &dir.join("a.tex"), &["--approve-tools", "latex"]));
+    assert!(said.contains("\"pandoc\" is not approved yet"), "{said}");
+}
+
+/// A table of the reader's with a preset's name takes the place of that preset alone: `[tool.latex]`
+/// runs without a question, and a reStructuredText file still asks for pandoc. Without the
+/// program, a file of pandoc's says which program is missing, by its format.
+#[cfg(feature = "word")]
+#[test]
+fn approve_tool_a_table_takes_one_pandoc_presets_place_and_the_rest_still_ask() {
+    let dir = pandoc_files("allow-pandoc-own");
+    let blue = written("allow-pandoc-own", "blue.out", drawing("blue"));
+    let own = home("allow-pandoc-own", &format!("[tool.latex]\nextensions = [\"tex\"]\nrun = [\"cat\", \"{}\"]\n", blue.display()));
+    assert_eq!(colours(&with_dot(&own, &dir.join("a.tex"), &[])), [BLUE], "the reader's own table");
+    let said = refused(&with_dot(&own, &dir.join("a.rst"), &[]));
+    assert!(said.contains("\"pandoc\" is not approved yet. It shows reStructuredText files"), "{said}");
+    // The table names `tex` alone, and the preset that it replaced is gone: `.latex` is no file of
+    // clv's, pandoc approved or not.
+    let said = refused(&with_dot(&own, &dir.join("a.latex"), &["--approve-tools", "pandoc"]));
+    assert!(said.contains("a.latex: not a file clv shows"), "{said}");
+    let (none, path) = (home("allow-pandoc-none", ""), nothing_installed("allow-pandoc-own"));
+    let out = view_with(&dir.join("a.ipynb"), &["--protocol", "kitty"], &[("XDG_CONFIG_HOME", none.to_str().unwrap()), ("PATH", &path)]);
+    let line = "a.ipynb: \"pandoc\" is not installed. clv shows Jupyter files by running \"pandoc\", and can't find it on your PATH.";
+    assert!(refused(&out).contains(line), "{}", text(&out.stderr));
+}
+
+/// A file of one of pandoc's formats as a document's picture is not drawn, and clv says why once.
+/// Not approved, two formats ask for the one name that approves both, in one warning. Not
+/// installed, each format that the document asked for is named, and none of the other six.
+#[cfg(feature = "word")]
+#[test]
+fn approve_tool_a_pandoc_file_as_a_picture_is_said_once() {
+    let dir = pandoc_files("allow-pandoc-picture");
+    let file = dir.join("doc.md");
+    std::fs::write(&file, "# Two pictures\n\n![](a.rst)\n\n![](a.tex)\n").unwrap();
+    let none = home("allow-pandoc-picture", "");
+    let out = with_dot(&none, &file, &[]);
+    assert!(out.status.success(), "{}", text(&out.stderr));
+    let said = text(&out.stderr);
+    let warning = "warning: pandoc not run: give --approve-tools pandoc, or set approve-tools in the config\n";
+    assert_eq!((said.matches(warning).count(), said.matches("not run").count()), (1, 1), "{said}");
+    let out = shown_on(&none, &nothing_installed("allow-pandoc-picture"), &file, &["--approve-tools", "pandoc"]);
+    assert!(out.status.success(), "{}", text(&out.stderr));
+    let said = text(&out.stderr);
+    for format in ["reStructuredText", "LaTeX"] {
+        let warning = format!("warning: {format} not run: \"pandoc\" is not installed\n");
+        assert_eq!(said.matches(&warning).count(), 1, "{format}: {said}");
+    }
+    assert_eq!(said.matches("not run").count(), 2, "{said}");
 }
 
 /// A ` ```d2 ` block stays code until D2 is approved, and the warning names D2 with its option.
