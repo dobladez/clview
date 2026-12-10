@@ -58,7 +58,7 @@ fails while it disagrees with them.
 | 0020 | [Show a deck's animation steps and speaker notes](0020-show-a-decks-animation-steps-and-speaker-notes.md) | Done |
 | 0021 | [Go from a file to the next or the previous file of its list](0021-go-to-the-next-file-of-a-list.md) | Done |
 | 0022 | [Show a format through a command from the config](0022-show-a-format-through-a-command-from-the-config.md) | Implementing |
-| 0023 | [Choose a file's backend by what its claim rests on, and say why](0023-choose-a-files-backend-by-what-its-claim-rests-on.md) | Ready |
+| 0023 | [Choose a file's backend by what its claim rests on, and say why](0023-choose-a-files-backend-by-what-its-claim-rests-on.md) | Implementing |
 | 0024 | [Ship more external tools: pandoc and D2](0024-ship-more-external-tools-pandoc-and-d2.md) | Draft |
 
 ## Lifecycle

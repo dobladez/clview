@@ -1,6 +1,6 @@
 # Spec-0023: Choose a file's backend by what its claim rests on, and say why
 
-- **Status:** Ready
+- **Status:** Implementing
 - **Date:** 2026-12-09
 - **Related:** [ADR-0039](../adr/0039-a-backend-sure-of-a-file-wins-over-one-that-finds-a-mark-in-it.md)
   (a sure claim wins over a loose one, which this would replace);
@@ -191,3 +191,4 @@ None blocks it. The inventory of every backend's claim is in the implementation 
   to the right backend today, so the ladder has six: content, then container and name, then
   container. A picture's signature in letters is a mark where the file may be text. `--which` goes one step through a
   compression. The docs task joined the two that it describes. The owner settled these.
+- 2026-12-10 — Implementing ([notes](0023-choose-a-files-backend-by-what-its-claim-rests-on-impl-20261210_1650.md)).
