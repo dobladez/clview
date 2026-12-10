@@ -159,6 +159,26 @@ for each vertex it marks; 24 nodes (276 edges) draw. Is that counting too strict
 markers, a small path at each edge's end? Measuring what usvg actually spends on such a drawing
 would say.
 
+### A file compressed alone, named for what it holds
+
+`notes.md.gz` unpacks to a file that no backend claims. The tar backend asks the other backends
+about the unpacked file under the whole name, and `.gz` is no extension of Markdown's. A gzipped
+PDF or picture opens, since its content says what it is. A file that goes by its name does not:
+Markdown, CSV, Org, a Mermaid diagram, or a file for an external tool.
+`clv --which notes.md.gz` shows it: `unpacked:`, then `no backend claims it`. The tar backend
+could ask with the compression's extension dropped (`notes.md`), so that a name claims what the
+file unpacks to. Seen on 2026-12-10, for
+[Spec-0023](specs/0023-choose-a-files-backend-by-what-its-claim-rests-on.md).
+
+### A pager test that fails under load
+
+`not_installed_a_block_stays_code_and_the_status_line_says_so_once` (`tests/it/view_pager.rs`)
+failed once in a full run on a loaded machine with 2 cores, and passed 4 times of 4 alone
+(2026-12-10). It waits for the status line's message, takes the screen's length at once, and then
+checks that the message is not said again past that length. A redraw that is still under way
+when the length is taken puts the same message past it. The test could wait for the screen to
+settle before it takes the length.
+
 ### A tar member's head without unpacking it whole
 
 Past 8,192 headers, tar reads a member's head, for the backend that opens it, by unpacking the

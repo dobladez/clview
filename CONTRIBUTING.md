@@ -233,7 +233,18 @@ cargo test -j 2
 
 That is the build clv ships, every feature on, and the only one tested before a commit: other
 feature sets, each backend alone among them, aren't built locally, even after touching `cfg`
-attributes. The PDF backend is a large build: keep `-j 2` unless the machine is free. CI (`.github/workflows/ci.yml`) runs on Linux
+attributes. The PDF backend is a large build: keep `-j 2` unless the machine is free.
+
+The tests write their files under the system's temporary directory: a few hundred MiB in a full
+run. Where that directory is in memory or has a quota (a tmpfs `/tmp`), give the tests a
+directory on disk:
+
+```sh
+mkdir -p target/test-tmp
+TMPDIR=$PWD/target/test-tmp cargo test -j 2
+```
+
+CI (`.github/workflows/ci.yml`) runs on Linux
 and macOS, with Rust 1.95.0, the `rust-version`. Every push tests the binary shipped, all features:
 `fmt`, clippy and every test. Nightly, if `main` moved since the last nightly run, it builds and
 tests the viewer without backends (which keeps the core free of the extensions,
