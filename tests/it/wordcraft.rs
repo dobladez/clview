@@ -1097,11 +1097,11 @@ fn a_word_documents_body_is_searched_a_hyphenated_word_a_cell_and_a_field() {
         "tinted on both lines: {bands:?}, the head to {head_end} and the tail from {tail_start} of {}",
         page.width()
     );
-    view.press("/\x7f\x7f\x7f\x7f\x7f\x7f\x7f\x7f\x7f\x7f\x7f\x7f\x7f\x7f\x7fcelled\r");
+    view.press("/celled\r");
     view.wait_until("a cell's word", |t| last_bar(t).contains(" /celled 1/1 "));
     let (_, page) = next_image(&view, "the cell tinted", tinted);
     assert_eq!(bands_of(&page, OWN_TINT).len(), 1);
-    view.press("/\x7f\x7f\x7f\x7f\x7f\x7flovelace\r");
+    view.press("/lovelace\r");
     view.wait_until("a field's result", |t| last_bar(t).contains(" /lovelace 1/1 "));
     view.press("q");
     assert!(view.finish().success());
@@ -1150,7 +1150,7 @@ fn a_paragraph_across_a_page_break_is_searched_on_the_page_shown_and_on_dark_pap
     // The first page alone: the head's.
     view.press("g");
     view.wait_until("the first page", |t| last_bar(t).contains(" page 1/"));
-    view.press("/\r");
+    view.press("/marker\r");
     view.wait_until("the head's match", |t| last_bar(t).contains(&format!(" /marker 1/2 page 1/{pages} ")));
     placed_tinted(&view, "the head's match tinted on the first page", tinted);
     // Dark paper: the reader's match a dark orange, under light text, neither colour of white paper's.

@@ -119,6 +119,10 @@ kind above and on those that the order still settles).
 - **Content and containers on one rung, tied by the order.** It keeps what clv does, and leaves
   the order to judge a docx against a zip. A zip that holds another format's files and has a name
   of Word's still goes to Word.
+- **A name above a bare container.** Another revision of Spec-0023 ranked them so, for a tool
+  whose extension ends in `.gz`. A zip named `.tga` then goes to the pictures' backend, which
+  refuses it. A name's claim on a compressed file is not lost with the container above: the tar
+  backend asks the other backends about what the file unpacks to, under the same name.
 - **Only `BM` and `P1` to `P7` as marks.** `DDS ` and `GIF89a` can start a note too. The test
   for a NUL covers them all, and keeps a real picture's signature as content.
 - **A tar header on the container rung.** A tar whose first file is in `P1/` or `BMP/` has NULs,
@@ -141,7 +145,8 @@ kind above and on those that the order still settles).
 - **Accepted:** six rungs where there were two. A file with an extension of a tool that clv ships
   and an Emacs mode line that names Org goes to the tool: both claims are on the name rung, and
   the tools are asked first. Before, the tool yielded it to Org.
-- **Follow-ups:** fenced blocks still go by the order alone. An override for one run (`--as`),
+- **Follow-ups:** the pager's status line is to say which claim won where more than one was made
+  (Spec-0023's open task). Fenced blocks still go by the order alone. An override for one run (`--as`),
   and a table of the config that maps an extension to a backend, would both claim by the config.
 - **Revisit when:** two claims on one rung need the other order for two kinds of file, or a
   format's own content turns out as weak as a picture's two letters.

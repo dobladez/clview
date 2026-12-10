@@ -70,7 +70,12 @@ went.
 - An archive is said as an archive. `--which` does not list the files in it. A directory is said
   as a directory.
 - A file that no backend claims is said so.
-- Everything that `--which` prints goes through `printable`.
+- In the pager, when more than one backend claims a file, the status line says once, when the
+  file opens, which backend won and why. An example is
+  `Word, by its container and name, over Graphviz`. When only one backend claims the file, the
+  pager says nothing more than today. A file in an archive is said by its path in the archive,
+  as clv's other messages say it.
+- Everything that `--which` and the status line print goes through `printable`.
 
 ### What changes, and what does not
 
@@ -103,8 +108,6 @@ went.
   others beside it. Pairwise "X overrides Y" rules are rejected too: a backend would name another,
   against [CONTRIBUTING's rule](../../CONTRIBUTING.md#rules).
 - **New presets** (pandoc, D2). Those are a spec of their own.
-- **The reason shown in the pager**, beside a file's name or in a key's output. `--which` is the
-  one place for now.
 - **The steps after the first** for a file that a backend turns into another (a workbook into a
   PDF, a diagram into an SVG, a tool's output). `--which` says who takes the file, and goes
   further only through a compression.
@@ -153,6 +156,17 @@ went.
 - "The file is text" is part of a name claim. It lifts nothing.
 - A preset's `starts-with` lifts nothing either: a prefix that a table gives may be as weak as
   `BM`.
+- This spec was revised twice on 2026-12-10, apart: on `main` (`5b3d4df`) and on this branch
+  (`f57d9a2`). The owner settled the differences on 2026-12-10, when the two met:
+  - A container ranks above a name, as built. The revision on `main` had the name above. A zip
+    named `.tga` is then an archive, not a picture that fails, and no file was found that the
+    other order serves better.
+  - A diagram's first word and a preset's `starts-with` stay part of a name claim. The revision
+    on `main` had them as content.
+  - Two claims by content are settled by the order. The revision on `main` asked first which
+    name agrees. No pair of backends in the tree needs it.
+  - The pager says the reason when more than one backend claims the file, as the revision on
+    `main` decided. It is the task that stays open.
 
 ## Open questions
 
@@ -178,6 +192,11 @@ None blocks it. The inventory of every backend's claim is in the implementation 
   docs: usage, CHANGELOG, CONTRIBUTING's Tests. *Files:* `src/view/mod.rs`, `src/source.rs`,
   `src/source/tar.rs`, `tests/it/view.rs`, `docs/`. *Verify:* `cargo test -j 2 --test it which`.
 
+- [ ] **The pager's reason** — the status line for a file that more than one backend claims, and
+  nothing for one that a single backend claims. Its docs: usage, CHANGELOG, CONTRIBUTING's Tests.
+  *Files:* `src/view/pager.rs`, `src/source.rs`, `tests/it/view_pager.rs`, `docs/`.
+  *Verify:* `cargo test -j 2 --test it claimed`.
+
 ## Done
 
 - [ ] The quality gates in [`CONTRIBUTING.md`](../../CONTRIBUTING.md#quality-gates) pass.
@@ -193,7 +212,8 @@ None blocks it. The inventory of every backend's claim is in the implementation 
   All 34 files of the samples and the 29 under `tests/` do
   ([ADR-0050](../adr/0050-the-strongest-claim-on-a-file-wins-by-what-it-rests-on.md)'s Evidence).
 - [ ] Manual: in kitty, `clv --which` on a Word `.dot`, a Graphviz `.dot`, a docx, a zip and a
-  `.pdf.gz` says what this spec says.
+  `.pdf.gz` says what this spec says. Opening the Word `.dot` in the pager says that it won over
+  Graphviz, and opening a PNG says nothing more than today.
 - [x] The docs say what shipped ([When a spec is Done](README.md#when-a-spec-is-done)).
 
 ## Changelog
@@ -204,3 +224,6 @@ None blocks it. The inventory of every backend's claim is in the implementation 
   container. A picture's signature in letters is a mark where the file may be text. `--which` goes one step through a
   compression. The docs task joined the two that it describes. The owner settled these.
 - 2026-12-10 — Implementing ([notes](0023-choose-a-files-backend-by-what-its-claim-rests-on-impl-20261210_1650.md)).
+- 2026-12-10 — Merged with the revision on `main` (`5b3d4df`), which another session lifted to
+  `Ready` the same day. The rungs stay as built. The pager's reason, from that revision, is a
+  task again, and it is open. The owner settled both.

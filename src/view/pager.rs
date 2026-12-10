@@ -1431,7 +1431,8 @@ impl Nav {
             Command::Last => self.go(usize::MAX),
             Command::ZoomIn => self.zoom_to(self.zoom.zoomed_in(self.per_row), "fully zoomed in"),
             Command::ZoomOut => self.zoom_to(self.zoom.zoomed_out(self.per_row, self.most_per_row), "fully zoomed out"),
-            // The search kept is typed on; with none, the pager asks the source for its text.
+            // A new query is typed, the text read for the search kept kept for it; with none, the
+            // pager asks the source for its text.
             Command::Search => match self.search.as_mut() {
                 Some(search) => search.edit(),
                 None => return Step::Search,
@@ -1517,8 +1518,9 @@ impl Nav {
 
     /// What `key` does while a search is typed: a character is part of it, the matches counted as
     /// it is typed, the view where it was; Backspace takes the last one back; Enter keeps the
-    /// search, and goes to the first match from the top of the screen; Esc leaves no search, as
-    /// Backspace and Enter do with nothing typed. Ctrl-C still quits, and no other key does anything.
+    /// search, and goes to the first match from the top of the screen; Esc puts back the search kept
+    /// before `/`, if one was, or leaves no search, as Backspace and Enter do with nothing typed.
+    /// Ctrl-C still quits, and no other key does anything.
     fn search_key(&mut self, key: Key) -> Step {
         let Some(search) = self.search.as_mut() else { return Step::Continue };
         let empty = search.query().is_empty();
@@ -1534,6 +1536,7 @@ impl Nav {
                 let go = self.search.as_mut().and_then(|search| search.enter(&screen));
                 self.go_to_match(go);
             }
+            Key::Escape if search.cancel() => {}
             Key::Backspace | Key::Enter | Key::Escape => self.search = None,
             _ => {}
         }
@@ -1884,15 +1887,17 @@ impl Nav {
         self.pages.get(self.at).copied().or_else(|| self.filter.as_ref().and_then(|filter| filter.last))
     }
 
-    /// `/` in a list: a filter to type, from the one kept if there is one.
+    /// `/` in a list: a filter to type, from nothing, and the one kept, if there is one, for Esc.
     fn start_filter(&mut self) {
         self.typed.clear();
         let chosen = self.chosen();
         match self.filter.as_mut() {
+            // A new filter, from nothing; Esc puts back the one kept.
             Some(filter) => {
-                filter.before = Some(filter.text.clone());
+                filter.before = Some(std::mem::take(&mut filter.text));
                 filter.chosen_before = chosen;
                 filter.typing = true;
+                self.refilter(chosen);
             }
             None => {
                 let given = self.pages.clone();
@@ -7664,9 +7669,11 @@ mod tests {
             assert_eq!(matching(&nav).1, Some(chosen), "{keys:?}");
         }
         assert_eq!(press(&mut nav, &[Key::Enter]), Step::Open(6));
-        // `/` again edits it, from what was kept.
-        type_in(&mut nav, "/e");
-        assert_eq!((filter_text(&nav), typing(&nav), matching(&nav).0), (Some("be"), true, vec![0, 2, 6]));
+        // `/` again: a new filter, from nothing, every tile matching until a letter is typed.
+        press(&mut nav, &[Key::Char('/')]);
+        assert_eq!((filter_text(&nav), typing(&nav), matching(&nav).0), (Some(""), true, (0..8).collect()));
+        type_in(&mut nav, "e");
+        assert_eq!((filter_text(&nav), typing(&nav), matching(&nav).0), (Some("e"), true, vec![0, 2, 5, 6]));
     }
 
     #[test]
@@ -7699,7 +7706,7 @@ mod tests {
         // With a filter kept: that filter, and the tile chosen then.
         type_in(&mut nav, "/b");
         press(&mut nav, &[Key::Enter, Key::Char('g')]);
-        type_in(&mut nav, "/each-");
+        type_in(&mut nav, "/beach-");
         assert_eq!(matching(&nav), (vec![2], Some(2)));
         assert_eq!(press(&mut nav, &[Key::Escape]), Step::Continue);
         assert_eq!((filter_text(&nav), typing(&nav), matching(&nav)), (Some("b"), false, (vec![0, 2, 6], Some(0))));
@@ -7720,8 +7727,8 @@ mod tests {
         press(&mut nav, &[Key::Backspace]);
         assert!(nav.filter.is_none());
         type_in(&mut nav, "/b");
-        press(&mut nav, &[Key::Enter, Key::Char('/'), Key::Backspace, Key::Enter]);
-        assert_eq!((nav.filter.is_none(), nav.pages.len()), (true, 8));
+        assert_eq!(press(&mut nav, &[Key::Enter, Key::Char('/'), Key::Backspace]), Step::Continue);
+        assert_eq!((nav.filter.is_none(), nav.pages.len()), (true, 8), "the filter kept is gone too");
     }
 
     #[test]
@@ -7985,7 +7992,7 @@ mod tests {
     }
 
     /// A number being typed is cleared first, as ever. Then Esc and Backspace clear a kept
-    /// search before they go back or quit, and `n` turns pages again; `/` again edits the query kept.
+    /// search before they go back or quit, and `n` turns pages again; `/` again starts a new query.
     #[test]
     fn with_a_search_kept_esc_and_backspace_clear_it_before_they_go_back() {
         for key in [Key::Escape, Key::Backspace] {
@@ -8003,12 +8010,12 @@ mod tests {
             let then = if key == Key::Escape { Step::Leave } else { Step::Back };
             assert_eq!(search_keys(&mut nav, &texts, &[key]), then, "{key:?}");
         }
-        // `/` again: the query kept, typed on.
+        // `/` again: a new query, from nothing, the view where it was.
         let (mut nav, texts) = searching();
         search_for(&mut nav, &texts, "/page");
         search_keys(&mut nav, &texts, &[Key::Enter, Key::Char('n'), Key::Char('/')]);
-        assert_eq!((page(&nav), searched(&nav)), (1, "/page 5 ⏎ search · esc cancel".into()));
-        search_for(&mut nav, &texts, " 4");
+        assert_eq!((page(&nav), searched(&nav)), (1, "/ ⏎ search · esc cancel".into()));
+        search_for(&mut nav, &texts, "page 4");
         search_keys(&mut nav, &texts, &[Key::Enter]);
         assert_eq!((page(&nav), searched(&nav)), (3, "/page 4 1/1".into()));
     }
@@ -8042,9 +8049,14 @@ mod tests {
         assert_eq!(nav.search.as_ref().map(|search| (search.typing(), search.query())), Some((true, "")));
         search_keys(&mut nav, &texts, &[Key::Backspace]);
         assert!(nav.search.is_none());
-        // Esc while the query kept is typed on leaves no search either.
+        // Esc while a new query is typed, after `/` again, puts back the search kept, and the match
+        // the reader is on; Backspace with nothing typed leaves no search, the one kept with it.
         search_for(&mut nav, &texts, "/page");
-        search_keys(&mut nav, &texts, &[Key::Enter, Key::Char('/'), Key::Char('x'), Key::Escape]);
+        search_keys(&mut nav, &texts, &[Key::Enter, Key::Char('n'), Key::Char('/'), Key::Char('x'), Key::Escape]);
+        assert_eq!(searched(&nav), "/page 2/5");
+        search_keys(&mut nav, &texts, &[Key::Char('n')]);
+        assert_eq!(searched(&nav), "/page 3/5");
+        search_keys(&mut nav, &texts, &[Key::Char('/'), Key::Backspace]);
         assert!(nav.search.is_none());
         search_keys(&mut nav, &texts, &[Key::Char('/')]);
         search_keys(&mut nav, &texts, &[Key::Char('é'); MAX_FILTER + 10]);
@@ -8088,8 +8100,7 @@ mod tests {
         let line = nav.status("a.pdf", 120, false);
         assert!(line.contains("  /Page 2/5  page 2: content past the page's safety budget was skipped  "), "{line:?}");
         assert_eq!(column(&nav.status("a.pdf", 100, false), "page 2/5"), at);
-        search_keys(&mut nav, &texts, &[Key::Char('/')]);
-        search_for(&mut nav, &texts, "\u{1b}]52;c;cHduZWQ=\u{7}");
+        search_for(&mut nav, &texts, "/Page\u{1b}]52;c;cHduZWQ=\u{7}");
         for cols in 0..=200 {
             let line = nav.status("a.pdf", cols, false);
             assert!(chars(&line) == usize::from(cols) && !line.chars().any(char::is_control), "{line:?}");
@@ -8177,10 +8188,12 @@ mod tests {
         // Enter, scrolled past the first two: the first match from the top of what is shown.
         nav.shown(20, 100);
         nav.scroll = 70;
-        search_keys(&mut nav, &fake, &[Key::Char('/'), Key::Enter]);
+        search_for(&mut nav, &fake, "/ab");
+        search_keys(&mut nav, &fake, &[Key::Enter]);
         assert_eq!(searched(&nav), "/ab 3/3");
         nav.scroll = 30;
-        search_keys(&mut nav, &fake, &[Key::Char('/'), Key::Enter]);
+        search_for(&mut nav, &fake, "/ab");
+        search_keys(&mut nav, &fake, &[Key::Enter]);
         assert_eq!(searched(&nav), "/ab 2/3");
     }
 
