@@ -41,6 +41,13 @@ works today. A version's section becomes the notes of its
   on the right of its page, and `/` searches them, after the slide's text. A PowerPoint 97-2003
   presentation shows its notes too.
 
+### Changed
+
+- `/` with a search kept opens an empty prompt for a new search. It no longer starts from the
+  last query. `esc` puts back the search that you had, on the same match.
+- `/` in a list with a filter kept opens an empty prompt for a new filter. `esc` puts back the
+  filter that you had.
+
 ### Fixed
 
 - On macOS, an Org document given as `/dev/stdin` and redirected from a file showed without its

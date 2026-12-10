@@ -440,9 +440,23 @@ pub(super) struct Search {
     /// What the queue was last set for.
     queued: Option<Queued>,
     status: String,
+    /// The search kept before `/` was pressed again, for Esc to put back.
+    before: Option<Kept>,
     /// How many times a chunk was matched against a needle.
     #[cfg(test)]
     scans: usize,
+}
+
+/// A search kept by Enter, as it was when `/` was pressed again: its query, its matches and the one
+/// the reader was on. Its `pending` takes the chunks read since, so it misses none of their matches.
+struct Kept {
+    query: String,
+    needle: Option<String>,
+    hits: BTreeMap<usize, Vec<Hit>>,
+    count: usize,
+    more: bool,
+    pending: VecDeque<usize>,
+    at: Option<(usize, u32)>,
 }
 
 impl std::fmt::Debug for Search {
@@ -545,6 +559,7 @@ impl Search {
             marked: false,
             queued: None,
             status: String::new(),
+            before: None,
             #[cfg(test)]
             scans: 0,
         }
@@ -597,6 +612,7 @@ impl Search {
         new.more = self.more;
         new.pending = self.pending;
         new.at = self.at;
+        new.before = self.before;
         new.revealing = follow && new.at.is_some() && !new.typing;
         new.going = new.revealing;
         new
@@ -631,12 +647,26 @@ impl Search {
         self.stepping = std::mem::take(&mut self.going);
     }
 
-    /// `/` again: the query kept is typed on.
+    /// `/` again: a new query is typed, from nothing. The text read so far is kept for it, and the
+    /// search kept is kept aside, for Esc to put back ([`Search::cancel`]).
     pub(super) fn edit(&mut self) {
+        if !self.typing {
+            self.before = Some(Kept {
+                query: self.query.clone(),
+                needle: self.needle.clone(),
+                hits: self.hits.clone(),
+                count: self.count,
+                more: self.more,
+                pending: self.pending.clone(),
+                at: self.at,
+            });
+        }
         self.typing = true;
         self.waiting = false;
         self.wrapped = false;
         self.dirty = true;
+        self.query.clear();
+        self.requery();
     }
 
     /// A character typed: the matches are those of the longer query, counted as far as a moment
@@ -644,6 +674,27 @@ impl Search {
     pub(super) fn typed(&mut self, c: char) {
         self.query.push(c);
         self.requery();
+    }
+
+    /// Esc while a query is typed: the search kept before `/` was pressed again, as it was, the
+    /// match the reader was on still theirs. False if there was none: there is no search.
+    pub(super) fn cancel(&mut self) -> bool {
+        let Some(kept) = self.before.take() else { return false };
+        self.query = kept.query;
+        self.needle = kept.needle;
+        self.hits = kept.hits;
+        self.count = kept.count;
+        self.more = kept.more;
+        self.pending = kept.pending;
+        self.at = kept.at;
+        self.typing = false;
+        self.waiting = false;
+        self.revealing = false;
+        self.wrapped = false;
+        self.deferred = None;
+        self.dirty = true;
+        self.count_on(SLICE);
+        true
     }
 
     /// The last character typed taken back.
@@ -688,6 +739,7 @@ impl Search {
     /// way once one is, by what is known then ([`Search::poll`]).
     pub(super) fn enter(&mut self, screen: &Screen<'_>) -> Option<Go> {
         self.typing = false;
+        self.before = None;
         self.wrapped = false;
         self.dirty = true;
         self.at = None;
@@ -968,6 +1020,9 @@ impl Search {
         self.done(chunk, true);
         if self.needle.is_some() {
             self.pending.push_back(chunk);
+        }
+        if let Some(kept) = self.before.as_mut() {
+            kept.pending.push_back(chunk);
         }
         text.len()
     }
@@ -1409,11 +1464,40 @@ pub(super) mod tests {
         search.enter(&at(&[0]));
         assert_eq!(search.status(), "/  \t no match");
         search.edit();
-        search.backspace();
-        search.backspace();
-        search.backspace();
+        assert_eq!((search.count, search.status()), (0, "/".into()), "`/` again starts from nothing");
         type_in(&mut search, "a a");
         assert_eq!(search.count, 1, "never across chunks 0 and 1");
+    }
+
+    /// `/` again starts a new query from nothing; Esc puts back the search kept, with the match the
+    /// reader was on, and the matches in the text read while the new query was typed.
+    #[test]
+    fn esc_after_slash_again_puts_back_the_search_kept_with_the_text_read_since() {
+        let fake = Fake::of(&["one page", "two pages", "three", "page four", "five"]);
+        fake.allow(0);
+        let mut search = search(&fake);
+        type_in(&mut search, "page");
+        search.poll(&at(&[2]), &square);
+        // Chunks 2 and 1 read: one match, gone to.
+        fake.allow(2);
+        search.poll(&at(&[2]), &square);
+        assert_eq!(search.enter(&at(&[0])), Some(Go { page: 1, span: None }));
+        assert_eq!(search.status(), "/page 1/1…");
+        search.edit();
+        assert_eq!((search.typing(), search.query(), search.count), (true, "", 0));
+        type_in(&mut search, "f");
+        // The rest read while "f" is typed: matched against it, and kept for "page" too.
+        fake.allow(3);
+        search.poll(&at(&[2]), &square);
+        assert_eq!(search.status(), "/f 2");
+        assert!(search.cancel());
+        assert_eq!((search.typing(), search.status()), (false, "/page 2/3".into()), "the same match, now the second of three");
+        assert_eq!(search.step(true, 1, &at(&[1])), Some(Go { page: 3, span: None }));
+        // A new query kept by Enter lets go of the one before: there is nothing to put back.
+        search.edit();
+        type_in(&mut search, "five");
+        search.enter(&at(&[0]));
+        assert!(!search.cancel(), "Enter let go of the search kept before");
     }
 
     /// The count while typing is of what has been read, with `…` while more is to come; a
@@ -1486,7 +1570,7 @@ pub(super) mod tests {
         assert!(search.wrapped);
         // Enter past the last match: round to the first, without a word.
         search.edit();
-        type_in(&mut search, " t");
+        type_in(&mut search, "page t");
         assert_eq!(search.enter(&at(&[3])), Some(Go { page: 1, span: None }));
         assert_eq!(search.status(), "/page t 1/2");
     }
@@ -1559,7 +1643,7 @@ pub(super) mod tests {
         assert!(fake.state.borrow().queue.is_empty());
     }
 
-    /// A query changed and kept again before the next pass (`/p⏎` read together, after `a`): the
+    /// A query changed and kept again before the next pass (`/ap⏎` read together, after `a`): the
     /// match starts where the last one did, and its rectangles are asked for anew, for the
     /// characters it covers now. The ones the source gave for the old match aren't taken for it.
     #[test]
@@ -1573,7 +1657,7 @@ pub(super) mod tests {
         assert_eq!(fake.state.borrow().queue, [Want::Rects { chunk: 0, from: 0, to: 1 }]);
         assert_eq!(search.tint(0).0.map(|tint| tint.marks.clone()), Some(vec![([0.0, 0.0, 1.0, 10.0], true)]));
         search.edit();
-        search.typed('p');
+        type_in(&mut search, "ap");
         search.enter(&screen);
         settle(&mut search, &screen);
         assert_eq!(fake.state.borrow().queue, [Want::Rects { chunk: 0, from: 0, to: 2 }], "the longer match's");
@@ -1584,8 +1668,8 @@ pub(super) mod tests {
         assert_eq!(search.placed.values().next().and_then(|placed| placed.rects.clone()), Some(vec![(0, [0.0, 0.0, 2.0, 10.0])]));
     }
 
-    /// A query taken back and typed again as it was, and kept, all between two passes (`/`,
-    /// Backspace, `a`, Enter read together): its matches are the same, and so are the ranges asked
+    /// A query typed again as it was, and kept, all between two passes (`/`, `a`, Enter read
+    /// together): its matches are the same, and so are the ranges asked
     /// for, which the source has given and won't give again while they stay listed. Their rectangles
     /// are kept, so nothing is owed, and the reader's mark still follows `n`.
     #[test]
@@ -1599,7 +1683,6 @@ pub(super) mod tests {
         let marks = |search: &Search| search.tint(0).0.map(|tint| tint.marks.clone());
         assert_eq!(marks(&search), Some(vec![([0.0, 0.0, 1.0, 10.0], true), ([6.0, 6.0, 7.0, 16.0], false)]));
         search.edit();
-        search.backspace();
         search.typed('a');
         search.enter(&screen);
         settle(&mut search, &screen);
@@ -2003,9 +2086,10 @@ pub(super) mod tests {
         // Being typed.
         search.edit();
         search.typed('y');
+        assert_eq!(search.query(), "y", "`/` again starts from nothing");
         let typed = Rc::new(Fake { chunks, fingerprint: Some(7), ..Fake::default() });
         let search = search.relaid(Box::new(typed), &[0, 1, 2, 3], 4, true);
-        assert!(search.typing() && search.query() == "xy");
+        assert!(search.typing() && search.query() == "y");
     }
 
     /// An Enter waiting to know where the top of a tall page falls among its matches when the
@@ -2199,7 +2283,7 @@ pub(super) mod tests {
         assert_eq!((search.tint(3), search.tint(0)), ((None, false), (None, true)));
         search.poll(&on, &square);
         assert!(search.tint(3).0.is_some_and(|tint| tint.marks == [([0.0, 0.0, 4.0, 10.0], false)]));
-        // Typed on: no tint.
+        // `/` again, a query typed: no tint.
         search.edit();
         assert!(search.poll(&on, &square).tinted);
         assert_eq!(search.tint(3), (None, true));

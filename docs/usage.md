@@ -812,9 +812,10 @@ move among the matches: the arrows, `pageup`, `pagedown`, `home` and `end`, and 
 `ctrl-f`, `ctrl-b`, `ctrl-v` and `alt-v`.
 
 `enter` keeps the filter, and the list's keys move among the matches as they do among all the
-tiles: `enter` again opens the tile chosen, and `/` edits the filter. `esc` while typing puts the
-list back as it was before `/`. With a filter kept, `esc` or `backspace` clears it before
-they go back or quit. With nothing typed, `enter` or `backspace` leaves no filter. The tile chosen
+tiles: `enter` again opens the tile chosen, and `/` opens an empty prompt for a new filter.
+`esc` while typing puts the list back as it was before `/`, with the filter kept then. With a
+filter kept, `esc` or `backspace` clears it before they go back or quit. With nothing typed,
+`enter` or `backspace` leaves no filter, and drops the filter kept too. The tile chosen
 stays chosen while it matches, and otherwise the first after it that matches is chosen; when the
 filter changes or is cleared, it stays in its row of the screen where the list allows. A number
 is still the list's: `12 enter` chooses the 12th tile if it matches, and says it doesn't
@@ -873,7 +874,9 @@ down the window. The status line says which match you are on and how many there 
 3/17`, with `…` after while text is still being read), or `no match`; at most 10,000 are kept and
 counted, the first in the file, and more say `10000+`. `esc` or `backspace` clear the search
 before they go back to the list or quit, after which `n` and `p` turn pages again; a number being typed
-is cleared first, as ever. `/` again edits what was searched for. A search belongs to its file: it
+is cleared first, as ever. `/` again opens an empty prompt for a new search. `esc` there puts back
+the search kept before, on the match you were on. With nothing typed, `enter` or `backspace` leaves
+no search. A search belongs to its file: it
 ends on going back to the list. It outlives Markdown or HTML laid out again (`[` `]`, `{` `}`, `+`
 `-`, `,` `.`, a window resized): being typed, it is typed on; kept, the match you are on stays the
 one you are on, tinted on the new pages, and the view goes back to it if it was on screen. A file

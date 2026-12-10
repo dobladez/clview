@@ -2377,7 +2377,7 @@ fn slash_searches_a_pdfs_text_in_a_worker_that_goes_with_the_search() {
     view.press("\r");
     view.wait_until("the match's page", |t| last_bar(t).contains(" many.pdf /page 3 1/1 page 3/5 "));
     // Every page says "Pager test, page N": in any case, five matches, from the top of the screen.
-    view.press("/\x7f\x7f\x7f\x7f\x7f\x7fPAGER TEST\r");
+    view.press("/PAGER TEST\r");
     view.wait_until("the first from page 3", |t| last_bar(t).contains(" /PAGER TEST 3/5 page 3/5 "));
     view.press("nn");
     view.wait_until("two on", |t| last_bar(t).contains(" /PAGER TEST 5/5 page 5/5 "));
