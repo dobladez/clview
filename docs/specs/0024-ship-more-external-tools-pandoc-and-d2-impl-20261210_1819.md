@@ -107,3 +107,64 @@ surprises, and what a later reader would want.
   d2 v0.11.0. The changes in that repository are not committed: the repository is the owner's.
 - The dark theme draws the same picture as the light one (`cmp` on the two PNG files of
   `composite-primary-keys.d2`), so the manual says that the drawing stays on white.
+
+## Task 3: the pandoc presets
+
+- **The shared approval is a rule, not a list.** `presets()` gives the program's name as the
+  approval to every preset whose program another preset runs too. No code names pandoc for it.
+  ADR-0049 has the choice and what was rejected, as a dated addition, not an ADR of its own:
+  Spec-0023's branch holds an ADR-0050 that `main` doesn't have yet, and a second one here would
+  take the same number.
+- **Two names for a preset.** `Converter::key` is the name that approves it (`pandoc`).
+  `Converter::id` is its own name (`latex`). `REFUSED` and `MISSING` hold ids. With the key
+  there, one refused pandoc format would list all eight in `Backend::refused` and
+  `Backend::not_run`.
+- **What the pager says.** `Consent::name` is the program for a shared approval, so `A` on a
+  reStructuredText card says `pandoc approved`. It said `reStructuredText approved` otherwise,
+  and a LaTeX file then shown without a question would surprise the reader.
+- **`--approve-tools latex` approves nothing.** The spec puts an approval for each format out of
+  scope. ADR-0049 says it under Consequences.
+- **30 s.** The spec gives no time. On this machine, with two busy cores, pandoc 3.14 took up to
+  8.1 s for a sample (`latex/xelatex-guide-book.tex`, and about 7.5 s for each `.rst`). The
+  default of 10 s is too near that.
+- **The fake `pandoc`** (`FAKE_PANDOC` in `tests/it/view_pager.rs`) takes a preset's command alone,
+  and wants `--embed-resources` for `ipynb` and for no other format. It writes HTML with a
+  picture named after the format (`rst.svg`). So a test that sees the picture checks three
+  things: the command, the format that the preset named for that extension, and that clv drew a
+  picture from beside the tool's input (task 1).
+- **The samples.** `clview-samples/samples.toml` has 24 entries for `pandoc/`, without a license:
+  that folder's README gives none, and none is invented here. `pandoc/README.md` says what the
+  presets' command did with each. Not committed there.
+- **The tests, each seen failing.** With each pandoc preset approved by its own name (the rule
+  in `presets()` off), these fail: `approve_tool_pandoc_once_shows_each_of_its_formats_by_its_own_command`,
+  `approve_tool_a_pandoc_file_as_a_picture_is_said_once`,
+  `approve_tool_help_and_the_template_say_the_presets`, the pager's
+  `approve_tool_a_on_one_pandoc_format_approves_pandoc_for_all`, and the unit test
+  `the_presets_of_one_program_are_allowed_by_its_name`. With `REFUSED` and `MISSING` kept by the
+  approval's name, and a consent for each refused preset, `approve_tool_a_pandoc_file_as_a_picture_is_said_once`
+  fails. With the notebook's preset without `--embed-resources` and LaTeX's with `--from rst`, the
+  first, the third and the fourth of the list fail.
+  `approve_tool_a_table_takes_one_pandoc_presets_place_and_the_rest_still_ask` passes under each
+  of these. Without the eight presets it fails, as every test of the list does, with
+  `convert_help_tables_the_external_tools_in_80_columns`.
+- **A wider table in `--help`.** `reStructuredText` is 16 characters, the widest format's name.
+  The table narrows its widest column to keep room for the last one, so a program's name of more
+  than 14 characters is now cut in `--help` (`…such-converter`). One test named such a program
+  and changed its name. `pandoc`, `plantuml` and `/bin/cat` are not cut.
+- **The real programs.** The built clv showed the first two pages of the 21 samples that pandoc
+  writes, with pandoc 3.14, through `--protocol kitty`. The three others fail with pandoc's
+  message, as the manual says: `pandoc failed (exit status 99): File '…' not found in resource
+  path`. Under load, a `.rst` sample took 10.5 s from start to pages, and the Chinese book 13.5 s.
+- **A test that failed once.** `convert_run_capped_names_a_program_it_cant_run_printable`, which
+  this spec does not touch, failed once in a run under load, and passed three times after.
+- **The manual's example.** The `[tool.reStructuredText]` table left the examples. A
+  `[tool.LaTeX]` table without `--sandbox` is the manual's example of a table that takes one
+  preset's place.
+
+## Task 4: the examples
+
+- Not started. No LilyPond, Tectonic or latexmk is installed on this machine. Their release
+  archives were downloaded to `target/spec-0024-tools/` (`lilypond-dl/`, `tectonic-dl/`), and
+  the harness refused to unpack and run them: the owner approved pandoc and d2 for this spec,
+  and no other program. The task's tables must be tried with the programs, so the task waits for
+  the owner's word.

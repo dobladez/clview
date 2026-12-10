@@ -6831,11 +6831,34 @@ pub(crate) fn fake_dot(test: &str) -> &'static str {
         std::fs::write(&program, fake_dot_script()).unwrap();
         std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
     }
-    let d2 = dir.join("d2");
-    std::fs::write(&d2, fake_d2_script()).unwrap();
-    std::fs::set_permissions(&d2, std::fs::Permissions::from_mode(0o755)).unwrap();
+    for (name, script) in [("d2", fake_d2_script()), ("pandoc", FAKE_PANDOC.to_owned())] {
+        let program = dir.join(name);
+        std::fs::write(&program, script).unwrap();
+        std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
     Box::leak(format!("{}:/bin:/usr/bin", dir.display()).into_boxed_str())
 }
+
+/// The fake `pandoc`'s script ([`fake_dot`]). It takes the command of clv's presets alone, `pandoc
+/// --sandbox --standalone --from <format> --to html <a file>`, with `--embed-resources` before
+/// `--from` for a notebook and for no other format, and fails on any other command, saying which.
+/// It writes an HTML document that names the format, with a picture by path, `<format>.svg`: so
+/// what clv shows says which format the preset named, and whether clv drew a picture from beside
+/// the file.
+#[cfg(feature = "convert")]
+const FAKE_PANDOC: &str = r#"#!/bin/sh
+wrong() { echo "fake pandoc: not a preset's command: $*" >&2; exit 2; }
+all="$*"
+[ "$1" = --sandbox ] && [ "$2" = --standalone ] || wrong "$all"
+shift 2
+embeds=no
+if [ "$1" = --embed-resources ]; then embeds=yes; shift; fi
+[ "$#" = 5 ] && [ "$1" = --from ] && [ "$3" = --to ] && [ "$4" = html ] && [ -f "$5" ] || wrong "$all"
+wanted=no
+[ "$2" = ipynb ] && wanted=yes
+[ "$embeds" = "$wanted" ] || wrong "$all"
+printf '<!DOCTYPE html><html><body><p>%s</p><p><img src="%s.svg" alt=""></p></body></html>\n' "$2" "$2"
+"#;
 
 /// The fake `d2`'s script ([`fake_dot`]). It takes the command of clv's preset alone, `d2
 /// --bundle=false --target= <a file named .d2> -`, and fails on any other, saying which. It writes
@@ -6984,6 +7007,47 @@ fn approve_tool_a_d2_file_asks_and_a_shows_its_diagram() {
     view.press("q");
     assert!(view.finish().success());
     assert_eq!(autosaved(&auto), Some(vec![r#"approve-tools = ["d2"]"#.to_owned()]));
+}
+
+/// `A` on the card of one of pandoc's formats approves pandoc for all of them. A reStructuredText
+/// file asks, by its format's name and the program's; `A` shows it, with the picture beside it,
+/// and says that pandoc is approved. The autosave file keeps `pandoc`, and a LaTeX file then
+/// shows at once, with its own picture.
+#[cfg(all(feature = "convert", feature = "svg", feature = "word"))]
+#[test]
+fn approve_tool_a_on_one_pandoc_format_approves_pandoc_for_all() {
+    if !pty_works() {
+        return;
+    }
+    let terminal = Terminal { path: Some(fake_dot("allow-pandoc")), ..KITTY };
+    let (config, auto) = autosave_config("approve-tool-pandoc", "", "");
+    let rst = crate::view::tmp("approve-tool-pandoc", "a.rst");
+    let tex = rst.with_file_name("b.tex");
+    std::fs::write(&rst, "A title\n=======\n\nWords.\n").unwrap();
+    std::fs::write(&tex, "\\documentclass{article}\n\\begin{document}\nWords.\n\\end{document}\n").unwrap();
+    // The fake writes a picture by path, named after the format it was given.
+    std::fs::write(rst.with_file_name("rst.svg"), filled("red")).unwrap();
+    std::fs::write(rst.with_file_name("latex.svg"), filled("blue")).unwrap();
+    // Whether the `count`th page sent has a picture of `colour` on it.
+    let has = |view: &Session, count: usize, colour: [u8; 3]| {
+        view.wait_until("the page", |t| pages_sent(t).len() >= count);
+        pages_sent(&view.text()).last().is_some_and(|page| page.pixels().filter(|pixel| pixel.0 == colour).count() > 100)
+    };
+    let command = format!("exec '{BIN}' '{}' --pager --config '{config}'", rst.display());
+    let mut view = Session::start_command(terminal, &command, 80, 40);
+    assert_eq!(last_corner(&view, 1), NOTICE, "the card that asks");
+    view.wait_until("what A does", |t| t.contains("Press \"A\" to allow clv to use \"pandoc\""));
+    view.press("A");
+    view.wait_until("allowed", |t| t.contains("pandoc approved"));
+    assert!(has(&view, 2, [255, 0, 0]), "the document, with the picture beside it");
+    view.press("q");
+    assert!(view.finish().success());
+    assert_eq!(autosaved(&auto), Some(vec![r#"approve-tools = ["pandoc"]"#.to_owned()]));
+    let command = format!("exec '{BIN}' '{}' --pager --config '{config}'", tex.display());
+    let mut view = Session::start_command(terminal, &command, 80, 40);
+    assert!(has(&view, 1, [0, 0, 255]), "another of pandoc's formats, at once");
+    view.press("q");
+    assert!(view.finish().success());
 }
 
 /// The blue-gray of a notice card's band ([`approve_tool_the_page_that_asks_is_a_notice_card`]).
