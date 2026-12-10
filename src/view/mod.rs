@@ -1861,7 +1861,7 @@ fn file_args<'o, 'a>(options: &'o Parsed<'a>) -> Result<&'o [&'a str], String> {
     }
 }
 
-/// Opens files for the viewer: with the first of `backends` that opens each, with `options`, each
+/// Opens files for the viewer: with the one of `backends` whose claim on each is the strongest, with `options`, each
 /// laid out for the room it is shown in: a file alone for `room`, the window's, a list's files for
 /// `preview`, a fixed portrait page ([`PREVIEW`]).
 pub(super) struct Opener<'o, 'a> {
@@ -2166,7 +2166,7 @@ impl<'o, 'a> Opener<'o, 'a> {
 
     /// What a link leads to, the file or the directory at `path`, real and checked
     /// ([`link::local`]), as a list's tile would be: a directory as a folder to list, a file with the
-    /// first backend that opens it, to its pages or, for a file that holds files, to a container;
+    /// backend whose claim on it is the strongest, to its pages or, for a file that holds files, to a container;
     /// one whose backend defers opening it, when it is gone into, on the openers' threads, as a
     /// tile's file is. Or why it can't be shown.
     fn link(&self, local: &link::Local) -> Result<Item, String> {

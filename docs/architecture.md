@@ -15,9 +15,9 @@ the cell size.
 
 A file, named on the command line, found in a directory or read from an archive, goes three steps:
 
-1. **A backend opens it.** `source::BACKENDS` lists this build's, and the first that says it opens
-   the file, from its first bytes, gives a `Source` of pages or, for an archive, a `Container` of
-   files.
+1. **A backend opens it.** `source::BACKENDS` lists this build's. The backend whose claim on the
+   file is the strongest ([Backends](#backends)) gives a `Source` of pages or, for an archive, a
+   `Container` of files.
 2. **The viewer asks for pages.** The pager or the printer asks the source for a page at a scale, and
    gets a `Frame` of pixels back. It knows what it shows only through the traits in `src/source.rs`.
 3. **The pages reach the terminal**, as PNGs in the stream or raw pixels in a temporary file,

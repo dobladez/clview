@@ -181,11 +181,20 @@ None blocks it. The inventory of every backend's claim is in the implementation 
 ## Done
 
 - [ ] The quality gates in [`CONTRIBUTING.md`](../../CONTRIBUTING.md#quality-gates) pass.
-- [ ] Tests added, each seen failing without the change: name them.
-- [ ] Every file in the samples goes where it went before, or the ADR lists why not.
+  On the machine it was implemented on, `fmt` and clippy pass, and 5 tests fail with and without
+  the change (the notes name them). Run the tests on a machine where `main` passes.
+- [x] Tests added, each seen failing without the change: name them.
+  `the_strongest_claim_on_a_file_wins_wherever_its_backend_is_asked` and
+  `a_file_goes_to_the_backend_whose_claim_says_the_most` (`src/source.rs`);
+  `approve_tool_a_preset_takes_text_that_starts_as_a_picture_does` (`tests/it/convert.rs`); the
+  late header in `a_file_compressed_alone_is_shown_as_what_it_unpacks_to` (`tests/it/tar.rs`);
+  and the four `which_…` tests (`tests/it/view.rs`).
+- [x] Every file in the samples goes where it went before, or the ADR lists why not.
+  All 34 files of the samples and the 29 under `tests/` do
+  ([ADR-0050](../adr/0050-the-strongest-claim-on-a-file-wins-by-what-it-rests-on.md)'s Evidence).
 - [ ] Manual: in kitty, `clv --which` on a Word `.dot`, a Graphviz `.dot`, a docx, a zip and a
   `.pdf.gz` says what this spec says.
-- [ ] The docs say what shipped ([When a spec is Done](README.md#when-a-spec-is-done)).
+- [x] The docs say what shipped ([When a spec is Done](README.md#when-a-spec-is-done)).
 
 ## Changelog
 

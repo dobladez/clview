@@ -622,7 +622,8 @@ fn on_white(rgba: &[u8]) -> Vec<u8> {
         .collect()
 }
 
-/// The picture at `path` opened, by the first backend whose files may be pictures. Only a regular
+/// The picture at `path` opened, by the backend whose claim on it is the strongest among those
+/// whose files may be pictures. Only a regular
 /// file: a pipe or a device would never end, and a directory is no picture.
 fn opened(path: &str, programs: bool) -> Result<Box<dyn Source>, String> {
     if !std::fs::metadata(path).map_err(|e| e.to_string())?.is_file() {
@@ -631,8 +632,8 @@ fn opened(path: &str, programs: bool) -> Result<Box<dyn Source>, String> {
     drawn_by(Input::open(path)?, programs)
 }
 
-/// The picture `input` opened, by the first backend whose files may be pictures; one that runs a
-/// program only where `programs`.
+/// The picture `input` opened, by the backend whose claim on it is the strongest among those whose
+/// files may be pictures; one that runs a program only where `programs`.
 fn drawn_by(input: Input, programs: bool) -> Result<Box<dyn Source>, String> {
     let may = |backend: &&dyn Backend| backend.draws_pictures() && (programs || !backend.runs_programs());
     let backends: Vec<&dyn Backend> = BACKENDS.iter().copied().filter(may).collect();
