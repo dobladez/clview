@@ -302,3 +302,7 @@ archives, and clv built from `d1b882b`. `P` stands for
   holds for a plain diagram alone. The pandoc presets take 30 s, since pandoc took 8 s for a
   sample. `A` on a pandoc format's card says `pandoc approved`. The presets were built before
   `main` had Spec-0023. The examples' task waits: its programs are not on the machine.
+- 2026-12-10 — Rebased onto `main`, which has Spec-0023: a preset now claims a file by its name.
+  `main` held another `Ready` version of this spec (`2ebe916`), with one `Pandoc` preset, a
+  Weavon preset, a rule between two presets and a preset's hint. This version took its place.
+  The owner has still to say whether those three come back.

@@ -11,9 +11,9 @@ surprises, and what a later reader would want.
 - `main` does not have Spec-0023 yet. The task for pictures doesn't touch a claim, so it
   starts here. The spec's Approach says to merge `main` once it has Spec-0023. The presets'
   tasks did not wait for that: on 2026-12-10 the branch `spec-0023` held its inventory alone,
-  and no code. So the presets are built on `main`'s rule, where a preset yields a file that a
-  backend is sure of. Whichever branch merges second changes `Converter::converts` and its
-  tests for the other.
+  and no code. So the presets were built on the rule of Spec-0022, where a preset gave way to a
+  backend that knew the file by its first bytes. Spec-0023 reached `main` later that day, and the
+  branch was rebased onto it ([The rebase onto `main`](#the-rebase-onto-main)).
 - The spec's review (`spec-update`) ran in this session, just before. It wrote the Tasks and Done
   items, with the owner's answers, so step 3 of the recipe wrote none.
 - The programs are not installed on this machine (Linux). pandoc 3.14 and d2 v0.11.0 ran from
@@ -160,6 +160,39 @@ surprises, and what a later reader would want.
 - **The manual's example.** The `[tool.reStructuredText]` table left the examples. A
   `[tool.LaTeX]` table without `--sandbox` is the manual's example of a table that takes one
   preset's place.
+
+## The rebase onto `main`
+
+- On 2026-12-10 the owner asked for a rebase onto `main`, which by then had Spec-0023
+  (`5e8613a`). The six commits moved. The code conflicted in two lists of imports alone
+  (`convert.rs`, `org.rs`). The backlog, the Index and one row of the manual conflicted too, and
+  each kept both sides' words.
+- **The presets needed no change.** Spec-0023 took the old rule out of `Converter::converts`
+  and gave `Converters` a claim: a preset claims by its name (`Basis::Name`), and a table of the
+  reader's claims by the config. The new presets list extensions, so they claim as Graphviz does.
+- **Another `Ready` version of this spec was on `main`** (`2ebe916`, written on 2026-12-10 in
+  another session, and not on this machine when the review here began). It had one `Pandoc`
+  preset without `--from`, a Weavon preset, a rule between two presets that claim one file, a
+  preset's hint on the "not installed" card and in `--help`, and D2 without local files. The
+  review here started from the Draft, and its version took that one's place in the rebase. The
+  owner knows of both, and had not said by then whether the Weavon preset, the rule and the hint
+  come back.
+- **The builds, again.** At `opt-level = 0`, clv's own code fails tests that have nothing to do
+  with this spec: `svg`'s `nesting_too_deep_is_refused_before_parsing` overflows its thread's
+  stack, and 17 integration tests pass their waits or their workers' CPU time. So the tests ran
+  at the manifest's `opt-level = 1`, without debug info, and clippy alone on the unoptimized
+  profile.
+- **`/tmp`.** A full run of `tests/it/` filled the 2 GB quota of `/tmp` on this machine, as
+  Spec-0023's notes say. The runs after that set `TMPDIR` to a directory under `target/`.
+- **Tests that fail here without this spec.** Spec-0023's notes list them, each seen failing on
+  `main`'s code on this machine: the unit test
+  `links_of_a_word_document_are_its_hyperlinks_and_cross_references` (the machine's fonts), and
+  the workers' caps in `deckcraft::past_the_workers_heap_or_its_cpu_time_a_presentation_or_a_slide_fails`,
+  `deckcraft::a_slide_past_the_workers_caps_costs_the_search_that_slide` and
+  `mermaid::the_costliest_diagrams_merman_accepts_are_drawn_under_the_caps`.
+- **A test that fails now and then.** `convert_run_capped_names_a_program_it_cant_run_printable`
+  (Spec-0022's) failed 1 time in 60 here, run alone: `clv --run-capped` ended with a failure and
+  an empty stderr. The cause was not looked for. The backlog has it.
 
 ## Task 4: the examples
 

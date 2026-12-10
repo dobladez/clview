@@ -179,6 +179,15 @@ checks that the message is not said again past that length. A redraw that is sti
 when the length is taken puts the same message past it. The test could wait for the screen to
 settle before it takes the length.
 
+### A test of `--run-capped` that fails now and then
+
+`convert_run_capped_names_a_program_it_cant_run_printable` (`tests/it/convert.rs`) failed 1 time
+in 60 on a machine with 2 cores, run alone (2026-12-10, for
+[Spec-0024](specs/0024-ship-more-external-tools-pandoc-and-d2.md)). `clv --run-capped`, given a
+program that does not exist, ended with a failure, and its stderr was empty: the test expects the
+program's name there. Nobody has looked for the cause. Either the supervisor can end before it
+writes the message, or the message can be lost.
+
 ### The fonts a drawing embeds
 
 A drawing can carry its fonts in its stylesheet: an `@font-face` rule whose `src` is a `data:`
