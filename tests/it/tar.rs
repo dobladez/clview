@@ -128,6 +128,11 @@ fn a_file_compressed_alone_is_shown_as_what_it_unpacks_to() {
     assert_eq!(shown(&picture, &[]).0, [(300, 200)]);
     let letter = write(tmp("tar-alone", "letter.pdf.xz"), &xz(&crate::fixtures::letter("Packed", 2)));
     assert_eq!(shown(&letter, &[]).0.len(), 2, "both pages");
+    // What it unpacks to goes to a backend as any file does: by a mark too, a PDF's header past
+    // its first bytes.
+    let late = [&b"bytes before the header\n"[..], &crate::fixtures::letter("Late", 1)].concat();
+    let late = write(tmp("tar-alone", "late.pdf.gz"), &gzip(&late));
+    assert_eq!(shown(&late, &[]).0.len(), 1, "a header past the start");
     let notes = write(tmp("tar-alone", "notes.txt.bz2"), &bzip2(b"plain text\n"));
     let out = view(&notes, &["--protocol", "kitty"]);
     assert_eq!(text(&out.stderr), format!("clv: {}: it unpacks to a file that clv doesn't show\n", notes.display()));

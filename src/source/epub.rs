@@ -29,8 +29,9 @@ use super::markup::{Piece, SKIPPED, StartTag, past_end_tag};
 use super::worker::{self, Died, FAILED, Link as Worked, Session, WALL, Worker};
 use super::zipped::Zipped;
 use super::{
-    Again, Anchor, Ask, Auto, BACKENDS, Backend, Bounded, Bounds, Deferred, Effect, Format, Frame, HEAD, Input, Job, Keys, Landmark, Links, MAX_NAME,
-    Named, Near, Numbers, Opened, Pool, Render, Reopenable, Request, Room, Setting, Source, Start, Target, Texts, Told, Value, Values, opener,
+    Again, Anchor, Ask, Auto, BACKENDS, Backend, Basis, Bounded, Bounds, Claim, Deferred, Effect, Format, Frame, HEAD, Input, Job, Keys, Landmark,
+    Links, MAX_NAME, Named, Near, Numbers, Opened, Pool, Render, Reopenable, Request, Room, Setting, Source, Start, Target, Texts, Told, Value,
+    Values, opener,
 };
 use crate::args::{OptionSpec, OwnedOptions, Parsed, Settable, Shape};
 
@@ -197,8 +198,8 @@ impl Backend for Epub {
         &[THEME, WIDTH, FONT, MARGIN, FENCES]
     }
 
-    fn opens(&self, path: &str, head: &[u8]) -> bool {
-        opens(path, head)
+    fn claim(&self, path: &str, head: &[u8]) -> Option<Claim> {
+        claim(path, head)
     }
 
     /// It reads the package in a worker and lays the whole book out to open it: a list's tile opens
@@ -224,19 +225,25 @@ impl Backend for Epub {
     }
 }
 
-/// Whether the file at `path`, which starts with `head`, is a book: a zip whose first file is
-/// `mimetype`, stored as it is, saying it is an epub, whatever its name; or a zip named `.epub`
-/// whose first bytes don't say what it is (a `mimetype` that isn't first, or is compressed, as some
-/// tools write it).
+/// Whether the file at `path`, which starts with `head`, is a book ([`claim`]).
+#[cfg(test)]
 fn opens(path: &str, head: &[u8]) -> bool {
+    claim(path, head).is_some()
+}
+
+/// The claim on the file at `path`, which starts with `head`, if it is a book: by its content, a
+/// zip whose first file is `mimetype`, stored as it is, saying it is an epub, whatever its name; by
+/// its container and its name, a zip named `.epub` whose first bytes don't say what it is (a
+/// `mimetype` that isn't first, or is compressed, as some tools write it).
+fn claim(path: &str, head: &[u8]) -> Option<Claim> {
     if !head.starts_with(ZIP) {
-        return false;
+        return None;
     }
     // The first file's compression, in its local header: 0 is stored.
     let stored = head.get(8..10) == Some(&[0, 0]);
     match mimetype(head).filter(|_| stored) {
-        Some(says) => says.trim_ascii() == MIMETYPE,
-        None => FORMAT.named(path),
+        Some(says) => (says.trim_ascii() == MIMETYPE).then_some(Claim::by(Basis::Content, FORMAT.name, "a zip whose mimetype says epub")),
+        None => FORMAT.extension_of(path).map(|named| Claim::by(Basis::ContainerAndName, FORMAT.name, "a zip").named(named)),
     }
 }
 

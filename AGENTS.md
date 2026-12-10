@@ -11,8 +11,8 @@ doc, and every commit message, to `CONTRIBUTING.md`'s "Writing" rules.
   from `main.rs`, which alone names `source::BACKENDS`; `the_viewer_names_no_backend` checks it
   (`CONTRIBUTING.md`'s rule "The core never depends on an extension"; `docs/architecture.md`'s "Layers" has the three layers and what each may depend on).
 - `src/source/<backend>.rs`: one backend each, behind a cargo feature, listed in
-  `source::BACKENDS`. A backend says whether it opens a file (from its first bytes) and which
-  options it takes; the first that opens a file opens it. Options that belong to one kind of file
+  `source::BACKENDS`. A backend makes a claim on a file (from its first bytes and its name), and
+  says which options it takes; the strongest claim on a file wins. Options that belong to one kind of file
   (a PDF's `--password`) are the backend's, never the viewer's. `docs/architecture.md` has their
   table: the order they are asked in and why, how each tells its files, and what each keeps.
 - `src/source/`'s other files serve them: `dir.rs` (a directory as a `Container`), `joined.rs`,

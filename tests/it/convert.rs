@@ -762,9 +762,9 @@ fn approve_tool_a_tile_that_asks_is_a_notice_card() {
     assert!(dark * 100 > all, "the sign and the words: {dark} of {all}");
 }
 
-/// A preset yields a file that another backend is sure of by its name and its bytes: a compound
+/// A preset claims a file by its name alone, which a container and a name outrank: a compound
 /// file named `t.dot`, a Word 97-2003 template, stays Word's with Graphviz approved, and fails as
-/// Word fails on it. A reader's own `[tool.Graphviz]` takes it all the same.
+/// Word fails on it. A reader's own `[tool.Graphviz]` takes it all the same, by the config.
 #[cfg(feature = "word")]
 #[test]
 fn approve_tool_a_preset_yields_a_compound_file_to_word() {
@@ -779,6 +779,25 @@ fn approve_tool_a_preset_yields_a_compound_file_to_word() {
     let blue = written("allow-dot-word", "blue.out", drawing("blue"));
     let own = home("allow-dot-own", &format!("[tool.Graphviz]\nextensions = [\"dot\"]\nrun = [\"cat\", \"{}\"]\n", blue.display()));
     assert_eq!(colours(&with_dot(&own, &template, &[])), [BLUE], "the reader's own table takes it");
+}
+
+/// A preset claims a file by its name, and a picture's signature in letters at the start of text is
+/// only a mark: a Typst file that starts with "BM", as a bitmap does, is Typst's, which says that
+/// its program is missing. A bitmap named `.typ` is still a picture: its signature, in a file with
+/// a NUL, is its content.
+#[cfg(feature = "image")]
+#[test]
+fn approve_tool_a_preset_takes_text_that_starts_as_a_picture_does() {
+    let home = home("allow-letters", "");
+    let env = [("XDG_CONFIG_HOME", home.to_str().unwrap()), ("PATH", "/nowhere")];
+    let notes = written("allow-letters", "notes.typ", "BMW builds cars.\n");
+    let line = "notes.typ: \"typst\" is not installed. clv shows Typst files by running \"typst\", and can't find it on your PATH.";
+    let said = refused(&view_with(&notes, &["--protocol", "kitty"], &env));
+    assert!(said.contains(line), "{said}");
+    let mut bitmap = std::io::Cursor::new(Vec::new());
+    image::RgbaImage::from_pixel(3, 2, image::Rgba([0, 0, 255, 255])).write_to(&mut bitmap, image::ImageFormat::Bmp).unwrap();
+    let photo = written("allow-letters", "photo.typ", bitmap.into_inner());
+    assert_eq!(colours(&view_with(&photo, &["--protocol", "kitty"], &env)), [BLUE]);
 }
 
 /// `--help` says of each preset whether its program is found and whether it is approved; and the

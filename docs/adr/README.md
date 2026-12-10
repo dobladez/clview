@@ -50,7 +50,7 @@ Use [`template.md`](template.md) as the starting point.
 | 0036 | [Keys are bound to named commands](0036-keys-are-bound-to-named-commands.md) | Accepted |
 | 0037 | [What is beside a held file is read from its holder, a picture measured from its first 64 KiB](0037-what-is-beside-a-held-file-is-read-from-its-holder.md) | Accepted |
 | 0038 | [An epub is one document through the backend that opens HTML, its package read by rbook in a worker process capped at 2 s and 256 MiB](0038-an-epub-as-one-document-its-package-read-by-rbook-in-a-worker.md) | Accepted; the Contents page last and a key to the contents, updated 2026-11-16 |
-| 0039 | [A backend sure of a file wins over one that finds a mark in it](0039-a-backend-sure-of-a-file-wins-over-one-that-finds-a-mark-in-it.md) | Accepted |
+| 0039 | [A backend sure of a file wins over one that finds a mark in it](0039-a-backend-sure-of-a-file-wins-over-one-that-finds-a-mark-in-it.md) | Superseded by ADR-0050 |
 | 0040 | [Org-mode documents parsed by orgize, in a worker process, into the backend that opens HTML](0040-org-mode-through-orgize-in-a-worker-process.md) | Accepted |
 | 0041 | [A book's tile is its first page alone, and the book is opened whole when gone into](0041-a-books-tile-is-its-first-page-alone.md) | Accepted |
 | 0042 | [A PDF's tile is the file itself, its pages measured by hayro-syntax](0042-a-pdfs-tile-is-the-file-itself-measured-by-hayro.md) | Accepted |
@@ -61,6 +61,7 @@ Use [`template.md`](template.md) as the starting point.
 | 0047 | [Presentations drawn by deckcraft in a worker process, capped at 2 GiB and 5 s a request](0047-presentations-drawn-by-deckcraft-in-a-worker-process.md) | Accepted; the steps of animations and their cap, updated 2026-12-04 |
 | 0048 | [Page keys go on into a list's next file, past a stop and a pause](0048-page-keys-go-on-into-the-next-file-past-a-stop.md) | Accepted |
 | 0049 | [External tools run the reader's programs, and the presets ask first](0049-converters-run-the-readers-programs-and-presets-ask-first.md) | Accepted |
+| 0050 | [The strongest claim on a file wins, by what it rests on](0050-the-strongest-claim-on-a-file-wins-by-what-it-rests-on.md) | Accepted |
 
 ## When to write one
 

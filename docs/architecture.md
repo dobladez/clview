@@ -395,36 +395,50 @@ on every page as on the page with the longest label, so the right side of the st
 
 ## Backends
 
-A `Backend` opens sources. `source::BACKENDS` lists this build's, and a file goes to the one that
-opens it, going by the file's first 1024 bytes (`source::opener`). A backend is sure of a file
-(`Backend::opens`) by a signature where its format puts it, by what a file of its kind holds, or by
-its name and that it is text; or it opens it only loosely (`Backend::opens_loosely`), by a mark that
-another format's bytes may hold too: a PDF's header past its first byte, which a zip's first file,
-stored, or a drawing's text holds as well. The first backend sure of a file opens it; only when none
-is, the first that opens it loosely, one whose formats go by the file's name before the rest
-([ADR-0039](adr/0039-a-backend-sure-of-a-file-wins-over-one-that-finds-a-mark-in-it.md)). The
-spreadsheet, epub, Org and Mermaid backends ask the same of the others for the PDF, HTML or SVG they
-make, and the external tools' backend for whatever its program writes. Those bytes are read once and
-handed on with the rest of the file (`Input`), so a pipe opens as well as a file. A backend opens a
-file to pages (`Opened::Pages`) or, for an archive, to the files it holds (`Opened::Files`, a
-`Container`).
+A `Backend` opens sources. `source::BACKENDS` lists this build's. Each makes a claim on a file
+(`Backend::claim`), going by the file's first 1024 bytes and its name: a `Claim` names the format
+that the backend would open the file as, and what the claim rests on, its `Basis`. A file goes to
+the backend whose claim is the strongest (`source::opener`,
+[ADR-0050](adr/0050-the-strongest-claim-on-a-file-wins-by-what-it-rests-on.md)). The rungs, from
+the strongest:
 
-All are on by default, and asked in this order, which settles only claims as sure:
+| `Basis` | What the claim rests on |
+|---|---|
+| `Config` | A table of the reader's config names the format |
+| `Content` | Bytes or a structure that only this format has: a signature where the format puts it, what a zip of its kind holds, a root element, a tar header |
+| `ContainerAndName` | The signature of a container that many formats share (a zip, a compound file, gzip), and a name of the format |
+| `Container` | Such a signature alone: a zip, a compression |
+| `Name` | An extension, or a line of the text that names the format (an Emacs mode line), with or without what else the text says: that it is text, a diagram's first word |
+| `Mark` | Bytes that other formats' files can hold too: a PDF's header past its first byte, and a picture's signature in letters at the start of a file with no NUL in its first 1024 bytes, which may be text |
+
+`source::claims` gives each claim on a file, and `source::chosen` picks among them. The order of
+`BACKENDS` settles only two claims on one rung, where the first asked wins. Of two marks, the
+backend whose formats go by the file's name comes first. So a backend claims whatever it would
+open and says truly how it knows, and no backend asks another about a file.
+
+The spreadsheet, epub, Org and Mermaid backends go through `opener` too, among the other backends,
+for the PDF, HTML or SVG that they make. So do the tar backend, for what a file compressed alone
+unpacks to, and the external tools' backend, for whatever its program writes. A file's first bytes
+are read once and handed on with the rest of the file (`Input`), so a pipe opens as well as a
+file. A backend opens a file to pages (`Opened::Pages`) or, for an archive, to the files it holds
+(`Opened::Files`, a `Container`).
+
+All are on by default, and asked in this order, which settles only claims on one rung:
 
 | Asked | File | Feature | How it tells its files | Why asked there |
 |---|---|---|---|---|
-| 1 | `convert.rs` | `convert` | A converter's extensions, in any case, an extension of several parts (`1.gz`) too, and one of its `starts-with` where it has them: from the reader's config, and the presets, their programs found or not | First, so the reader's converter wins over a backend for the same extension |
-| 2 | `svg.rs` (`svg/html.rs`: its HTML labels, with `svg-html`) | `svg` (`svg-html`) | XML whose root element is `<svg>`, after whatever may come first (a declaration, comments, a doctype), and svgz, gzipped, by what it unpacks to; a file whose first 1024 bytes end before its root element, by its name | Before tar, which would take an svgz, gzipped, as the file it unpacks to |
+| 1 | `convert.rs` | `convert` | A converter's extensions, in any case, an extension of several parts (`1.gz`) too, and one of its `starts-with` where it has them: from the reader's config, by the config; and the presets, their programs found or not, by the name | First: a fenced block goes to the first backend that lists its language, so a reader's tool for a language draws its blocks; and a preset wins a tie on the name rung, against an Org mode line |
+| 2 | `svg.rs` (`svg/html.rs`: its HTML labels, with `svg-html`) | `svg` (`svg-html`) | XML whose root element is `<svg>`, after whatever may come first (a declaration, comments, a doctype), and svgz, gzipped, by what it unpacks to; a file whose first 1024 bytes end before its root element, by its name, and gzipped, by its container and its name | Anywhere: a root element is content, which wins over tar's claim on a compression |
 | 3 | `mermaid.rs` | `mermaid`, which brings `svg` | Its name alone: `.mermaid` and text; `.mmd` and text whose first line past a BOM, blank lines, `%%` comments and front matter, within the first 1024 bytes, starts with a kind of diagram merman draws (the first word of each label in `merman::diagram_header_facts()`, in its case, followed by a space, a `-` or the line's end), or is an `%%{init` directive, since MultiMarkdown is `.mmd` too | |
-| 4 | `tar.rs` | `tar` | A POSIX or GNU header first (`ustar`, its checksum right); gzip, bzip2 and xz by their signature: a compressed tar as an archive, anything else as the file it unpacks to | After SVG, for an svgz |
-| 5 | `deckcraft.rs` | `slides` | A pptx and its kin, a zip, by a file in `ppt/` among those its first 1024 bytes hold, or by a PowerPoint name, unless the zip's first file is `mimetype` or a file among those its first 1024 bytes hold is in `word/` or `xl/`; a PowerPoint 97-2003 presentation, a compound file, by such a name only; a compound file with a pptx's name, to say that it is protected or not a presentation | Before the Word and spreadsheet backends, which take a zip by a name of theirs, so a pptx named `.docx` is still a presentation; before zip, since a pptx is a zip |
-| 6 | `wordcraft.rs` | `word` | An RTF by its first bytes (`{\rtf`); an odt, a zip, by its first file (`mimetype`, saying OpenDocument text); a docx, a zip, by a file in `word/` among those its first 1024 bytes hold, or by a Word name; a Word 97-2003 document, a compound file, by such a name only; HTML by how it starts (a doctype or an `html` element), or by its name and that it is text; Markdown by its name only, and that it is text | Before zip, since a docx and an odt are zips |
+| 4 | `tar.rs` | `tar` | A POSIX or GNU header first (`ustar`, its checksum right), its content; gzip, bzip2 and xz by their signature, a container's: a compressed tar as an archive, anything else as the file it unpacks to | Before the pictures: a tar starts with its first file's name, which may start as a picture's signature does (`P1/`) |
+| 5 | `deckcraft.rs` | `slides` | A pptx and its kin, a zip, by a file in `ppt/` among those its first 1024 bytes hold, or by a PowerPoint name, unless the zip's first file is `mimetype` or a file among those its first 1024 bytes hold is in `word/` or `xl/`; a PowerPoint 97-2003 presentation, a compound file, by such a name only; a compound file with a pptx's name, to say that it is protected or not a presentation. The file in `ppt/` is content; the rest is a container and a name | Before the Word backend: a zip that holds both `ppt/` and `word/` is a presentation |
+| 6 | `wordcraft.rs` | `word` | An RTF by its first bytes (`{\rtf`); an odt, a zip, by its first file (`mimetype`, saying OpenDocument text); a docx, a zip, by a file in `word/` among those its first 1024 bytes hold, or by a Word name; a Word 97-2003 document, a compound file, by such a name only; HTML by how it starts (a doctype or an `html` element), or by its name and that it is text; Markdown by its name only, and that it is text. What a zip holds is asked before its name, and is content, as an RTF's start and HTML's are; a zip or a compound file with a name is a container and a name | Before Org: see there |
 | 7 | `org.rs` | `org`, which brings `word` | Its name, `.org` or `.org_archive` in any case, and text (no NUL, few controls; UTF-16 by its BOM); or text whose first line, or second after a `#!` line, holds an Emacs mode line naming Org (`-*- org -*-`, `mode: org` among its variables), whatever its name | After the documents' backend, which so names its formats before Org's where the viewer names those that have a setting: a `.md` whose first line says Org is Markdown |
-| 8 | `gridcraft.rs` | `sheet`, which brings `pdf` | An ods, a zip, by its first file (`mimetype`, saying OpenDocument spreadsheet); an Excel workbook, a zip, by a file in `xl/` among those its first 1024 bytes hold, or by an Excel name; an Excel 97-2003 workbook, a compound file, by such a name only; values separated by commas or tabs by their name only, and text | Before zip, since an xlsx is a zip |
-| 9 | `epub.rs` | `epub`, which brings `word` | A zip whose first file is `mimetype`, stored, saying `application/epub+zip`, whatever its name; a zip named `.epub` whose first file isn't a stored `mimetype` | Before zip, since an epub is a zip; after the Word and spreadsheet backends, which take the zips that say they are theirs |
-| 10 | `pdfcraft.rs` | `pdf` | `%PDF-` first; loosely, `%PDF-` further in its first 1024 bytes, where ISO 32000-2 lets readers allow bytes before the header | Anywhere: a header further in loses to any backend sure of the file |
-| 11 | `image.rs` | `image` | Their signatures; TGA, which has none, by its name | |
-| 12 | `zip.rs` | `zip` | Its signature (`PK`), whatever its name | Last, for the zips the presentation, Word, spreadsheet and epub backends don't take |
+| 8 | `gridcraft.rs` | `sheet`, which brings `pdf` | An ods, a zip, by its first file (`mimetype`, saying OpenDocument spreadsheet); an Excel workbook, a zip, by a file in `xl/` among those its first 1024 bytes hold, or by an Excel name; an Excel 97-2003 workbook, a compound file, by such a name only; values separated by commas or tabs by their name only, and text. What a zip holds is asked before its name | |
+| 9 | `epub.rs` | `epub`, which brings `word` | A zip whose first file is `mimetype`, stored, saying `application/epub+zip`, whatever its name; a zip named `.epub` whose first file isn't a stored `mimetype`, by its container and its name | |
+| 10 | `pdfcraft.rs` | `pdf` | `%PDF-` first, its content; as a mark, `%PDF-` further in its first 1024 bytes, where ISO 32000-2 lets readers allow bytes before the header | Before the pictures: of two marks that the name doesn't settle, the PDF's |
+| 11 | `image.rs` | `image` | Their signatures, as the `image` crate tells them: content, but a mark for a signature that starts with a letter, a digit or a sign (`BM`, `P1` to `P7`, `GIF89a`) in a file with no NUL in its first 1024 bytes, since a note may start so; TGA, which has none, by its name | After tar: see there |
+| 12 | `zip.rs` | `zip` | Its signature (`PK`), whatever its name, a container's | Anywhere: a zip that a format's backend claims goes there, by what it holds or by its name |
 
 `source/head.rs` reads what a zip's first files say, for the Word, spreadsheet and epub backends.
 
@@ -473,7 +487,7 @@ file, so the documents' backend draws a block without naming who draws it
 ([ADR-0032](adr/0032-a-fenced-block-is-drawn-by-the-backend-that-lists-its-language.md)). `--help`
 lists the formats last, under what their backend shows, a format's fences after its extensions
 (`listed`), nothing about formats written in the viewer. A backend takes them from
-the tables its `opens` goes by (the image backend's `DECODED`, the extensions a document's or a
+the tables its `claim` goes by (the image backend's `DECODED`, the extensions a document's or a
 workbook's kind is told by, `Codec`'s compressions in tar's), so what `--help` lists and what opens
 can't disagree; `the_extensions_a_backend_lists_are_the_names_it_opens_by` (`source.rs`) checks
 every backend built. A backend also names the libraries it reads and draws its files through
@@ -691,7 +705,7 @@ through its command) and that a key means one setting
   a picture to a 468-point column whatever the page, and to its stand-in's whole pixels, so `fitted`
   gives one the document gives no size to the size it was measured for (`Pictures::shown`), and
   shrinks any other to the column and the page. A page's own are drawn
-  when it first renders, by the first backend that says `draws_pictures` and opens the file, and
+  when it first renders, by the backend that opens the file among those that say `draws_pictures`, and
   replace their stand-ins in the document's `media`, under a lock that pages rendering share
   ([ADR-0013](adr/0013-a-documents-pictures-are-drawn-by-the-backends.md)).
   Where they are read from is `picture::Where`: the directory of a document on disk, or, for one
@@ -1086,9 +1100,9 @@ asks for nothing; a block or a picture (`Open::Whole`) records the key in `MISSI
 `Converter::converts` gives the extension by which an external tool takes a file: the longest of its
 own that the name ends with, after a dot and at least a character, if the file starts with one of
 its `starts-with`. `chosen` picks, of all, the one whose extension is longest, the first of those
-that match as much, so `1.gz` wins over `gz` whichever table is first. A preset yields a file that
-another backend, one whose `runs_programs` is false, `opens` by its name and its bytes, so a Word
-97-2003 template named `.dot` is Word's. A reader's table never yields. A format's `names`, which
+that match as much, so `1.gz` wins over `gz` whichever table is first. The one chosen makes the
+backend's claim (`Converters::claim`): a reader's table by the config, which nothing outranks, and
+a preset by the name, so a Word 97-2003 template named `.dot`, a compound file, is Word's. A format's `names`, which
 the desktop goes by ([`named_as`](#opening-in-another-app-launchrs)), keep the last part of each
 extension alone. Extensions and fences are ASCII alone, since every backend matches names in ASCII's
 case. A command is a list of arguments, each cut into `Piece`s at its placeholders (`pieces`), and
@@ -1303,7 +1317,7 @@ change in the terminal, which changes it by more and the columns with it, does.
 
 Several files, or a container's files and the containers in it, are a list: each an `Item`
 (`mod.rs`), a file's pages or a container. A `source::Container` lists what it holds and opens
-each file as an `Input`, which goes to the first backend that opens it, as a file named on the
+each file as an `Input`, which goes to the backend that opens it, as a file named on the
 command line does; the viewer knows a container only through the trait. A directory is one
 (`source::Directory`, in `source/dir.rs`: in name order, subdirectories' files instead with
 `-r`).
@@ -2500,7 +2514,7 @@ A `File` is checked in the core (`link::local`): its path joined to the director
 document's own real path (`Level::on_disk`, so a document with none follows no such link), made
 real through `source::real`, which refuses what is given or resolves under `/dev` or `/proc`, and
 taken only if `metadata` says a regular file or a directory. `Opener::link` opens it as a list's
-tile is opened: a directory as a `Directory` to list, a file with the first backend that opens it,
+tile is opened: a directory as a `Directory` to list, a file with the backend that opens it,
 deferred to the openers' threads where its backend defers (`Item::Later`). The pager then goes
 into it as `Pager::open` goes into a tile (`Pager::follow_file`), with where the link leads kept
 meanwhile (`Pager::arriving`): once the level shows (`Pager::arrive`), a page is gone to at once,

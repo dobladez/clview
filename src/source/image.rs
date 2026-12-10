@@ -17,7 +17,7 @@ use ::image::metadata::Orientation;
 use ::image::{DynamicImage, ImageDecoder, ImageFormat, ImageReader, Limits, RgbaImage};
 
 use super::threads::Threads;
-use super::{Again, Backend, Frame, Input, Opened, Pixels, Pool, Render, Reopenable, Request, Source, Start, guarded};
+use super::{Again, Backend, Basis, Claim, Frame, Input, Opened, Pixels, Pool, Render, Reopenable, Request, Source, Start, guarded};
 use crate::args::{OptionSpec, Parsed};
 
 /// Images, decoded by the `image` crate.
@@ -49,8 +49,28 @@ impl Backend for Images {
         &[]
     }
 
-    fn opens(&self, path: &str, head: &[u8]) -> bool {
-        format(path, head).is_some()
+    /// By its content, a picture's signature. By a mark, a signature in letters (`BM`, `P1`,
+    /// `GIF89a`) at the start of a file that may be text, which has no NUL in its first bytes: a
+    /// note may start with such letters, and a backend that takes text by its name is then the
+    /// better guess. By its name, a format that has no signature ([`NAMED`]).
+    fn claim(&self, path: &str, head: &[u8]) -> Option<Claim> {
+        let name = match format(path, head)? {
+            Format::Jxl => JPEG_XL,
+            Format::Image(format) => DECODED.iter().find(|(decoded, _)| *decoded == format).map_or("image", |(_, name)| name),
+        };
+        if !signed(head) {
+            let extension = Path::new(path).extension().and_then(|e| e.to_str());
+            let named = NAMED.iter().flat_map(|format| format.extensions_str()).find(|x| extension.is_some_and(|e| e.eq_ignore_ascii_case(x)));
+            return Some(match named {
+                Some(named) => Claim::by(Basis::Name, name, "").named(named),
+                None => Claim::by(Basis::Name, name, ""),
+            });
+        }
+        let lettered = head.first().is_some_and(u8::is_ascii_graphic) && !head.contains(&0);
+        Some(match lettered {
+            true => Claim::by(Basis::Mark, name, "its signature, in letters, in what may be text"),
+            false => Claim::by(Basis::Content, name, "its signature"),
+        })
     }
 
     fn draws_pictures(&self) -> bool {
@@ -123,6 +143,11 @@ fn format(path: &str, head: &[u8]) -> Option<Format> {
     }
     let format = ::image::guess_format(head).ok().or_else(|| ImageFormat::from_path(path).ok().filter(|f| NAMED.contains(f)))?;
     Some(Format::Image(format))
+}
+
+/// Whether `head` starts with a picture's signature: what [`format`] goes by, but for a name.
+fn signed(head: &[u8]) -> bool {
+    is_jxl(head) || ::image::guess_format(head).is_ok()
 }
 
 /// Whether `head` starts a JPEG XL file: a bare codestream, or the ISO BMFF container

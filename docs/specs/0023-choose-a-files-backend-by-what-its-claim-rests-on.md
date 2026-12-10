@@ -85,6 +85,9 @@ went.
   - A file with a preset's extension and an Emacs mode line that names Org goes to the preset's
     tool, since the tools are asked first. Org took it, by the rule that goes away.
   - A gzipped PDF with bytes before its header opens. clv refused it.
+  - HTML named `.mermaid` is HTML: how it starts is content. Mermaid took it by its name.
+  - Text that starts with `BM` and holds `%PDF-` further in goes to the PDF backend, unless its
+    name is a picture's. Both claims are marks, and the PDF backend is asked first.
 
 ## Out of scope
 
@@ -165,7 +168,7 @@ None blocks it. The inventory of every backend's claim is in the implementation 
 - [x] **The inventory** — a table of every backend's claim and its rung, and the ties that the
   order settles today, in this spec's notes. *Files:* the notes.
   *Verify:* the owner read it, and settled the rungs (2026-12-10).
-- [ ] **Claims with a basis** — the contract's `Claim`, `opener` ranking it, each backend's
+- [x] **Claims with a basis** — the contract's `Claim`, `opener` ranking it, each backend's
   `claim` saying its basis, the picture marks, the preset rule removed, a compressed file picked
   by the ranking, and the ADR that replaces ADR-0039. Its docs: architecture's Backends, usage's
   account of how clv picks a backend, CHANGELOG. *Files:* `src/source.rs`, `src/source/*.rs`,

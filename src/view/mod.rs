@@ -3006,8 +3006,8 @@ mod tests {
             fn options(&self) -> &'static [OptionSpec] {
                 self.0.options()
             }
-            fn opens(&self, path: &str, head: &[u8]) -> bool {
-                self.0.opens(path, head)
+            fn claim(&self, path: &str, head: &[u8]) -> Option<crate::source::Claim> {
+                self.0.claim(path, head)
             }
             fn open(&self, input: Input, options: &Parsed<'_>) -> Result<Opened, String> {
                 self.0.open(input, options)
@@ -3221,8 +3221,8 @@ mod tests {
 
     #[test]
     fn help_lists_the_options_each_backend_takes_then_the_formats_they_show_and_through_what() {
-        use crate::source::Format;
         use crate::source::tests::{Fake, PDF};
+        use crate::source::{Claim, Format};
         /// A backend that shows `.0` through the libraries `.1`, in the formats `.2`, and opens
         /// nothing.
         struct Lists(&'static str, &'static [&'static str], &'static [Format]);
@@ -3242,8 +3242,8 @@ mod tests {
             fn options(&self) -> &'static [OptionSpec] {
                 &[]
             }
-            fn opens(&self, _path: &str, _head: &[u8]) -> bool {
-                false
+            fn claim(&self, _path: &str, _head: &[u8]) -> Option<Claim> {
+                None
             }
             fn open(&self, input: Input, _options: &Parsed<'_>) -> Result<Opened, String> {
                 Err(input.path)

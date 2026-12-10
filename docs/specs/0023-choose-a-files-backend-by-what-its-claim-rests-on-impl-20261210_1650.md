@@ -74,3 +74,69 @@ Ties at one rung that the order settles, after the change:
   and an Org mode line (documents first); `.mermaid` and an Org mode line (Mermaid first).
 - Mark: `BM` or `P1` to `P7` at byte 0 and `%PDF-` after it. The backend whose formats go by the
   file's name comes first, else the PDF backend.
+
+## Claims with a basis
+
+- **The contract.** `Backend::opens` and `opens_loosely` are gone. `Backend::claim` returns a
+  `Claim`: its `Basis`, the format's name, what the backend found, and the extension where the
+  claim rests on one. `source::claims` asks every backend, and `source::chosen` picks. `opener`
+  is the two together, so every caller of `opener` is unchanged.
+- **The name preference stays, on the mark rung alone.** Spec-0022's rule "a preset yields to a
+  backend that is sure" is gone: the rungs give the same answer for the Word `.dot`. ADR-0039's
+  rule, that of two marks the one whose backend's format goes by the file's name wins, is kept
+  for marks. Without it, a text file named `.bmp` that holds `%PDF-` further in would go to the
+  PDF backend.
+- **A backend asks about the content before the name.** Within the documents', the
+  spreadsheets' and the presentations' backends, what a zip holds is asked first. The old code
+  asked for either at once, so a docx named `.odt` was read as an odt and failed.
+- **The tar backend picks through `opener`.** For a file compressed alone, it took the first
+  backend that was sure of what the file unpacks to. It now ranks the claims as for any file, so
+  a mark counts there too.
+- **The before and after record.** A temporary test wrote the backend that `opener` picks for
+  each of 402 files, at `d1b882b` and after the change. The ADR's Evidence has the result: 35 of
+  the 339 files written for it moved, and none under `tests/` or in the samples. The test and
+  its files are not kept: the unit test `a_file_goes_to_the_backend_whose_claim_says_the_most`
+  holds one file of each kind.
+- **Tests, each seen failing.** The fix was reverted in the tree, the test run, and the file put
+  back and compared with its copy.
+  - `the_strongest_claim_on_a_file_wins_wherever_its_backend_is_asked` (`src/source.rs`, fake
+    backends, one on each rung, in every order): with `chosen` returning the first claim, it
+    fails with `Some("mark")` where it expects `Some("name")`.
+  - `a_file_goes_to_the_backend_whose_claim_says_the_most` (`src/source.rs`, this build's
+    backends): with the first claim winning, an xlsx named `.docx` is `("Word",
+    ContainerAndName)`, not `("Excel", Content)`. With a picture's letters as content, a `.md`
+    that starts with "BMW" is `("BMP", Content)`, not `("Markdown", Name)`.
+  - `a_backend_sure_of_a_file_wins_over_one_that_finds_a_mark_in_it` (kept from ADR-0039) fails
+    with the first claim winning too.
+  - `approve_tool_a_preset_takes_text_that_starts_as_a_picture_does` (`tests/it/convert.rs`):
+    with a picture's letters as content, `notes.typ` fails as a bitmap, `failed to fill whole
+    buffer`.
+  - `a_file_compressed_alone_is_shown_as_what_it_unpacks_to` (`tests/it/tar.rs`, its new
+    `late.pdf.gz`): with the tar backend taking the first claim that is not a mark, it fails
+    with `it unpacks to a file that clv doesn't show`.
+- **Other feature sets.** `Basis` and `impl Claim` allow dead code where the build lacks one of
+  `convert`, `pdf`, `zip` and `word`: which rungs are claimed on depends on the backends built.
+  Those builds are CI's, nightly, and were not built here.
+- **Five tests fail on this machine without the change.** Each was run on an export of
+  `e6f57fc`, which has the code of `main`, and failed there the same way:
+  - `links_of_a_word_document_are_its_hyperlinks_and_cross_references`
+    (`src/source/wordcraft.rs`): two links that the test expects on one line wrap with the
+    fonts of this machine.
+  - `deckcraft::past_the_workers_heap_or_its_cpu_time_a_presentation_or_a_slide_fails`,
+    `deckcraft::a_slide_past_the_workers_caps_costs_the_search_that_slide`,
+    `mermaid::the_costliest_diagrams_merman_accepts_are_drawn_under_the_caps` and
+    `wordcraft::a_paragraph_over_a_mebibyte_is_left_unread_and_the_rest_searched`
+    (`tests/it/`): the workers pass their CPU time here (`took too long`,
+    `deadline_exceeded`). The machine has 2 cores and 4 GB, and another build ran beside the
+    tests.
+
+  None is this spec's to fix. Every other test passes: 807 of the unit tests, the 13 of
+  `tests/docs.rs`, and 478 of `tests/it/`.
+- **One test failed once under load.**
+  `view_pager::not_installed_a_block_stays_code_and_the_status_line_says_so_once` passed in the
+  first full run and failed in the run before this task's commit, with the load at 4.7 on 2
+  cores. It passed 4 times of 4 alone, right after. It reads the screen's length as soon as the
+  line is said, so a slow redraw can put the line past that length.
+- **The tests' temporary files.** `/tmp` on this machine is a 2 GB tmpfs with a quota for each
+  user, and a run of `tests/it/` filled it: the run stopped with its log cut. The runs here set
+  `TMPDIR` to a directory under `target/`.

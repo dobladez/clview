@@ -29,7 +29,7 @@ use resvg::tiny_skia::{Pixmap, Transform};
 use resvg::usvg::{self, fontdb, roxmltree};
 
 use super::threads::Threads;
-use super::{Again, Backend, Deferred, Format, Frame, HEAD, Input, Opened, Pixels, Pool, Render, Reopenable, Request, Source, guarded};
+use super::{Again, Backend, Basis, Claim, Deferred, Format, Frame, HEAD, Input, Opened, Pixels, Pool, Render, Reopenable, Request, Source, guarded};
 use crate::args::{OptionSpec, Parsed};
 
 #[cfg(feature = "svg-html")]
@@ -43,7 +43,7 @@ pub(super) use html::LABELS;
 pub(super) struct Svg;
 
 /// What it shows: a drawing, and one gzipped, each named so when its first bytes end before its
-/// root element ([`named_svg`]).
+/// root element ([`claim`]): either name goes for either.
 const FORMATS: &[Format] = &[Format::of("SVG", &["svg"]), Format::of("svgz", &["svgz"])];
 
 impl Backend for Svg {
@@ -70,8 +70,8 @@ impl Backend for Svg {
         &[]
     }
 
-    fn opens(&self, path: &str, head: &[u8]) -> bool {
-        is_svg(path, head)
+    fn claim(&self, path: &str, head: &[u8]) -> Option<Claim> {
+        claim(path, head)
     }
 
     fn draws_pictures(&self) -> bool {
@@ -170,29 +170,45 @@ const MAX_SIDE: u64 = 16_384;
 /// The SVG namespace, which the root element must be in.
 const SVG_NS: &str = "http://www.w3.org/2000/svg";
 
-/// Whether the file at `path`, which starts with `head`, is an SVG drawing: XML (or gzipped XML)
-/// whose root element is `svg`, after whatever may come first (a declaration, comments, a
-/// doctype). Other XML is not one. When `head` ends before the root element does (a long
-/// comment first), the name decides: `.svg` or `.svgz`.
+/// Whether the file at `path`, which starts with `head`, is an SVG drawing ([`claim`]).
+#[cfg(test)]
 fn is_svg(path: &str, head: &[u8]) -> bool {
+    claim(path, head).is_some()
+}
+
+/// The claim on the file at `path`, which starts with `head`, if it is an SVG drawing: XML (or
+/// gzipped XML) whose root element is `svg`, after whatever may come first (a declaration,
+/// comments, a doctype), its content. Other XML is not one. When `head` ends before the root
+/// element does (a long comment first), the name decides, `.svg` or `.svgz`: a claim by the name,
+/// or for a gzipped file by its container and the name.
+fn claim(path: &str, head: &[u8]) -> Option<Claim> {
     let unpacked;
-    let text = if head.starts_with(&[0x1f, 0x8b]) {
+    let (text, packed) = if head.starts_with(&[0x1f, 0x8b]) {
         unpacked = unpacked_head(head);
         if unpacked.is_empty() {
-            return false;
+            return None;
         }
-        &unpacked[..]
+        (&unpacked[..], true)
     } else {
-        head
+        (head, false)
+    };
+    let format = |packed: bool| FORMATS.get(usize::from(packed)).map_or("SVG", |format| format.name);
+    let by_name = |found: &'static str| {
+        let named = FORMATS.iter().find_map(|format| format.extension_of(path))?;
+        Some(match packed {
+            true => Claim::by(Basis::ContainerAndName, format(true), "gzip's signature").named(named),
+            false => Claim::by(Basis::Name, format(false), found).named(named),
+        })
     };
     // UTF-16 isn't read, but a file named as an SVG is still one: it is refused when opened.
     if text.starts_with(&[0xFF, 0xFE]) || text.starts_with(&[0xFE, 0xFF]) {
-        return named_svg(path);
+        return by_name("UTF-16 text");
     }
     match prolog(text) {
-        Root::Svg => true,
-        Root::Other => false,
-        Root::Unseen => named_svg(path),
+        Root::Svg if packed => Some(Claim::by(Basis::Content, format(true), "gzipped, a root element svg")),
+        Root::Svg => Some(Claim::by(Basis::Content, format(false), "a root element svg")),
+        Root::Other => None,
+        Root::Unseen => by_name("no root element in its first bytes"),
     }
 }
 
@@ -268,11 +284,6 @@ fn after_doctype(s: &[u8]) -> Option<&[u8]> {
             }
         };
     }
-}
-
-/// Whether `path` is named as an SVG is, or an svgz: either name goes for either.
-fn named_svg(path: &str) -> bool {
-    FORMATS.iter().any(|format| format.named(path))
 }
 
 /// The start of what the gzipped `head` unpacks to: as much as its bytes give, up to 8 KiB.

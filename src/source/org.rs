@@ -30,8 +30,8 @@ use orgize::{SyntaxElement, SyntaxKind, SyntaxNode, TextSize};
 use super::slug::slugged;
 use super::worker::{self, Died, FAILED, Session, WALL, Worker};
 use super::{
-    Again, Anchor, Ask, Auto, BACKENDS, Backend, Bounded, Bounds, Deferred, Effect, Format, HEAD, Input, Job, Keys, Landmark, Links, Named, Near,
-    Numbers, Opened, Pool, Render, Room, Setting, Source, Target, Texts, Told, Value, Values, opener,
+    Again, Anchor, Ask, Auto, BACKENDS, Backend, Basis, Bounded, Bounds, Claim, Deferred, Effect, Format, HEAD, Input, Job, Keys, Landmark, Links,
+    Named, Near, Numbers, Opened, Pool, Render, Room, Setting, Source, Target, Texts, Told, Value, Values, opener,
 };
 use crate::args::{OptionSpec, Parsed, Settable, Shape};
 
@@ -194,8 +194,16 @@ impl Backend for Org {
         &[THEME, WIDTH, FONT, MARGIN, FENCES]
     }
 
-    fn opens(&self, path: &str, head: &[u8]) -> bool {
-        opens(path, head)
+    /// By its name, or by a mode line, which names the format as an extension does: a line of
+    /// text is no signature, and a Markdown file that has one stays Markdown.
+    fn claim(&self, path: &str, head: &[u8]) -> Option<Claim> {
+        if !opens(path, head) {
+            return None;
+        }
+        Some(match FORMAT.extension_of(path) {
+            Some(named) => Claim::by(Basis::Name, FORMAT.name, "text").named(named),
+            None => Claim::by(Basis::Name, FORMAT.name, "an Emacs mode line names it"),
+        })
     }
 
     /// It parses the document in a worker and lays the whole of it out to open it: a list's tile

@@ -256,7 +256,9 @@ CodeQL's default setup scans the Rust and the workflows.
   that key), the catalog of commands and the keymaps (each key bound once,
   every command where it applies, `?` and the reminders read from them; a config's keys on top of
   them, whatever it binds), the options catalog and its one parser of values, the fit and the grid, that the reader's page stays on
-  screen, and a search's matches and rectangles (within their text, within their page). The
+  screen, a search's matches and rectangles (within their text, within their page), and the
+  claims on a file (`source.rs`: each rung over those below it, with fake backends, and this
+  build's backends on files that sit between two of them). The
   pager's search is tested on a fake text (`search::tests::Fake`), which gives what it is asked
   when the test lets it.
 - **`tests/it/`** is one test binary, its modules sharing the fixtures. Its tests show PDFs, so it
@@ -461,7 +463,9 @@ CodeQL's default setup scans the Rust and the workflows.
   output never opened by the input's name. A ` ```sketch ` block and a picture by path drawn,
   through a pipe and in a zip, and a block that fails left as code (`convert_fence_…`). A preset,
   with a fake `dot` on `PATH`, refused through a pipe until `--allow-converters` names it, and in
-  `--help` and the template (`allow_converter_…`). In `tests/it/view_pager.rs`, `r` running a
+  `--help` and the template (`allow_converter_…`). A preset's claim by its name
+  (`approve_tool_a_preset_…`): a compound file named `.dot` left to Word, and a Typst file that
+  starts as a bitmap does taken. In `tests/it/view_pager.rs`, `r` running a
   command again once its file changed, a document laid out again running none, and `A`: from a
   page that asks, kept in the autosave file or for the run alone, on a tile, and on a block that
   stayed code. The tests run `clv` with `PATH` set to `/bin:/usr/bin` (`bin::SYSTEM_PATH`), so a

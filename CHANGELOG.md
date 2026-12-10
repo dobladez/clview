@@ -41,6 +41,14 @@ works today. A version's section becomes the notes of its
   on the right of its page, and `/` searches them, after the slide's text. A PowerPoint 97-2003
   presentation shows its notes too.
 
+### Changed
+
+- How a file starts wins over its name. Each backend says what its claim on a file rests on, and
+  the strongest claim wins: your config, then the format's own bytes, then a container and a
+  name, then a container, then a name. So a spreadsheet or a book named `.docx`, and a
+  spreadsheet named `.odt`, are shown as what they are. A zip named `.tga` is an archive.
+- A gzipped PDF that has bytes before its header opens.
+
 ### Fixed
 
 - On macOS, an Org document given as `/dev/stdin` and redirected from a file showed without its

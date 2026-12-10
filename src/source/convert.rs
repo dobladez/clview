@@ -27,8 +27,8 @@ use card::{Run, code, words};
 
 use super::later::Reopen;
 use super::{
-    Again, BACKENDS, Backend, Consent, Data, Deferred, Format, HEAD, Input, Item, Opened, Pool, Render, Reopener, Room, Source, Stamp, Table, Tabled,
-    Values, opener,
+    Again, BACKENDS, Backend, Basis, Claim, Consent, Data, Deferred, Format, HEAD, Input, Item, Opened, Pool, Render, Reopener, Room, Source, Stamp,
+    Table, Tabled, Values, opener,
 };
 use crate::args::{OptionSpec, OwnedOptions, Parsed, Settable, Shape};
 
@@ -888,14 +888,10 @@ pub(super) struct Converter {
 
 impl Converter {
     /// The extension by which it converts the file at `path`, which starts with `head`: the longest
-    /// of those the name ends with, if its first bytes start as it says. A preset yields a file that
-    /// another backend is sure of ([`Backend::opens`]), by its name and its bytes: a Word 97-2003
-    /// template named `.dot` is Word's, not Graphviz's. A reader's own table takes what it names.
+    /// of those the name ends with, if its first bytes start as it says.
     fn converts(&self, path: &str, head: &[u8]) -> Option<&'static str> {
         let starts = self.starts_with.is_empty() || self.starts_with.iter().any(|prefix| head.starts_with(prefix));
-        let extension = starts.then(|| self.named(path)).flatten()?;
-        let yields = self.preset && BACKENDS.iter().any(|backend| !backend.runs_programs() && backend.opens(path, head));
-        (!yields).then_some(extension)
+        starts.then(|| self.named(path)).flatten()
     }
 
     /// The longest of its extensions that the file name at the end of `path` ends with, after a dot
@@ -1113,10 +1109,16 @@ impl Backend for Converters {
         true
     }
 
-    /// A converter's claim is sure: the reader named the format, and the converters are asked first,
-    /// so a reader's converter wins over a backend that shows the same extension.
-    fn opens(&self, path: &str, head: &[u8]) -> bool {
-        chosen(converters(), |converter| converter.converts(path, head)).is_some()
+    /// The claim of the converter that converts the file ([`chosen`]). A table of the reader's
+    /// claims by the config, which no other claim outranks: the reader named the format. A preset
+    /// claims by the name alone, whatever `starts-with` it has, so a backend that knows the file by
+    /// its first bytes wins: a Word 97-2003 template named `.dot` is Word's, not Graphviz's.
+    fn claim(&self, path: &str, head: &[u8]) -> Option<Claim> {
+        let (_, converter, extension) = chosen(converters(), |converter| converter.converts(path, head))?;
+        Some(match converter.preset {
+            true => Claim::by(Basis::Name, converter.name, "").named(extension),
+            false => Claim::by(Basis::Config, converter.name, "a table of your config").named(extension),
+        })
     }
 
     /// A document may show what a converter makes as a picture: a fenced block in one of its fences,

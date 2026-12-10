@@ -31,8 +31,8 @@ use pdfcraft_render::{
 use super::texts::{Answer, Ending, Queue};
 use super::worker::{self, Died, FAILED, Link, Session, WALL, Worker};
 use super::{
-    Ask, Backend, Deferred, Format, Frame, Got, Input, Job, Links, MAX_ADDRESS, MAX_LINK_RECTS, MAX_LINKS, MAX_NAME, Opened, Pixels, Request, Room,
-    Source, Target, Texts, Told, Values, Want,
+    Ask, Backend, Basis, Claim, Deferred, Format, Frame, Got, Input, Job, Links, MAX_ADDRESS, MAX_LINK_RECTS, MAX_LINKS, MAX_NAME, Opened, Pixels,
+    Request, Room, Source, Target, Texts, Told, Values, Want,
 };
 use crate::args::{OptionSpec, Parsed, Settable, Shape};
 
@@ -65,7 +65,7 @@ impl Backend for Pdfcraft {
     }
 
     fn formats(&self) -> Vec<Format> {
-        vec![Format::of("PDF", &[]).named_by(&["pdf"])]
+        vec![FORMAT]
     }
 
     fn credits(&self) -> &[&'static str] {
@@ -76,15 +76,13 @@ impl Backend for Pdfcraft {
         OPTIONS
     }
 
-    /// Sure of a file that starts with its header.
-    fn opens(&self, _path: &str, head: &[u8]) -> bool {
-        head.starts_with(HEADER)
-    }
-
-    /// Loosely, of one with its header further in: a zip's first file, stored, or a drawing's
-    /// text may hold it there too.
-    fn opens_loosely(&self, _path: &str, head: &[u8]) -> bool {
-        is_pdf(head)
+    /// By its content, a file that starts with its header. By a mark, one with its header further
+    /// in: a zip's first file, stored, or a drawing's text may hold it there too.
+    fn claim(&self, _path: &str, head: &[u8]) -> Option<Claim> {
+        if head.starts_with(HEADER) {
+            return Some(Claim::by(Basis::Content, FORMAT.name, "%PDF- at its start"));
+        }
+        is_pdf(head).then_some(Claim::by(Basis::Mark, FORMAT.name, "%PDF- past its start"))
     }
 
     fn draws_pictures(&self) -> bool {
@@ -123,6 +121,9 @@ fn is_pdf(head: &[u8]) -> bool {
 
 /// What a PDF's header starts with.
 const HEADER: &[u8] = b"%PDF-";
+
+/// A PDF, which goes by its header, never by its name.
+const FORMAT: Format = Format::of("PDF", &[]).named_by(&["pdf"]);
 
 /// The most pages a PDF may have to be opened. A page tree may name one page over and over, six
 /// bytes a name, so a file of a few megabytes can have millions; real documents stay far below.
@@ -1335,8 +1336,10 @@ mod tests {
         assert!(!is_pdf(b"%PDF"), "a truncated header");
         assert!(!is_pdf(b"\x89PNG\r\n\x1a\n"));
         assert!(!is_pdf(b""));
-        // Sure only of a header at the start; loosely of one further in.
-        assert!(Pdfcraft.opens("a", b"%PDF-1.7\n") && Pdfcraft.opens_loosely("a", b"%PDF-1.7\n"));
-        assert!(!Pdfcraft.opens("a.pdf", &prefixed) && Pdfcraft.opens_loosely("a", &prefixed));
+        // Its content only where the header is at the start; a mark where it is further in.
+        let basis = |path: &str, head: &[u8]| Pdfcraft.claim(path, head).map(|claim| claim.basis);
+        assert_eq!(basis("a", b"%PDF-1.7\n"), Some(Basis::Content));
+        assert_eq!(basis("a.pdf", &prefixed), Some(Basis::Mark), "whatever its name");
+        assert_eq!(basis("a.pdf", b"nothing"), None);
     }
 }

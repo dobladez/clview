@@ -1067,8 +1067,26 @@ Printing (`--no-pager`, or a single page) has no labels, and `f` and `F` do noth
 
 ## Which files it shows
 
-A file is shown by the first backend that opens it, going by how the file starts, and by its name
-only where that can't tell. `clv --help` ends with the formats this build shows, under what each
+A file is shown by a backend, the part of clv that reads its format. Each backend that knows the
+file makes a claim on it, going by the file's first 1024 bytes and its name, and the strongest
+claim wins. From the strongest to the weakest, a claim rests on:
+
+1. **Your config**: a table of yours for an [external tool](#external-tools) names the file.
+2. **Content**: bytes that only one format has, such as `%PDF-` at the start, a PNG's signature,
+   or a zip that holds a file in `word/`.
+3. **A container and a name**: a zip, a compound file or a gzipped file, and a name of the
+   format. A Word 97-2003 template is a compound file named `.dot`.
+4. **A container**: a zip, or a file compressed with gzip, bzip2 or xz.
+5. **A name**: an extension such as `.md`, or an Emacs mode line that names Org.
+6. **A mark**: bytes that another format's file can hold too. `%PDF-` after the start is one. A
+   picture's signature in letters (`BM`, `P1`, `GIF89a`) is one too in a file that may be text,
+   which has no NUL in its first 1024 bytes.
+
+So how a file starts wins over its name: a spreadsheet named `.docx` is still a spreadsheet, and
+a note named `.md` that starts with "BM" is still a note. When two claims rest on the same thing,
+the backend that comes first in the table below wins.
+
+`clv --help` ends with the formats this build shows, under what each
 backend shows and the libraries it shows them through, the extensions of those that go by their
 name, and the languages of the [fenced blocks](#documents) a document shows as pictures of them
 (`Mermaid (.mmd .mermaid, ```mermaid)`), so a build without a backend lists none of its formats. Before them come the options a
@@ -1077,18 +1095,18 @@ that only another backend takes is refused, since it would do nothing for the fi
 
 | Files | Known by | Their options |
 |---|---|---|
-| [External tools](#external-tools): yours, and Graphviz, PlantUML and Typst where their programs are found | An external tool's `extensions`, in any case, the longest that matches winning, and one of its `starts-with` too where it has them. Asked before the rest, so an external tool wins over them | `--approve-tools NAMES`: the external tools that clv ships that may run |
+| [External tools](#external-tools): yours, and Graphviz, PlantUML and Typst where their programs are found | An external tool's `extensions`, in any case, the longest that matches winning, and one of its `starts-with` too where it has them. A table of yours claims by your config, so it wins over every backend. An external tool that clv ships claims by the name | `--approve-tools NAMES`: the external tools that clv ships that may run |
 | [SVG drawings](#svg-drawings), and svgz, gzipped | XML whose root element is `<svg>`, after whatever may come first (a declaration, comments, a doctype), and svgz by what it unpacks to; a `.svg` or `.svgz` name when the first 1024 bytes end before the root element. Other XML is not one | none |
 | [Mermaid diagrams](#mermaid-diagrams) | Their name: `.mermaid`, and that it is text; `.mmd`, and that its first line past blank lines, `%%` comments and front matter, within its first 1024 bytes, names a kind of diagram merman draws (`flowchart`, `graph`, `sequenceDiagram`, `stateDiagram-v2`…) or is an `%%{init: …}%%` directive, since MultiMarkdown names its files `.mmd` too, which clv doesn't open. Not through a pipe, as a diagram has no signature | none |
+| [Tar archives and compressed files](#archives) | A POSIX or GNU tar header, as directories; files compressed with gzip, bzip2 or xz by their signature, a container's: a compressed tar as an archive, anything else as the file it unpacks to | none |
 | [PowerPoint presentations](#presentations) | A pptx and its kin by what its zip holds (a file in `ppt/` among those its first 1024 bytes hold), or by a PowerPoint name (`.pptx`, `.pptm`, `.ppsx`, `.ppsm`, `.potx`, `.potm`), unless its zip says it is another's (its first file is a `mimetype`, or it holds `word/` or `xl/` files among the first). An empty zip with a PowerPoint name is one too, and deckcraft says why it shows nothing; a PowerPoint 97-2003 presentation by its name only (`.ppt`, `.pps`, `.pot`), since documents and workbooks are compound files too. A compound file named as a pptx is a protected presentation, or none | none |
 | [Word documents, OpenDocument text, RTF, Markdown and HTML](#documents) | An RTF by how it starts (`{\rtf`), whatever its name; an odt by what the zip it is says it holds; a docx by what its zip holds, or a Word name (`.docx`, `.docm`, `.dotx`, `.dotm`, `.doc`, `.dot`); a Word 97-2003 document by such a name only, since spreadsheets and slides are compound files too; HTML by how it starts (a doctype or an `<html>` element), whatever its name, or a name (`.html`, `.htm`, `.xhtml`) and that it is text; Markdown by its name only (`.md`, `.markdown`, `.mdown`, `.mkd`), and that it is text | `--password PW`: the password of a protected Word document |
-| [Org documents](#org-documents) | Their name, `.org` or `.org_archive`, in any case, and that they are text; or, whatever their name, through a pipe too, an Emacs mode line naming Org on their first line (their second, after a `#!` line): `-*- org -*-`, or `mode: org` among its variables; but a Markdown or HTML file, known first, stays one whatever its first line says | none |
+| [Org documents](#org-documents) | Their name, `.org` or `.org_archive`, in any case, and that they are text; or, whatever their name, through a pipe too, an Emacs mode line naming Org on their first line (their second, after a `#!` line): `-*- org -*-`, or `mode: org` among its variables. A mode line counts as a name does, so a file with a name that a backend above claims stays that backend's, whatever its first line says: a Markdown file, or a file of an external tool that clv ships | none |
 | [Spreadsheets](#spreadsheets) | An ods by what the zip it is says it holds; an Excel workbook by what its zip holds, or an Excel name (`.xlsx`, `.xlsm`, `.xltx`, `.xltm`, `.xlsb`, `.xls`, `.xlt`); an Excel 97-2003 workbook by such a name only; values separated by commas or tabs by their name only (`.csv`, `.tsv`, `.tab`), and that they are text | `--password PW`: the password of a protected workbook |
 | [Ebooks (epub)](#books) | A zip whose first file, `mimetype`, says it is an epub, whatever its name; or a `.epub` name, for a zip whose first bytes don't say what it is (a `mimetype` that isn't first, or is compressed, as some tools write it) | none |
-| [PDFs](#pdfs) | `%PDF-` in their first 1024 bytes | `--password PW`: the user or the owner password of an encrypted PDF |
-| [Images](#images) | Their signature: PNG, JPEG, GIF, WebP, TIFF, BMP, ICO, QOI, JPEG XL, OpenEXR, Radiance HDR, PNM and farbfeld; and TGA, which has no signature, by its `.tga` name | none |
-| [Zip archives](#archives) | Their signature (`PK`), whatever their name: jars, cbz comics and other zips that aren't documents, workbooks or books, as directories | none |
-| [Tar archives and compressed files](#archives) | A POSIX or GNU tar header, as directories; files compressed with gzip, bzip2 or xz by their signature: a compressed tar as an archive, anything else as the file it unpacks to | none |
+| [PDFs](#pdfs) | `%PDF-` at their start; or, as a mark, further in their first 1024 bytes | `--password PW`: the user or the owner password of an encrypted PDF |
+| [Images](#images) | Their signature: PNG, JPEG, GIF, WebP, TIFF, BMP, ICO, QOI, JPEG XL, OpenEXR, Radiance HDR, PNM and farbfeld. A signature in letters is only a mark in a file that may be text; and TGA, which has no signature, by its `.tga` name | none |
+| [Zip archives](#archives) | Their signature (`PK`), whatever their name, a container's: jars, cbz comics and other zips that aren't documents, workbooks or books, as directories | none |
 
 ### PDFs
 
@@ -1806,14 +1824,14 @@ when clv is killed. At most four commands run at once, and the others wait. clv 
 a relayout, a tile wanted again and a document laid out again run no command. `r` and auto-reload
 run it again once the file changed on disk.
 
-**Which external tool.** clv asks the external tools before its own backends, so an external tool
-wins over a backend for the same extension. A name matches an extension when it ends with a dot and
+**Which external tool.** A table of yours takes every file that it names: its claim rests on your
+config, which wins over every backend ([Which files it shows](#which-files-it-shows)). A name matches an extension when it ends with a dot and
 then the extension. When two external tools match a file, the one whose extension matches more of
 the name wins:
 `1.gz` before `gz`. Of two that match as much, the first table in the config wins. An external
-tool that clv ships yields a file that a backend is sure of by its name and its first bytes: a
-Word 97-2003 template named `.dot` is Word's, not Graphviz's. A table of yours takes every file
-that it names. A fenced block
+tool that clv ships claims a file by its name alone. So a backend that knows the file by how it
+starts wins: a Word 97-2003 template named `.dot`, a compound file, is Word's, not Graphviz's.
+A fenced block
 goes to the first external tool whose `fences` name its language. An external tool's output never
 goes to an external tool, and nothing in it runs one by itself: a block in it stays code, and a
 picture by path in it isn't shown. A file in an archive that an external tool writes is a file

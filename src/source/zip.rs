@@ -8,11 +8,14 @@ use std::sync::Arc;
 
 use super::tree::Tree;
 use super::zipped::{MAX_BYTES, MAX_ENTRIES, Zipped};
-use super::{Again, Backend, Badge, Bounded, Container, Format, HEAD, Input, Listing, Near, Opened, Reopenable, Start};
+use super::{Again, Backend, Badge, Basis, Bounded, Claim, Container, Format, HEAD, Input, Listing, Near, Opened, Reopenable, Start};
 use crate::args::{OptionSpec, Parsed};
 
 /// The zip backend.
 pub(crate) struct Zip;
+
+/// A zip, which goes by its signature, never by its name.
+const FORMAT: Format = Format::of("zip", &[]).named_by(&["zip"]);
 
 impl Backend for Zip {
     fn name(&self) -> &'static str {
@@ -24,7 +27,7 @@ impl Backend for Zip {
     }
 
     fn formats(&self) -> Vec<Format> {
-        vec![Format::of("zip", &[]).named_by(&["zip"])]
+        vec![FORMAT]
     }
 
     fn credits(&self) -> &[&'static str] {
@@ -36,9 +39,13 @@ impl Backend for Zip {
     }
 
     /// By its first local header, or by the end of the central directory for an archive with
-    /// nothing in it.
-    fn opens(&self, _path: &str, head: &[u8]) -> bool {
-        head.starts_with(b"PK\x03\x04") || head.starts_with(b"PK\x05\x06")
+    /// nothing in it. A container's claim: a zip may be a document, a workbook or a book, whose
+    /// backend's claim says more.
+    fn claim(&self, _path: &str, head: &[u8]) -> Option<Claim> {
+        if head.starts_with(b"PK\x03\x04") {
+            return Some(Claim::by(Basis::Container, FORMAT.name, "a zip's signature"));
+        }
+        head.starts_with(b"PK\x05\x06").then_some(Claim::by(Basis::Container, FORMAT.name, "an empty zip's signature"))
     }
 
     fn open(&self, input: Input, _options: &Parsed<'_>) -> Result<Opened, String> {
@@ -182,7 +189,7 @@ mod tests {
     /// The archive at `path`, opened as the viewer opens it.
     fn opened(path: &str) -> Result<Rc<dyn Container>, String> {
         let input = Input::open(path)?;
-        assert!(Zip.opens(path, &input.head));
+        assert!(Zip.claim(path, &input.head).is_some());
         match Zip.open(input, &Parsed::default())? {
             Opened::Files(container) => Ok(container),
             Opened::Pages(_) => panic!("an archive is a container"),
@@ -297,7 +304,7 @@ mod tests {
         let bytes = archive(&[("nested.zip", &nested)]);
         let path = on_disk("nested", "t.zip", &bytes);
         let input = opened(&path).unwrap().open("nested.zip").unwrap();
-        assert!(Zip.opens(&input.path, &input.head));
+        assert!(Zip.claim(&input.path, &input.head).is_some());
         let Opened::Files(nested) = Zip.open(input, &Parsed::default()).unwrap() else { panic!("a container") };
         assert_eq!(nested.path(), format!("{path}/nested.zip"));
         assert_eq!(names(&nested.list(true).unwrap()), ["in/deep.txt"]);

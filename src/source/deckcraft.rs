@@ -34,8 +34,8 @@ use super::texts::{Answer, Queue};
 use super::threads::Threads;
 use super::worker::{self, Died, FAILED, Link, Session, WALL, Worker};
 use super::{
-    Again, Anchor, Ask, Backend, Bounded, Deferred, Effect, Format, Frame, Got, Input, Job, Keys, Links, MAX_ADDRESS, MAX_LINK_RECTS, MAX_LINKS,
-    MAX_NAME, Named, Opened, Pixels, Pool, Render, Request, Room, Setting, Source, Target, Texts, Told, Value, Values, Want, guarded,
+    Again, Anchor, Ask, Backend, Basis, Bounded, Claim, Deferred, Effect, Format, Frame, Got, Input, Job, Keys, Links, MAX_ADDRESS, MAX_LINK_RECTS,
+    MAX_LINKS, MAX_NAME, Named, Opened, Pixels, Pool, Render, Request, Room, Setting, Source, Target, Texts, Told, Value, Values, Want, guarded,
 };
 use crate::args::{OptionSpec, Parsed, Settable, Shape as Shaped};
 
@@ -252,24 +252,29 @@ impl Kind {
     /// a Word document's or a workbook's. An empty zip, named as a presentation, is one too, for
     /// deckcraft to say why it shows nothing. A compound file only when named so.
     fn of(path: &str, head: &[u8]) -> Option<Self> {
+        Self::claimed(path, head).map(|(kind, _)| kind)
+    }
+
+    /// [`Kind::of`], with the claim that it makes ([`Backend::claim`]): by its content, a zip that
+    /// holds a file in `ppt/`; by its container and its name, the rest.
+    fn claimed(path: &str, head: &[u8]) -> Option<(Self, Claim)> {
+        let named =
+            |format: Format, found| format.extension_of(path).map(|named| Claim::by(Basis::ContainerAndName, format.name, found).named(named));
         if head.starts_with(EMPTY_ZIP) {
-            return PPTX.named(path).then_some(Self::Package);
+            return Some((Self::Package, named(PPTX, "an empty zip")?));
         }
         if head.starts_with(ZIP) {
             // A directory's entry (`ppt/`) is no file in it.
             if Names(head).any(|name| name.starts_with(b"ppt/") && !name.ends_with(b"/")) {
-                return Some(Self::Package);
+                return Some((Self::Package, Claim::by(Basis::Content, PPTX.name, "a zip with a file in ppt/")));
             }
             let other =
                 Names(head).next() == Some(b"mimetype".as_slice()) || Names(head).any(|name| name.starts_with(b"word/") || name.starts_with(b"xl/"));
-            return (!other && PPTX.named(path)).then_some(Self::Package);
+            return named(PPTX, "a zip").filter(|_| !other).map(|claim| (Self::Package, claim));
         }
         if head.starts_with(COMPOUND) {
-            return match (PPT.named(path), PPTX.named(path)) {
-                (true, _) => Some(Self::Binary),
-                (false, true) => Some(Self::Wrapped),
-                (false, false) => None,
-            };
+            let binary = named(PPT, "a compound file").map(|claim| (Self::Binary, claim));
+            return binary.or_else(|| named(PPTX, "a compound file").map(|claim| (Self::Wrapped, claim)));
         }
         None
     }
@@ -319,8 +324,8 @@ impl Backend for Deckcraft {
         &[STEPS, NOTES]
     }
 
-    fn opens(&self, path: &str, head: &[u8]) -> bool {
-        Kind::of(path, head).is_some()
+    fn claim(&self, path: &str, head: &[u8]) -> Option<Claim> {
+        Kind::claimed(path, head).map(|(_, claim)| claim)
     }
 
     fn deferred(&self, path: &str, head: &[u8]) -> Option<Deferred> {

@@ -500,7 +500,7 @@ mod tests {
 
     use super::*;
     use crate::args::{OptionSpec, Parsed};
-    use crate::source::{Format, Pixels};
+    use crate::source::{Basis, Claim, Format, Pixels};
 
     /// How many files a test's backend has opened and been asked to, and what they answer. A static,
     /// as a backend is; each test has its own.
@@ -528,8 +528,8 @@ mod tests {
         fn options(&self) -> &'static [OptionSpec] {
             &[]
         }
-        fn opens(&self, _path: &str, _head: &[u8]) -> bool {
-            true
+        fn claim(&self, _path: &str, _head: &[u8]) -> Option<Claim> {
+            Some(Claim::by(Basis::Content, "slow", "anything"))
         }
         fn open(&self, input: Input, _options: &Parsed<'_>) -> Result<Opened, String> {
             self.opened.fetch_add(1, Ordering::Relaxed);

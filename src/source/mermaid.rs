@@ -33,8 +33,8 @@ use merman::{OperationControl, RenderOutput, RenderRequest, Renderer, SemanticPa
 use super::threads::{RenderFn, Threads};
 use super::worker::{self, Died, FAILED, Link, Session, WALL, Worker};
 use super::{
-    Again, Anchor, Auto, BACKENDS, Backend, Bounds, Deferred, Effect, Format, Frame, HEAD, Input, Job, Keys, Named, Opened, Pixels, Pool, Render,
-    Request, Room, Setting, Source, Texts, Value, Values, opener,
+    Again, Anchor, Auto, BACKENDS, Backend, Basis, Bounds, Claim, Deferred, Effect, Format, Frame, HEAD, Input, Job, Keys, Named, Opened, Pixels,
+    Pool, Render, Request, Room, Setting, Source, Texts, Value, Values, opener,
 };
 use crate::args::{OptionSpec, Parsed, Settable, Shape};
 
@@ -104,8 +104,11 @@ impl Backend for Mermaid {
         &[THEME]
     }
 
-    fn opens(&self, path: &str, head: &[u8]) -> bool {
-        opens(path, head)
+    /// By its name, and what its text says: nothing in a diagram's first bytes is a signature.
+    fn claim(&self, path: &str, head: &[u8]) -> Option<Claim> {
+        let named = FORMAT.extension_of(path).filter(|_| opens(path, head))?;
+        let found = if named.eq_ignore_ascii_case("mmd") { "a diagram's first word" } else { "text" };
+        Some(Claim::by(Basis::Name, FORMAT.name, found).named(named))
     }
 
     /// A document may show a diagram as a picture: what merman draws holds no file and refers to no

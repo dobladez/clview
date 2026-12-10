@@ -44,9 +44,9 @@ use super::slug::slugged;
 use super::texts::{Answer, Queue};
 use super::threads::Threads;
 use super::{
-    Again, Anchor, Ask, Auto, Backend, Beside, Bounds, Deferred, Effect, Format, Frame, Got, Input, Job, Keys, Link, Links, MAX_ADDRESS,
-    MAX_LINK_RECTS, MAX_LINKS, MAX_NAME, Named, Numbers, Opened, Pixels, Pool, Render, Reopenable, Request, Room, Setting, Source, Target, Texts,
-    Told, Value, Values, Want, guarded,
+    Again, Anchor, Ask, Auto, Backend, Basis, Beside, Bounds, Claim, Deferred, Effect, Format, Frame, Got, Input, Job, Keys, Link, Links,
+    MAX_ADDRESS, MAX_LINK_RECTS, MAX_LINKS, MAX_NAME, Named, Numbers, Opened, Pixels, Pool, Render, Reopenable, Request, Room, Setting, Source,
+    Target, Texts, Told, Value, Values, Want, guarded,
 };
 use crate::args::{OptionSpec, Parsed, Settable, Shape};
 
@@ -462,8 +462,8 @@ impl Backend for Wordcraft {
         &[THEME, WIDTH, FONT, MARGIN, FENCES]
     }
 
-    fn opens(&self, path: &str, head: &[u8]) -> bool {
-        Kind::of(path, head).is_some()
+    fn claim(&self, path: &str, head: &[u8]) -> Option<Claim> {
+        Kind::claimed(path, head).map(|(_, claim)| claim)
     }
 
     /// It lays out the whole document to open it.
@@ -600,26 +600,39 @@ impl Kind {
     /// HTML says so by how it starts; and text may be Markdown or HTML when named so, which a PDF
     /// or a picture misnamed isn't.
     fn of(path: &str, head: &[u8]) -> Option<Self> {
+        Self::claimed(path, head).map(|(kind, _)| kind)
+    }
+
+    /// [`Kind::of`], with the claim that it makes ([`Backend::claim`]). By its content: an RTF, a
+    /// zip that says it is an odt or holds a file in `word/`, and HTML that starts as HTML. What a
+    /// zip holds is asked before its name, so a docx named `.odt` is read as the docx it is. By its
+    /// container and its name, a zip or a compound file named as a document. By its name, text.
+    fn claimed(path: &str, head: &[u8]) -> Option<(Self, Claim)> {
+        let named = |format: Format, basis, found| format.extension_of(path).map(|named| Claim::by(basis, format.name, found).named(named));
         if head.starts_with(b"{\\rtf") {
-            return Some(Self::Rtf);
+            return Some((Self::Rtf, Claim::by(Basis::Content, RTF.name, "{\\rtf at its start")));
         }
         if head.starts_with(ZIP) {
-            if mimetype(head).is_some_and(|m| m.starts_with(ODT_TYPE)) || ODT.named(path) {
-                return Some(Self::Odt);
+            if mimetype(head).is_some_and(|m| m.starts_with(ODT_TYPE)) {
+                return Some((Self::Odt, Claim::by(Basis::Content, ODT.name, "a zip whose mimetype says so")));
             }
-            let word = Names(head).any(|name| name.starts_with(b"word/"));
-            return (word || WORD.named(path)).then_some(Self::Package);
+            if Names(head).any(|name| name.starts_with(b"word/")) {
+                return Some((Self::Package, Claim::by(Basis::Content, WORD.name, "a zip with a file in word/")));
+            }
+            let odt = named(ODT, Basis::ContainerAndName, "a zip").map(|claim| (Self::Odt, claim));
+            return odt.or_else(|| named(WORD, Basis::ContainerAndName, "a zip").map(|claim| (Self::Package, claim)));
         }
         if head.starts_with(COMPOUND) {
-            return WORD.named(path).then_some(Self::Compound);
+            return named(WORD, Basis::ContainerAndName, "a compound file").map(|claim| (Self::Compound, claim));
         }
         if starts_as_html(head) {
-            return Some(Self::Html);
+            return Some((Self::Html, Claim::by(Basis::Content, HTML.name, "a doctype or an html element at its start")));
         }
         if !wordcraft_formats::txt::is_text(head) {
             return None;
         }
-        MARKDOWN.named(path).then_some(Self::Markdown).or(HTML.named(path).then_some(Self::Html))
+        let markdown = named(MARKDOWN, Basis::Name, "text").map(|claim| (Self::Markdown, claim));
+        markdown.or_else(|| named(HTML, Basis::Name, "text").map(|claim| (Self::Html, claim)))
     }
 }
 

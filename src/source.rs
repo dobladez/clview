@@ -61,15 +61,15 @@ pub(crate) use joined::{Joined, Part};
 pub(crate) use later::{Handle, Later, Openers};
 pub(crate) use worker::{Worker, serve};
 
-/// The backends this build has, in the order they are asked whether they open a file. The order
-/// settles only claims as sure ([`opener`]): a mark found anywhere, a PDF's header past its first
-/// byte, loses to any of them wherever it is asked. The converters first, so that a format the
-/// reader names in the config wins over a backend built in. SVG before tar, which would take an svgz,
-/// gzipped, as the file it unpacks to; presentations, documents, spreadsheets and books before zip,
-/// since a pptx, a docx, an xlsx and an epub are zips. Presentations before documents, which take a
-/// zip by a name of theirs, so a pptx named `.docx` is still one. Org after the documents' backend, which so names its
-/// formats first where the viewer names those that have a setting (`(Markdown, HTML and others
-/// do)`): a `.md` whose first line says it is Org is Markdown.
+/// The backends this build has, in the order they are asked for their claim on a file. The
+/// strongest claim wins ([`opener`], [`Basis`]), wherever its backend is: the order settles only
+/// claims on one rung. The converters first: a tool the reader names for a fenced block's language
+/// draws the block ([`fenced`]), and a tool that clv ships takes a file by its name before a
+/// backend that goes by a line of its text (Org's mode line). Tar before the pictures: a tar starts
+/// with its first file's name, which may start as a picture's signature does. Presentations before
+/// documents: a zip that holds both `ppt/` and `word/` is a presentation. Org after the documents'
+/// backend, which so names its formats first where the viewer names those that have a setting
+/// (`(Markdown, HTML and others do)`): a `.md` whose first line says it is Org is Markdown.
 pub(crate) const BACKENDS: &[&dyn Backend] = &[
     #[cfg(feature = "convert")]
     &convert::Converters,
@@ -132,6 +132,63 @@ pub(crate) const WORKERS: &[&'static dyn Worker] = &[
 /// anywhere in its first 1024 bytes.
 const HEAD: u64 = 1024;
 
+/// What a backend's claim on a file rests on: the rungs that the claims on one file are ranked by,
+/// from the weakest to the strongest
+/// ([ADR-0050](../docs/adr/0050-the-strongest-claim-on-a-file-wins-by-what-it-rests-on.md)).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+#[cfg_attr(
+    not(all(feature = "convert", feature = "pdf", feature = "zip", feature = "word")),
+    allow(dead_code, reason = "which rungs a claim is made on depends on the backends built")
+)]
+pub(crate) enum Basis {
+    /// Bytes that other formats' files can hold too: a PDF's header past its first byte, a
+    /// picture's signature in letters at the start of what may be text.
+    Mark,
+    /// An extension, or a line of the text that names the format (a mode line), with or without
+    /// what else the text says: that it is text, a diagram's first word.
+    Name,
+    /// The signature of a container that many formats share: a zip, a compound file, a
+    /// compression.
+    Container,
+    /// Such a signature, and a name of the format.
+    ContainerAndName,
+    /// Bytes or a structure that only this format has: a signature where the format puts it, what
+    /// a zip of its kind holds, a root element.
+    Content,
+    /// The reader's config names the format.
+    Config,
+}
+
+/// A backend's claim on a file ([`Backend::claim`]): the format it would open it as, and how it
+/// knows.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Claim {
+    pub(crate) basis: Basis,
+    /// The format, as `--help` names it ([`Format::name`]).
+    pub(crate) format: &'static str,
+    /// What the backend found in the file's first bytes, in a few words: `a compound file`. Empty
+    /// for a claim by the name alone.
+    pub(crate) found: &'static str,
+    /// The extension the claim rests on, without its dot, where it rests on one.
+    pub(crate) name: Option<&'static str>,
+}
+
+#[cfg_attr(
+    not(all(feature = "convert", feature = "pdf", feature = "zip", feature = "word")),
+    allow(dead_code, reason = "how a claim is made depends on the backends built")
+)]
+impl Claim {
+    /// A claim to open a file as `format`, on `basis`, by what was `found` in its first bytes.
+    pub(crate) const fn by(basis: Basis, format: &'static str, found: &'static str) -> Self {
+        Self { basis, format, found, name: None }
+    }
+
+    /// This claim, resting on the extension `name` too.
+    pub(crate) const fn named(self, name: &'static str) -> Self {
+        Self { name: Some(name), ..self }
+    }
+}
+
 /// A kind of file the viewer shows, and how it opens one. On any thread: a list's files are opened
 /// off the thread that shows them ([`Later`]).
 pub(crate) trait Backend: Sync {
@@ -140,7 +197,7 @@ pub(crate) trait Backend: Sync {
     /// What it shows, in a word or two, for `--help` and for a file no backend opens: "PDFs",
     /// "documents". Which formats, [`Backend::formats`] says.
     fn shows(&self) -> &'static str;
-    /// The formats it shows, for `--help`: taken from the tables [`Backend::opens`] goes by, so
+    /// The formats it shows, for `--help`: taken from the tables [`Backend::claim`] goes by, so
     /// that the two can't disagree.
     fn formats(&self) -> Vec<Format>;
     /// The libraries it reads and draws its files through, by their crates' names, for `--help` to
@@ -159,18 +216,11 @@ pub(crate) trait Backend: Sync {
     fn settings(&self) -> &'static [Setting] {
         &[]
     }
-    /// Whether it opens the file at `path`, going by `head`: its first [`HEAD`] bytes, or all of
-    /// a shorter file. Sure of it: by a signature where its format puts it, by what a file of its
-    /// kind holds, or by a name and what such a file must be (text). A mark that another format's
-    /// bytes may hold too, anywhere, is [`Backend::opens_loosely`]'s.
-    fn opens(&self, path: &str, head: &[u8]) -> bool;
-    /// Whether it opens the file at `path`, which starts with `head`, by a mark that may be found
-    /// in another format's bytes too: a PDF's header past its first byte, where a zip's stored file
-    /// or a drawing's text may hold it. Asked only when no backend [`opens`](Backend::opens) the
-    /// file; none by default.
-    fn opens_loosely(&self, _path: &str, _head: &[u8]) -> bool {
-        false
-    }
+    /// Its claim on the file at `path`, going by `head`, the file's first [`HEAD`] bytes or all of
+    /// a shorter file: the format it would open the file as, and what that rests on ([`Basis`]).
+    /// `None` for a file it doesn't open. Of the claims on a file, the strongest wins ([`opener`]),
+    /// so a backend claims whatever it would open, and says truly how it knows.
+    fn claim(&self, path: &str, head: &[u8]) -> Option<Claim>;
     /// `input` opened, with the values `options` gives its own options: its pages, or for a file
     /// that holds files (an archive), a container of them. A backend that lays a file out for the
     /// room it is shown in ([`Backend::open_at`]) takes a room of its own here.
@@ -536,7 +586,7 @@ pub(crate) struct Format {
     /// [draws pictures](Backend::draws_pictures) lists any, and no two list the same.
     ///
     /// A backend that lists one is opened with the block's text straight through [`Backend::open`],
-    /// never asked whether it [opens](Backend::opens) it, under a name ending in its format's first
+    /// never asked for its [claim](Backend::claim) on it, under a name ending in its format's first
     /// extension. It is opened every time the document is read: to size the block, again for the
     /// first render, again for every relayout and every time the picture is let go of and drawn
     /// again. So it keeps what it made of a text, as Mermaid's backend keeps each diagram's SVG, and
@@ -601,8 +651,17 @@ impl Format {
         expect(dead_code, reason = "only converters, drawings, documents, spreadsheets and presentations go by a name")
     )]
     pub(crate) fn named(&self, path: &str) -> bool {
-        let extension = std::path::Path::new(path).extension().and_then(|e| e.to_str());
-        extension.is_some_and(|e| self.extensions.iter().any(|x| e.eq_ignore_ascii_case(x)))
+        self.extension_of(path).is_some()
+    }
+
+    /// The one of its [`extensions`](Format::extensions) that `path` ends in, in any case.
+    #[cfg_attr(
+        not(any(feature = "convert", feature = "svg", feature = "word", feature = "sheet", feature = "slides", test)),
+        expect(dead_code, reason = "only converters, drawings, documents, spreadsheets and presentations go by a name")
+    )]
+    pub(crate) fn extension_of(&self, path: &str) -> Option<&'static str> {
+        let extension = std::path::Path::new(path).extension().and_then(|e| e.to_str())?;
+        self.extensions.iter().copied().find(|x| extension.eq_ignore_ascii_case(x))
     }
 }
 
@@ -955,16 +1014,30 @@ pub(crate) fn shown_by<'b>(input: Input, backends: &[&'b dyn Backend]) -> Option
     opener(backends, &input.path, &input.head).map(|backend| (backend, input))
 }
 
-/// The one of `backends` that opens the file at `path`, which starts with `head`: the first sure
-/// of it ([`Backend::opens`]), else, of those that open it [loosely](Backend::opens_loosely), the
-/// first whose formats' files go by its name, else the first. A mark found anywhere never wins
-/// over a signature, whatever the order; the order settles only claims as sure.
+/// The one of `backends` that opens the file at `path`, which starts with `head`: the one whose
+/// claim on it is the strongest ([`claims`], [`chosen`]).
 pub(crate) fn opener<'b>(backends: &[&'b dyn Backend], path: &str, head: &[u8]) -> Option<&'b dyn Backend> {
-    if let Some(sure) = backends.iter().find(|backend| backend.opens(path, head)) {
-        return Some(*sure);
-    }
-    let loose: Vec<&'b dyn Backend> = backends.iter().copied().filter(|backend| backend.opens_loosely(path, head)).collect();
-    loose.iter().find(|backend| goes_by(**backend, Path::new(path))).or(loose.first()).copied()
+    let claims = claims(backends, path, head);
+    chosen(&claims, path).and_then(|at| claims.get(at)).map(|(backend, _)| *backend)
+}
+
+/// Each claim on the file at `path`, which starts with `head`, with the one of `backends` that
+/// makes it, in their order.
+pub(crate) fn claims<'b>(backends: &[&'b dyn Backend], path: &str, head: &[u8]) -> Vec<(&'b dyn Backend, Claim)> {
+    backends.iter().filter_map(|backend| backend.claim(path, head).map(|claim| (*backend, claim))).collect()
+}
+
+/// Which of `claims`, on the file at `path`, wins: the one on the strongest [`Basis`], and of those
+/// on one rung the first, in the backends' order. Of marks, which say the least, first the one
+/// whose backend's formats go by the file's name. So the order settles only claims on one rung: a
+/// mark never wins over a signature, nor a name over a container's.
+pub(crate) fn chosen(claims: &[(&dyn Backend, Claim)], path: &str) -> Option<usize> {
+    let strongest = claims.iter().map(|(_, claim)| claim.basis).max()?;
+    let mut on_it = claims.iter().enumerate().filter(|(_, (_, claim))| claim.basis == strongest);
+    let first = on_it.next()?;
+    let by_name = |(_, (backend, _)): &(usize, &(&dyn Backend, Claim))| goes_by(*backend, Path::new(path));
+    let named = (strongest == Basis::Mark && !by_name(&first)).then(|| on_it.find(by_name)).flatten();
+    Some(named.unwrap_or(first).0)
 }
 
 /// The first of `backends` that draws a fenced block written in `language` as a picture, and the
@@ -1541,8 +1614,8 @@ pub(crate) mod tests {
         fn options(&self) -> &'static [OptionSpec] {
             self.options
         }
-        fn opens(&self, _path: &str, head: &[u8]) -> bool {
-            head.starts_with(self.magic)
+        fn claim(&self, _path: &str, head: &[u8]) -> Option<Claim> {
+            head.starts_with(self.magic).then_some(Claim::by(Basis::Content, self.name, "its signature"))
         }
         fn open(&self, input: Input, _options: &Parsed<'_>) -> Result<Opened, String> {
             Ok(match self.holds {
@@ -1567,10 +1640,11 @@ pub(crate) mod tests {
         assert_eq!(pick(&[&PDF_TOO, &PDF], "a.pdf", b"%PDF-2.0").map(|b| b.name()), Ok("pdf-two"));
     }
 
-    /// A backend that opens loosely the files holding `mark` anywhere, its format's files named
-    /// `extensions`, and is sure of none.
+    /// A backend that claims, on `basis`, the files holding `mark` anywhere, its format's files
+    /// named `extensions`.
     struct Loose {
         name: &'static str,
+        basis: Basis,
         mark: &'static [u8],
         extensions: &'static [&'static str],
     }
@@ -1591,23 +1665,137 @@ pub(crate) mod tests {
         fn options(&self) -> &'static [OptionSpec] {
             &[]
         }
-        fn opens(&self, _path: &str, _head: &[u8]) -> bool {
-            false
-        }
-        fn opens_loosely(&self, _path: &str, head: &[u8]) -> bool {
-            head.windows(self.mark.len()).any(|w| w == self.mark)
+        fn claim(&self, _path: &str, head: &[u8]) -> Option<Claim> {
+            head.windows(self.mark.len()).any(|w| w == self.mark).then_some(Claim::by(self.basis, self.name, "its mark"))
         }
         fn open(&self, _input: Input, _options: &Parsed<'_>) -> Result<Opened, String> {
             Ok(Opened::Pages(Box::new(Folder(Badge::None))))
         }
     }
 
-    /// A backend sure of a file wins over one that opens it loosely, wherever each is in the
-    /// order; among those that open it loosely, the one its name says, else the first.
+    /// The strongest claim on a file wins, wherever its backend is in the order: each rung over
+    /// every rung below it. The order settles only claims on one rung, where the first asked wins.
+    #[test]
+    fn the_strongest_claim_on_a_file_wins_wherever_its_backend_is_asked() {
+        const fn on(name: &'static str, basis: Basis) -> Loose {
+            Loose { name, basis, mark: b"x", extensions: &[] }
+        }
+        static RUNGS: [Loose; 6] = [
+            on("mark", Basis::Mark),
+            on("name", Basis::Name),
+            on("container", Basis::Container),
+            on("container and name", Basis::ContainerAndName),
+            on("content", Basis::Content),
+            on("config", Basis::Config),
+        ];
+        let named = |backends: &[&dyn Backend], head: &[u8]| opener(backends, "a", head).map(|backend| backend.name());
+        for top in 0..RUNGS.len() {
+            let below: Vec<&dyn Backend> = RUNGS[..=top].iter().map(|rung| rung as &dyn Backend).collect();
+            let above: Vec<&dyn Backend> = below.iter().rev().copied().collect();
+            assert_eq!(named(&below, b"x"), Some(RUNGS[top].name), "asked last");
+            assert_eq!(named(&above, b"x"), Some(RUNGS[top].name), "asked first");
+        }
+        static AGAIN: Loose = on("content again", Basis::Content);
+        assert_eq!(named(&[&RUNGS[1], &AGAIN, &RUNGS[4]], b"x"), Some("content again"), "on one rung, the first asked");
+        assert_eq!(named(&[&RUNGS[4], &RUNGS[1], &AGAIN], b"x"), Some("content"));
+        assert_eq!(named(&[&RUNGS[0], &RUNGS[5]], b"nothing"), None, "no claim, no backend");
+        // The claims come in the backends' order, each with its backend, and the one chosen is among them.
+        let all = claims(&[&RUNGS[1], &RUNGS[4], &AGAIN], "a", b"x");
+        assert_eq!(
+            all.iter().map(|(backend, claim)| (backend.name(), claim.basis)).collect::<Vec<_>>(),
+            [("name", Basis::Name), ("content", Basis::Content), ("content again", Basis::Content)]
+        );
+        assert_eq!((chosen(&all, "a"), chosen(&[], "a")), (Some(1), None));
+    }
+
+    /// Of this build's backends, a file goes to the one whose claim says the most, as the format
+    /// that it claims: what a zip holds over a name of another format's, a container and a name
+    /// over the container, a container over a name, and a name over a mark. A picture's signature
+    /// in letters is a mark only where the file may be text. The order settles what is left: a
+    /// tar's first file named as a picture's signature starts, and a mode line in a Markdown file.
+    #[cfg(all(
+        feature = "pdf",
+        feature = "image",
+        feature = "svg",
+        feature = "mermaid",
+        feature = "zip",
+        feature = "tar",
+        feature = "word",
+        feature = "sheet",
+        feature = "epub",
+        feature = "org",
+        feature = "slides"
+    ))]
+    #[test]
+    fn a_file_goes_to_the_backend_whose_claim_says_the_most() {
+        use head::zip_head;
+        let went = |path: &str, head: &[u8]| {
+            let all = claims(BACKENDS, path, head);
+            chosen(&all, path).and_then(|at| all.get(at)).map(|(_, claim)| (claim.format, claim.basis))
+        };
+        let slides = zip_head(&[("[Content_Types].xml", b"<Types/>"), ("ppt/presentation.xml", b"<p/>")]);
+        let workbook = zip_head(&[("[Content_Types].xml", b"<Types/>"), ("xl/workbook.xml", b"<w/>")]);
+        let document = zip_head(&[("[Content_Types].xml", b"<Types/>"), ("word/document.xml", b"<w/>")]);
+        let book = zip_head(&[("mimetype", b"application/epub+zip"), ("META-INF/container.xml", b"<c/>")]);
+        let ods = zip_head(&[("mimetype", b"application/vnd.oasis.opendocument.spreadsheet")]);
+        let plain = zip_head(&[("readme.txt", b"hello")]);
+        assert_eq!(went("misnamed.docx", &slides), Some(("PowerPoint", Basis::Content)));
+        assert_eq!(went("misnamed.docx", &workbook), Some(("Excel", Basis::Content)));
+        assert_eq!(went("misnamed.docx", &book), Some(("EPUB", Basis::Content)));
+        assert_eq!(went("misnamed.odt", &ods), Some(("OpenDocument spreadsheet", Basis::Content)));
+        assert_eq!(went("misnamed.ods", &workbook), Some(("Excel", Basis::Content)), "within one backend too");
+        assert_eq!(went("misnamed.odt", &document), Some(("Word", Basis::Content)));
+        // A zip of nothing known: a document by a name of Word's, else an archive, whatever the name.
+        assert_eq!(went("notes.docx", &plain), Some(("Word", Basis::ContainerAndName)));
+        assert_eq!(went("notes.zip", &plain), Some(("zip", Basis::Container)));
+        assert_eq!(went("notes.tga", &plain), Some(("zip", Basis::Container)), "a name alone is less");
+        assert_eq!(went("notes.md", &plain), Some(("zip", Basis::Container)));
+        let compound = [0xD0, 0xCF, 0x11, 0xE0, 0xA1, 0xB1, 0x1A, 0xE1, 0, 0, 0, 0];
+        assert_eq!(went("template.dot", &compound), Some(("Word", Basis::ContainerAndName)));
+        assert_eq!(went("template.bin", &compound), None);
+        // A picture's signature in letters: a mark at the start of text, content before a NUL.
+        assert_eq!(went("notes.md", b"BMW builds cars.\n"), Some(("Markdown", Basis::Name)));
+        assert_eq!(went("grid.csv", b"P1,P2,P3\n1,2,3\n"), Some(("CSV", Basis::Name)));
+        assert_eq!(went("notes.org", b"GIF89a is a format.\n"), Some(("Org", Basis::Name)));
+        assert_eq!(went("notes.txt", b"BMW builds cars.\n"), Some(("BMP", Basis::Mark)), "claimed by no name");
+        assert_eq!(went("photo.md", b"BM\x46\0\0\0\0\0\0\0\x36\0\0\0"), Some(("BMP", Basis::Content)));
+        assert_eq!(went("photo.md", b"\x89PNG\r\n\x1a\n"), Some(("PNG", Basis::Content)), "no letters, no doubt");
+        assert_eq!(went("photo.tga", b"\0\0\x02\0"), Some(("TGA", Basis::Name)));
+        // A tar starts with its first file's name: content against a picture's, and tar is asked first.
+        let mut tar = [0u8; 512];
+        tar[..8].copy_from_slice(b"P1/a.txt");
+        tar[100..108].copy_from_slice(b"0000644\0");
+        tar[124..136].copy_from_slice(b"00000000002\0");
+        tar[156] = b'0';
+        tar[257..265].copy_from_slice(b"ustar\x0000");
+        tar[148..156].fill(b' ');
+        let sum: u32 = tar.iter().map(|byte| u32::from(*byte)).sum();
+        tar[148..156].copy_from_slice(format!("{sum:06o}\0 ").as_bytes());
+        assert_eq!(went("P1.tar", &tar), Some(("tar", Basis::Content)));
+        assert_eq!(went("P1.pnm", &tar), Some(("tar", Basis::Content)));
+        // What a compressed file holds, where a backend knows it, over the compression.
+        let drawing = b"\x1f\x8b\x08\x00\x00\x00\x00\x00\x00\xff\xb3).KW\xa8\xc8\xcd\xc9+\xb6U\xca())\xb0\xd2\xd7///\xd7+7\xd6\xcb/J\xd77200\xd0/.KW\xd2\xb7\x03\x00\xc4\xf7\x91\x93)\x00\x00\x00";
+        let paper = b"\x1f\x8b\x08\x00\x00\x00\x00\x00\x00\xffS\x0dpq\xd35\xd43\xe7\x02\x00.\xce\xcb!\x09\x00\x00\x00";
+        assert_eq!(went("drawing.gz", drawing), Some(("svgz", Basis::Content)));
+        assert_eq!(went("paper.pdf.gz", paper), Some(("gzip", Basis::Container)));
+        assert_eq!(went("paper.csv", paper), Some(("gzip", Basis::Container)));
+        // How a file starts over its name; a line of its text on the same rung as its name.
+        assert_eq!(went("page.mermaid", b"<!DOCTYPE html>\n<html></html>\n"), Some(("HTML", Basis::Content)));
+        assert_eq!(went("notes.md", b"# -*- mode: org -*-\n* A heading\n"), Some(("Markdown", Basis::Name)));
+        assert_eq!(went("notes.txt", b"# -*- mode: org -*-\n* A heading\n"), Some(("Org", Basis::Name)));
+        // A PDF's header past the start is a mark.
+        assert_eq!(went("notes.md", b"junk\n%PDF-1.7\n"), Some(("Markdown", Basis::Name)));
+        assert_eq!(went("notes.bin", b"junk\n%PDF-1.7\n"), Some(("PDF", Basis::Mark)));
+        assert_eq!(went("notes.bmp", b"BM junk\n%PDF-1.7\n"), Some(("BMP", Basis::Mark)), "of two marks, the name's");
+        assert_eq!(went("notes.bin", b"BM junk\n%PDF-1.7\n"), Some(("PDF", Basis::Mark)), "else the first asked");
+    }
+
+    /// A claim by a signature wins over one by a mark, wherever each backend is in the order;
+    /// among marks, the one its name says, else the first.
     #[test]
     fn a_backend_sure_of_a_file_wins_over_one_that_finds_a_mark_in_it() {
-        static ANYWHERE: Loose = Loose { name: "anywhere", mark: b"%PDF-", extensions: &["pdf"] };
-        static ALSO: Loose = Loose { name: "also", mark: b"%PDF-", extensions: &["also"] };
+        static ANYWHERE: Loose = Loose { name: "anywhere", basis: Basis::Mark, mark: b"%PDF-", extensions: &["pdf"] };
+        static ALSO: Loose = Loose { name: "also", basis: Basis::Mark, mark: b"%PDF-", extensions: &["also"] };
         let marked = b"\x89PNG and then %PDF-1.7";
         assert_eq!(pick(&[&ANYWHERE, &PNG], "a.png", marked).map(|b| b.name()), Ok("png"));
         assert_eq!(pick(&[&PNG, &ANYWHERE], "a.pdf", marked).map(|b| b.name()), Ok("png"), "a name never beats a signature");
@@ -1802,7 +1990,8 @@ pub(crate) mod tests {
             let own = extensions(*backend);
             // A backend whose formats the config names (converters) may list none without one.
             assert!(!backend.formats().is_empty() || backend.table().is_some(), "{} lists no format", backend.name());
-            let tells = |name: &str| heads.iter().any(|head| backend.opens(&format!("a.{name}"), head) != backend.opens("a", head));
+            let claims = |path: &str, head: &[u8]| backend.claim(path, head).is_some();
+            let tells = |name: &str| heads.iter().any(|head| claims(&format!("a.{name}"), head) != claims("a", head));
             for name in listed.iter().chain(&others) {
                 assert_eq!(tells(name), own.contains(name), "{}: .{name}", backend.name());
             }
@@ -1837,8 +2026,8 @@ pub(crate) mod tests {
         fn options(&self) -> &'static [OptionSpec] {
             &[]
         }
-        fn opens(&self, _path: &str, _head: &[u8]) -> bool {
-            false
+        fn claim(&self, _path: &str, _head: &[u8]) -> Option<Claim> {
+            None
         }
         fn open(&self, input: Input, _options: &Parsed<'_>) -> Result<Opened, String> {
             let path = input.path.clone();
@@ -1982,8 +2171,8 @@ pub(crate) mod tests {
         fn settings(&self) -> &'static [Setting] {
             self.0
         }
-        fn opens(&self, path: &str, head: &[u8]) -> bool {
-            PDF.opens(path, head)
+        fn claim(&self, path: &str, head: &[u8]) -> Option<Claim> {
+            PDF.claim(path, head)
         }
         fn open(&self, input: Input, options: &Parsed<'_>) -> Result<Opened, String> {
             PDF.open(input, options)
@@ -2013,8 +2202,8 @@ pub(crate) mod tests {
         fn options_apply_to_all(&self) -> bool {
             true
         }
-        fn opens(&self, _path: &str, _head: &[u8]) -> bool {
-            false
+        fn claim(&self, _path: &str, _head: &[u8]) -> Option<Claim> {
+            None
         }
         fn open(&self, _input: Input, _options: &Parsed<'_>) -> Result<Opened, String> {
             Err("opens nothing".into())
@@ -2070,8 +2259,8 @@ pub(crate) mod tests {
         fn settings(&self) -> &'static [Setting] {
             self.0
         }
-        fn opens(&self, _path: &str, _head: &[u8]) -> bool {
-            false
+        fn claim(&self, _path: &str, _head: &[u8]) -> Option<Claim> {
+            None
         }
         fn open(&self, input: Input, _options: &Parsed<'_>) -> Result<Opened, String> {
             Err(format!("{}: never opened", input.path))

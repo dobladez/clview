@@ -1,6 +1,6 @@
 # ADR-0039: A backend sure of a file wins over one that finds a mark in it
 
-- **Status:** Accepted
+- **Status:** Superseded by [ADR-0050](0050-the-strongest-claim-on-a-file-wins-by-what-it-rests-on.md)
 - **Date:** 2026-11-17
 
 ## Context

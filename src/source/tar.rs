@@ -21,7 +21,9 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 
 use super::tree::Tree;
-use super::{Again, BACKENDS, Backend, Badge, Bounded, Container, Format, HEAD, Input, Listing, Near, Opened, Ready, Reopenable, Start};
+use super::{
+    Again, BACKENDS, Backend, Badge, Basis, Bounded, Claim, Container, Format, HEAD, Input, Listing, Near, Opened, Ready, Reopenable, Start, opener,
+};
 use crate::args::{OptionSpec, Parsed};
 
 /// The most bytes a file in an archive, or a file compressed alone, is read to, as for zip: it
@@ -79,30 +81,29 @@ impl Backend for Tar {
         &[]
     }
 
-    /// By its compression's magic number (gzip, bzip2, xz), or by a tar header first.
-    fn opens(&self, _path: &str, head: &[u8]) -> bool {
-        Codec::of(head).is_some() || is_tar(head)
+    /// By its compression's magic number (gzip, bzip2, xz), a container's claim: what it unpacks to
+    /// may be another backend's, which then says more (an svgz). By its content, a tar header
+    /// first: no backend claims a file by what a tar holds.
+    fn claim(&self, _path: &str, head: &[u8]) -> Option<Claim> {
+        match Codec::of(head) {
+            Some(codec) => Some(Claim::by(Basis::Container, codec.format().name, codec.signature())),
+            None => is_tar(head).then_some(Claim::by(Basis::Content, Codec::None.format().name, "a tar header, its checksum right")),
+        }
     }
 
     fn open(&self, input: Input, options: &Parsed<'_>) -> Result<Opened, String> {
         let path = input.path.clone();
         let made = input.made();
         let codec = Codec::of(&input.head).unwrap_or(Codec::None);
-        let raw = match input.reopenable()? {
-            // Opened again by its path, on whichever thread reads it.
-            Reopenable::Disk(file) => Raw::Disk(Arc::from(path.as_str()), file.metadata().ok().map(|m| m.len())),
-            Reopenable::Bytes(bytes) => Raw::Memory(bytes.into()),
-            Reopenable::Again(again) => Raw::Held(again),
-        };
+        let raw = Raw::of(input)?;
         if codec != Codec::None {
-            let head = caught(|| {
-                let mut head = Vec::new();
-                stream(&raw, codec, None)?.take(HEAD).read_to_end(&mut head).map_err(|e| e.to_string())?;
-                Ok(head)
-            })
-            .map_err(|e| format!("{path}: {e}"))?;
+            let head = unpacked_head(&raw, codec, &path)?;
             if !is_tar(&head) {
-                return alone(path, raw, codec, head, made, options);
+                let (input, others) = alone(path, raw, codec, head, made);
+                return match opener(&others, &input.path, &input.head) {
+                    Some(backend) => backend.open(input, options),
+                    None => Err(format!("{}: it unpacks to a file that {} doesn't show", input.path, crate::NAME)),
+                };
             }
         }
         let shared = Arc::new(Shared::new(path.clone(), raw, codec));
@@ -111,9 +112,20 @@ impl Backend for Tar {
     }
 }
 
-/// A file compressed alone, opened as what it unpacks to (`paper.pdf.gz` as a PDF) by the first
-/// other backend that opens it. It unpacks again, whole, every time it is read.
-fn alone(path: String, raw: Raw, codec: Codec, head: Vec<u8>, made: bool, options: &Parsed<'_>) -> Result<Opened, String> {
+/// The first bytes of what `raw`, the file at `path`, unpacks to with `codec`.
+fn unpacked_head(raw: &Raw, codec: Codec, path: &str) -> Result<Vec<u8>, String> {
+    caught(|| {
+        let mut head = Vec::new();
+        stream(raw, codec, None)?.take(HEAD).read_to_end(&mut head).map_err(|e| e.to_string())?;
+        Ok(head)
+    })
+    .map_err(|e| format!("{path}: {e}"))
+}
+
+/// A file compressed alone, as the file it unpacks to (`paper.pdf.gz` as a PDF), and the backends
+/// that it is opened among: the others, of which the one whose claim on it is the strongest opens
+/// it ([`opener`]). It unpacks again, whole, every time it is read.
+fn alone(path: String, raw: Raw, codec: Codec, head: Vec<u8>, made: bool) -> (Input, Vec<&'static dyn Backend>) {
     let bound = raw.clone();
     let again: Again = Arc::new(move || caught(|| unpack(&raw, codec, MAX_BYTES)));
     // Its compression is told by its signature, whatever its name: a gzip named `x.mmd` is a diagram,
@@ -127,11 +139,7 @@ fn alone(path: String, raw: Raw, codec: Codec, head: Vec<u8>, made: bool, option
     // A program's output stays one unpacked ([`Input::made`]): what it refers to runs no program.
     let input = Input::held_bounded(path, head, again, bounded).made_by_a_program(made);
     // Not this one: a file compressed twice is left as it is.
-    let backend = BACKENDS.iter().filter(|b| b.name() != Tar.name()).find(|b| b.opens(&input.path, &input.head));
-    match backend {
-        Some(backend) => backend.open(input, options),
-        None => Err(format!("{}: it unpacks to a file that {} doesn't show", input.path, crate::NAME)),
-    }
+    (input, BACKENDS.iter().copied().filter(|b| b.name() != Tar.name()).collect())
 }
 
 /// A file compressed alone, unpacked whole if it comes to no more than `most` bytes, else `None`,
@@ -177,6 +185,16 @@ impl Codec {
             Self::Gzip => head.starts_with(&[0x1f, 0x8b, 0x08]),
             Self::Bzip2 => head.starts_with(b"BZh") && head.get(3).is_some_and(|level| (b'1'..=b'9').contains(level)),
             Self::Xz => head.starts_with(&[0xfd, b'7', b'z', b'X', b'Z', 0x00]),
+        }
+    }
+
+    /// What a claim on a file of this compression says it found ([`Backend::claim`]).
+    fn signature(self) -> &'static str {
+        match self {
+            Self::None => "",
+            Self::Gzip => "gzip's signature",
+            Self::Bzip2 => "bzip2's signature",
+            Self::Xz => "xz's signature",
         }
     }
 
@@ -227,6 +245,17 @@ enum Raw {
 }
 
 impl Raw {
+    /// Where `input`'s bytes are.
+    fn of(input: Input) -> Result<Self, String> {
+        let path = input.path.clone();
+        Ok(match input.reopenable()? {
+            // Opened again by its path, on whichever thread reads it.
+            Reopenable::Disk(file) => Self::Disk(Arc::from(path.as_str()), file.metadata().ok().map(|m| m.len())),
+            Reopenable::Bytes(bytes) => Self::Memory(bytes.into()),
+            Reopenable::Again(again) => Self::Held(again),
+        })
+    }
+
     fn open(&self) -> Result<Box<dyn Read + Send>, String> {
         Ok(match self {
             Self::Disk(path, _) => Box::new(File::open(&**path).map_err(|e| e.to_string())?),
@@ -1033,7 +1062,7 @@ mod tests {
     /// The archive at `path`, opened as the viewer opens it.
     fn opened(path: &str) -> Result<Rc<dyn Container>, String> {
         let input = Input::open(path)?;
-        assert!(Tar.opens(path, &input.head));
+        assert!(Tar.claim(path, &input.head).is_some());
         match Tar.open(input, &Parsed::default())? {
             Opened::Files(container) => Ok(container),
             Opened::Pages(_) => panic!("an archive is a container"),
@@ -1063,7 +1092,7 @@ mod tests {
         for codec in [Codec::None, Codec::Gzip, Codec::Bzip2, Codec::Xz] {
             let file = compress(&plain, codec);
             let head = file.get(..HEAD as usize).unwrap_or(&file);
-            assert!(Tar.opens("x", head) && Codec::of(head).unwrap_or(Codec::None) == codec, "{codec:?}");
+            assert!(Tar.claim("x", head).is_some() && Codec::of(head).unwrap_or(Codec::None) == codec, "{codec:?}");
             assert!(listed.contains(&codec.format()), "{codec:?} opens, but isn't listed");
         }
     }
@@ -1242,7 +1271,7 @@ mod tests {
         // Not a tar at all.
         let path = on_disk("names", "not.tar", &[b'?'; 2048]);
         let input = Input::open(&path).unwrap();
-        assert!(!Tar.opens(&path, &input.head));
+        assert!(Tar.claim(&path, &input.head).is_none());
     }
 
     #[test]

@@ -21,7 +21,8 @@ use gridcraft_engine::{DocState, Session, Trust};
 
 use super::head::{COMPOUND, Names, ZIP, mimetype};
 use super::{
-    Again, BACKENDS, Backend, Deferred, Format, Frame, HEAD, Input, Links, Opened, Pool, Render, Reopenable, Request, Source, Texts, opener,
+    Again, BACKENDS, Backend, Basis, Claim, Deferred, Format, Frame, HEAD, Input, Links, Opened, Pool, Render, Reopenable, Request, Source, Texts,
+    opener,
 };
 use crate::args::{OptionSpec, Parsed, Settable, Shape};
 
@@ -59,8 +60,8 @@ impl Backend for Gridcraft {
         OPTIONS
     }
 
-    fn opens(&self, path: &str, head: &[u8]) -> bool {
-        Kind::of(path, head).is_some()
+    fn claim(&self, path: &str, head: &[u8]) -> Option<Claim> {
+        Kind::claimed(path, head).map(|(_, claim)| claim)
     }
 
     /// It prints the whole workbook to open it.
@@ -141,19 +142,31 @@ impl Kind {
     /// or named as a workbook; a compound file only when named so, since documents and slides are
     /// too; and values separated by commas or tabs only when named so, and text.
     fn of(path: &str, head: &[u8]) -> Option<Self> {
+        Self::claimed(path, head).map(|(kind, _)| kind)
+    }
+
+    /// [`Kind::of`], with the claim that it makes ([`Backend::claim`]). By its content, a zip that
+    /// says it is an ods or holds a file in `xl/`: what a zip holds is asked before its name, so
+    /// a workbook named `.ods` is read as the workbook it is. By its container and its name, a zip
+    /// or a compound file named as a spreadsheet. By its name, text.
+    fn claimed(path: &str, head: &[u8]) -> Option<(Self, Claim)> {
+        let named = |format: Format, basis, found| format.extension_of(path).map(|named| Claim::by(basis, format.name, found).named(named));
         if head.starts_with(ZIP) {
-            if mimetype(head).is_some_and(|m| m.starts_with(ODS_TYPE)) || ODS.named(path) {
-                return Some(Self::Ods);
+            if mimetype(head).is_some_and(|m| m.starts_with(ODS_TYPE)) {
+                return Some((Self::Ods, Claim::by(Basis::Content, ODS.name, "a zip whose mimetype says so")));
             }
-            let excel = Names(head).any(|name| name.starts_with(b"xl/"));
-            return (excel || EXCEL.named(path)).then_some(Self::Package);
+            if Names(head).any(|name| name.starts_with(b"xl/")) {
+                return Some((Self::Package, Claim::by(Basis::Content, EXCEL.name, "a zip with a file in xl/")));
+            }
+            let ods = named(ODS, Basis::ContainerAndName, "a zip").map(|claim| (Self::Ods, claim));
+            return ods.or_else(|| named(EXCEL, Basis::ContainerAndName, "a zip").map(|claim| (Self::Package, claim)));
         }
         if head.starts_with(COMPOUND) {
-            return EXCEL.named(path).then_some(Self::Compound);
+            return named(EXCEL, Basis::ContainerAndName, "a compound file").map(|claim| (Self::Compound, claim));
         }
         // UTF-16 text has a NUL in every other byte, after its byte order mark.
         let text = head.starts_with(&[0xFF, 0xFE]) || head.starts_with(&[0xFE, 0xFF]) || !head.contains(&0);
-        (text && TEXT.named(path)).then_some(Self::Text)
+        named(TEXT, Basis::Name, "text").filter(|_| text).map(|claim| (Self::Text, claim))
     }
 }
 
