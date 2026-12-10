@@ -1154,8 +1154,9 @@ approved.
 it prints to, and an external tool's output goes to the backend that opens it.
 
 The pager says it too, when a file's name says one format and the file went to another. When the
-file opens, the status line says, whole and for a moment, which format won, what its claim rests
-on, and the formats that the name says:
+file opens, the status line says, whole and for 3 seconds, which format won, what its claim rests
+on, and the formats that the name says. It says it black on yellow, as a warning, and a key takes
+it away sooner:
 
 ```
 template.dot: Word, by its container and name, over Graphviz

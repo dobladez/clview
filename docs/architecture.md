@@ -431,8 +431,12 @@ The pager says why a file went to its backend where a claim on the file's extens
 rests on (`Basis::rests_on`), and the formats of the claims that lost and carry an extension.
 It gives none where no such claim lost. `Opener::file` asks it before the `Input` is consumed, and
 keeps it in `Pages::why`, or in `Item::Later` for a tile opened later. `Level::new` puts it, after
-the file's name, in `Nav::notice`, before the offer of a place of contents. A layout keeps the
-notice only as `Pager` keeps it for any file that is laid out again.
+the file's name, in `Nav::reason`, and starts `Nav::notice` with it, before the offer of a place
+of contents. A notice that starts with the reason is a warning (`Nav::warned`): `Nav::painted`
+paints that part black on yellow, as the warning that a file changed on disk, and the notice has
+the line for `WARNING`, 3 seconds, not `NOTICE`'s 1 second (`Nav::notice_lasts`, `Moment::over`).
+A layout keeps the notice and the reason only as `Pager` keeps a notice for any file that is laid
+out again.
 
 The spreadsheet, epub, Org and Mermaid backends go through `opener` too, among the other backends,
 for the PDF, HTML or SVG that they make. So do the tar backend, for what a file compressed alone

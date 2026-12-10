@@ -7327,8 +7327,8 @@ fn not_installed_a_block_stays_code_and_the_status_line_says_so_once() {
 }
 
 /// A file that more than one backend claims, where a claim on its name lost, says once, when it
-/// opens, which backend won and why: HTML named `.mermaid` is HTML by how it starts, over Mermaid,
-/// which its name says. A layout is no file opened, and says nothing. In a zip, the file is said by
+/// opens, which backend won and why, as a warning: HTML named `.mermaid` is HTML by how it starts,
+/// over Mermaid, which its name says. A layout is no file opened, and says nothing. In a zip, the file is said by
 /// its path in the zip.
 #[cfg(all(feature = "word", feature = "mermaid", feature = "zip"))]
 #[test]
@@ -7340,7 +7340,7 @@ fn claimed_by_two_a_file_says_which_backend_won_and_why_once_when_it_opens() {
     let page = crate::view::tmp("pager-claimed", "page.mermaid");
     std::fs::write(&page, &html).unwrap();
     let mut view = Session::start_on(KITTY, &page, &["--pager"], 80, 40);
-    whole_line_for_a_moment(&view, "page.mermaid: HTML, by its content, over Mermaid");
+    warned_for_longer(&view, "page.mermaid: HTML, by its content, over Mermaid");
     let before = view.text().len();
     view.press("40]");
     view.wait_until("laid out narrower", |t| t.len() > before && bar(&t[before..]).contains("· width 40 ·"));
@@ -7356,9 +7356,22 @@ fn claimed_by_two_a_file_says_which_backend_won_and_why_once_when_it_opens() {
     view.press("\r");
     view.wait_until("its files", |t| drawn(t, "1/2 · 2 per row"));
     view.press("l\r");
-    whole_line_for_a_moment(&view, "docs/page.mermaid: HTML, by its content, over Mermaid");
+    warned_for_longer(&view, "docs/page.mermaid: HTML, by its content, over Mermaid");
     view.press("qq");
     assert!(view.finish().success());
+}
+
+/// Wait until the whole status line says `said`, a warning, black on yellow; and then until the
+/// status line is back without it, which takes about three seconds from when it was said: longer
+/// than another notice.
+#[cfg(all(feature = "word", feature = "mermaid", feature = "zip"))]
+fn warned_for_longer(view: &Session, said: &str) {
+    let painted = format!("\x1b[2K\x1b[7m \x1b[0;1;30;43m{said}\x1b[0;7m");
+    view.wait_until("said, black on yellow", |t| t.contains(&painted));
+    let since = Instant::now();
+    view.wait_until("the status line back", |t| !last_bar(t).contains(said) && last_bar(t).contains(" page "));
+    let took = since.elapsed();
+    assert!(took > Duration::from_millis(2500) && took < Duration::from_secs(6), "the status line came back after {took:?}");
 }
 
 /// A file that one backend claims, or that goes where its name says, says nothing more on

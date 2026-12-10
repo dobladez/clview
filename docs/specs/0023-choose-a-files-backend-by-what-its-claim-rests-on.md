@@ -200,6 +200,11 @@ None blocks it. The inventory of every backend's claim is in the implementation 
   and nothing for one that a single backend claims, or that goes where its name says. Its docs: usage, CHANGELOG, CONTRIBUTING's Tests.
   *Files:* `src/view/pager.rs`, `src/source.rs`, `tests/it/view_pager.rs`, `docs/`.
   *Verify:* `cargo test -j 2 --test it claimed`.
+- [x] **The reason as a warning** — the owner asked for it after the manual check: the reason
+  black on yellow, as the warning that a file changed on disk, and on the status line for 3
+  seconds, not 1. Its docs: usage, architecture, CHANGELOG, CONTRIBUTING's Tests. *Files:*
+  `src/view/pager.rs`, `tests/it/view_pager.rs`, `docs/`. *Verify:* `cargo test -j 2 --test it
+  claimed`, and `--bin clv a_files_reason_is_a_warning`.
 
 ## Done
 
@@ -216,7 +221,7 @@ None blocks it. The inventory of every backend's claim is in the implementation 
 - [x] Every file in the samples goes where it went before, or the ADR lists why not.
   All 34 files of the samples and the 29 under `tests/` do
   ([ADR-0050](../adr/0050-the-strongest-claim-on-a-file-wins-by-what-it-rests-on.md)'s Evidence).
-- [ ] Manual: in kitty, `clv --which` on a Word `.dot`, a Graphviz `.dot`, a docx, a zip and a
+- [x] Manual: in kitty, `clv --which` on a Word `.dot`, a Graphviz `.dot`, a docx, a zip and a
   `.pdf.gz` says what this spec says. Opening the Word `.dot` in the pager says that it won over
   Graphviz, and opening a PNG or a docx says nothing more than today.
 - [x] The docs say what shipped ([When a spec is Done](README.md#when-a-spec-is-done)).
@@ -234,3 +239,5 @@ None blocks it. The inventory of every backend's claim is in the implementation 
   task again, and it is open. The owner settled both.
 - 2026-12-10 — The pager says the reason only where a claim on the file's extension lost, not
   wherever two backends claim the file (the owner).
+- 2026-12-10 — The manual check passed in kitty (the owner). A task added at the owner's request:
+  the reason as a warning, black on yellow and for 3 seconds.

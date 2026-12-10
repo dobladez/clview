@@ -308,7 +308,7 @@ CodeQL's default setup scans the Rust and the workflows.
   with its key bound again; what can't be bound is refused through a pipe, in `tests/it/view.rs`.
   `--help`'s icon is tested here too, since it depends
   on stdout being a terminal. Why a file went to its backend (`claimed_…`): said once when the file
-  opens, where its name says another format, by its path in a zip too, and not said again for a
+  opens, black on yellow and for longer than another notice, where its name says another format, by its path in a zip too, and not said again for a
   layout; nothing more for a file that one backend claims, or that goes where its name says. What
   it says is unit-tested in `src/source.rs`. A PDF's search too: its text read in a worker seen with `ps`, gone
   with the search, the file and the pager, and a page past the worker's heap or its CPU time, written by the test,

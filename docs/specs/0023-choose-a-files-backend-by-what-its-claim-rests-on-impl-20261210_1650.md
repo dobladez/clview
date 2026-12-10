@@ -213,3 +213,25 @@ Taken up again on 2026-12-10, after the branch was merged into `main`, on a new 
   -D warnings` pass. `cargo test -j 4 --no-fail-fast`, with `TMPDIR` under `target/`: 810 unit
   tests pass (1 ignored), 13 of `tests/docs.rs` and 488 of `tests/it/`. The 5 that failed on the
   2-core machine pass here, so the Done item for the gates is checked.
+
+## The reason as a warning
+
+- **The manual check.** The owner ran it in kitty on 2026-12-10, with the release binary of
+  `68c5fd0`: `--which` on a Word 97 document named `template.dot`, a Graphviz `graph.dot`, a docx,
+  a zip and a `.pdf.gz`, and the pager on the `.dot`, the docx and a PNG. All as the spec says.
+- **What the owner asked then.** The reason went too fast, at `NOTICE`'s 1 second, and could have
+  a color of its own. It is a warning now: black on yellow, the colors of the warning that a file
+  changed on disk, and 3 seconds (`WARNING`). Only the reason is painted. An offer of contents
+  after it stays in reverse video.
+- **How the notice knows.** `Nav::reason` holds the reason, and a notice that starts with it is a
+  warning (`Nav::warned`). Another notice can't start with it, since it starts with the file's
+  name and a format. So no flag has to follow the notice through every place that sets or clears
+  it. A layout carries the reason over with the notice.
+- **`Moment::over`** takes how long the notice shown lasts, not whether one is shown.
+- **Tests, each seen failing.**
+  - With the span left out (no yellow), `claimed_by_two_…` fails (`said, black on yellow never
+    happened`), and so does the unit test `a_files_reason_is_a_warning_on_the_whole_line_for_longer`.
+  - With a warning lasting `NOTICE`, `claimed_by_two_…` fails (`the status line came back after
+    1.0s`), and so does the unit test.
+- **The gates before this commit.** `fmt` and clippy pass. Every test passes: 811 unit tests (1
+  ignored), 13 of `tests/docs.rs` and 488 of `tests/it/`.

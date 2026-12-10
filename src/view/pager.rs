@@ -65,6 +65,9 @@ const PAUSE: Duration = Duration::from_millis(400);
 /// How long a message that takes the whole status line has it, before the line comes back
 /// ([`Nav::notice`]): long enough to read a line, short enough that the place isn't missed.
 const NOTICE: Duration = Duration::from_secs(1);
+/// How long a notice that starts with a warning has the status line ([`Nav::reason`]): a sentence
+/// to read, not a key to note.
+const WARNING: Duration = Duration::from_secs(3);
 /// How long a lone ESC waits for more before it counts as the Esc key. A longer escape sequence
 /// cut off waits for the rest up to [`PENDING_LIMIT`], and is never a key.
 const ESCAPE_WAIT: Duration = Duration::from_millis(50);
@@ -588,6 +591,10 @@ struct Nav {
     /// key, whichever comes first. Apart from [`Nav::message`], which may come meanwhile from
     /// elsewhere (a page's warning) and is there when this goes.
     notice: Option<String>,
+    /// Why the file shown went to its backend, where its name said another format, after the
+    /// file's name ([`crate::source::why`]). A [`Nav::notice`] that starts with it starts with a
+    /// warning: black on yellow, and for [`WARNING`].
+    reason: Option<String>,
     /// Where what is shown lists its contents, if it says ([`Source::contents`]): where the
     /// `contents` command goes, offered only with one.
     contents: Option<Landmark>,
@@ -762,21 +769,21 @@ impl Moment {
         self.0
     }
 
-    /// Whether the message `shown`, if one is, is to go at `now`: [`NOTICE`] after it was first seen
-    /// here. With none shown, there is no moment.
-    fn over(&mut self, shown: bool, now: Instant) -> bool {
+    /// Whether the message shown, if one is, is to go at `now`: `shown`, how long it has, after it
+    /// was first seen here. With none shown, there is no moment.
+    fn over(&mut self, shown: Option<Duration>, now: Instant) -> bool {
         match (shown, self.0) {
-            (false, _) => {
+            (None, _) => {
                 self.0 = None;
                 false
             }
-            (true, Some(until)) if now >= until => {
+            (Some(_), Some(until)) if now >= until => {
                 self.0 = None;
                 true
             }
-            (true, Some(_)) => false,
-            (true, None) => {
-                self.0 = now.checked_add(NOTICE);
+            (Some(_), Some(_)) => false,
+            (Some(lasts), None) => {
+                self.0 = now.checked_add(lasts);
                 false
             }
         }
@@ -1109,6 +1116,7 @@ impl Nav {
             typed: String::new(),
             message: None,
             notice: None,
+            reason: None,
             contents: None,
             drawn: std::cell::RefCell::default(),
             was: None,
@@ -2066,6 +2074,18 @@ impl Nav {
         out
     }
 
+    /// The warning that the notice shown starts with, if it does: why the file went to its backend
+    /// ([`Nav::reason`]).
+    fn warned(&self) -> Option<&str> {
+        let reason = self.reason.as_deref()?;
+        self.notice.as_deref().is_some_and(|notice| notice.starts_with(reason)).then_some(reason)
+    }
+
+    /// How long the notice shown has the status line, if one is shown: longer for a warning.
+    fn notice_lasts(&self) -> Option<Duration> {
+        self.notice.as_ref().map(|_| if self.warned().is_some() { WARNING } else { NOTICE })
+    }
+
     /// What the status line says when the file changed on disk, the longest first: with the key
     /// that reloads it, if one is bound, then shorter. None for a file as it was read.
     fn warnings(&self) -> Vec<String> {
@@ -2087,10 +2107,12 @@ impl Nav {
         if !self.typed.is_empty() {
             return (self.typing(width), None, None);
         }
-        // A message that takes the whole line is all it says, as much of it as fits.
+        // A message that takes the whole line is all it says, as much of it as fits, and a warning
+        // it starts with is painted as one.
         if let Some(notice) = &self.notice {
             let line = format!(" {}", cut(notice, width.saturating_sub(2)));
-            return (printable(&line.chars().chain(std::iter::repeat(' ')).take(width).collect::<String>()), None, None);
+            let span = self.warned().map(|reason| (1, chars(reason).saturating_add(1).min(chars(&line))));
+            return (printable(&line.chars().chain(std::iter::repeat(' ')).take(width).collect::<String>()), span, None);
         }
         let zoom = if self.zoom == Zoom::Width { "width".to_owned() } else { format!("{} per row", self.per_row) };
         let slot = if rendering { '…' } else { ' ' };
@@ -2531,8 +2553,8 @@ impl Level {
             ..Nav::new(pages, source.pages(), zoom)
         };
         // Why its backend opens it, where its name said another, and then where its contents are.
-        let why = why.map(|why| format!("{name}: {why}"));
-        nav.notice = match (why, nav.offer()) {
+        nav.reason = why.map(|why| format!("{name}: {why}"));
+        nav.notice = match (nav.reason.clone(), nav.offer()) {
             (Some(why), Some(offer)) => Some(format!("{why} · {offer}")),
             (why, offer) => why.or(offer),
         };
@@ -3887,7 +3909,7 @@ impl Pager<'_> {
     /// ([`Moment`]), and the line comes back: whether it went, at `now`. A key takes the line back
     /// sooner, by itself ([`Nav::key`]).
     fn notice_on(&mut self, now: Instant) -> bool {
-        let over = self.moment.over(self.level.nav.notice.is_some(), now);
+        let over = self.moment.over(self.level.nav.notice_lasts(), now);
         if over {
             self.level.nav.notice = None;
         }
@@ -4592,6 +4614,7 @@ impl Pager<'_> {
         // opened whole is: what the file says on opening is said, unless a key had the line said else.
         let notice = level.nav.notice.take().filter(|_| opened);
         level.nav.notice = self.level.nav.notice.take().or(notice);
+        level.nav.reason = level.nav.reason.take().or_else(|| self.level.nav.reason.take());
         if let Some(name) = &level.seeking {
             level.links = level.source.links();
             level.linked = true;
@@ -5459,21 +5482,44 @@ mod tests {
     fn a_message_on_the_whole_line_has_it_for_a_moment() {
         let (start, ms) = (Instant::now(), Duration::from_millis);
         let mut moment = Moment::default();
-        assert!(!moment.over(false, start) && moment.due().is_none());
-        assert!(!moment.over(true, start));
+        assert!(!moment.over(None, start) && moment.due().is_none());
+        assert!(!moment.over(Some(NOTICE), start));
         assert_eq!(moment.due(), Some(start + NOTICE));
-        assert!(!moment.over(true, start + ms(999)));
-        assert!(moment.over(true, start + ms(1000)) && moment.due().is_none(), "over, once");
+        assert!(!moment.over(Some(NOTICE), start + ms(999)));
+        assert!(moment.over(Some(NOTICE), start + ms(1000)) && moment.due().is_none(), "over, once");
         // Said again by a key half way through: a moment from then.
-        assert!(!moment.over(true, start + ms(2000)));
+        assert!(!moment.over(Some(NOTICE), start + ms(2000)));
         moment.key();
-        assert!(!moment.over(true, start + ms(2500)));
-        assert!(!moment.over(true, start + ms(3100)), "not the first one's end");
-        assert!(moment.over(true, start + ms(3500)));
+        assert!(!moment.over(Some(NOTICE), start + ms(2500)));
+        assert!(!moment.over(Some(NOTICE), start + ms(3100)), "not the first one's end");
+        assert!(moment.over(Some(NOTICE), start + ms(3500)));
         // Taken back by a key that says nothing: no moment left under way.
-        assert!(!moment.over(true, start + ms(4000)));
+        assert!(!moment.over(Some(NOTICE), start + ms(4000)));
         moment.key();
-        assert!(!moment.over(false, start + ms(4100)) && moment.due().is_none());
+        assert!(!moment.over(None, start + ms(4100)) && moment.due().is_none());
+        // A warning has the line for longer.
+        assert!(!moment.over(Some(WARNING), start + ms(5000)));
+        assert_eq!(moment.due(), Some(start + ms(5000) + WARNING));
+    }
+
+    /// Why a file went to its backend is a warning on the whole status line: black on yellow, the
+    /// offer of contents after it as the rest of the line is, and for [`WARNING`]. Another notice,
+    /// with the reason still known, is no warning.
+    #[test]
+    fn a_files_reason_is_a_warning_on_the_whole_line_for_longer() {
+        const YELLOW: &str = "\x1b[0;1;30;43m";
+        let painted = |nav: &Nav| String::from_utf8(nav.painted("t.dot", 80, false)).unwrap();
+        let mut nav = reader(0, 12, 40, 40);
+        let reason = "t.dot: Word, by its container and name, over Graphviz";
+        nav.reason = Some(reason.to_owned());
+        nav.notice = Some(format!("{reason} · Contents: T"));
+        assert!(painted(&nav).starts_with(&format!("\x1b[7m {YELLOW}{reason}\x1b[0;7m · Contents: T ")), "{:?}", painted(&nav));
+        assert_eq!(nav.notice_lasts(), Some(WARNING));
+        nav.notice = Some("Contents: T".to_owned());
+        assert!(!painted(&nav).contains(YELLOW));
+        assert_eq!(nav.notice_lasts(), Some(NOTICE));
+        nav.notice = None;
+        assert!(!painted(&nav).contains(YELLOW) && nav.notice_lasts().is_none());
     }
 
     /// A setting's key, the viewer's taking none: on what has it, it goes to the next named value
