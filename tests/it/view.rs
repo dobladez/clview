@@ -1427,3 +1427,139 @@ fn a_bad_worker_name_is_refused_without_repeating_it() {
     assert!(!out.stderr.contains(&b'\x1b'), "{}", String::from_utf8_lossy(&out.stderr));
     assert!(text(&out.stderr).contains("no such worker"), "{}", text(&out.stderr));
 }
+
+/// `clv --which paths…`, with the config at `home`.
+fn which(home: &Path, paths: &[&Path]) -> Output {
+    let paths: Vec<&str> = paths.iter().map(|path| path.to_str().unwrap()).collect();
+    clv_with_config_home(home, &[&["--which"][..], &paths].concat())
+}
+
+/// `bytes` written as `name` in the directory of the test `test`.
+fn kept(test: &str, name: &str, bytes: &[u8]) -> PathBuf {
+    let path = tmp(test, name);
+    std::fs::write(&path, bytes).unwrap();
+    path
+}
+
+/// `--which` says each backend's claim on a file and what it rests on, the one chosen first and
+/// marked, then the rest from the strongest: a compound file named `.dot` is Word's by its
+/// container and its name, over Graphviz's name; a text `.dot` is Graphviz's; a zip that holds a
+/// file in `word/` is Word's by its content, over the zip; and a zip of nothing known is a zip.
+#[cfg(all(feature = "convert", feature = "word", feature = "zip"))]
+#[test]
+fn which_says_each_claim_on_a_file_and_marks_the_one_chosen() {
+    let home = crate::bin::config_home("which-claims", "");
+    let compound: Vec<u8> = [0xD0, 0xCF, 0x11, 0xE0, 0xA1, 0xB1, 0x1A, 0xE1].into_iter().chain(std::iter::repeat_n(0, 504)).collect();
+    let template = kept("which-claims", "template.dot", &compound);
+    let graph = kept("which-claims", "graph.dot", b"digraph { a -> b }\n");
+    let document = crate::zip::archive(&tmp("which-claims", "report.docx"), &[("word/document.xml", b"<w/>".to_vec())]);
+    let archive = crate::zip::archive(&tmp("which-claims", "files.zip"), &[("readme.txt", b"hello".to_vec())]);
+    let out = which(&home, &[&template, &graph, &document, &archive]);
+    assert!(out.status.success() && out.stderr.is_empty(), "{}", text(&out.stderr));
+    let said = format!(
+        "\
+{}
+  Word       container and name (a compound file, .dot)   chosen
+  Graphviz   name (.dot)
+{}
+  Graphviz   name (.dot)   chosen
+{}
+  Word   content (a zip with a file in word/)   chosen
+  zip    container (a zip's signature)
+{}
+  zip   container (a zip's signature)   chosen
+",
+        template.display(),
+        graph.display(),
+        document.display(),
+        archive.display()
+    );
+    assert_eq!(text(&out.stdout), said);
+}
+
+/// A compressed file is no archive, so `--which` goes one step further, to what it unpacks to: a
+/// PDF, a tar, or a file that no backend claims (one compressed twice). A gzipped drawing is the
+/// drawings' backend's by its content, so nothing is unpacked for it. A file that doesn't unpack
+/// says why.
+#[cfg(all(feature = "tar", feature = "image", feature = "pdf", feature = "svg"))]
+#[test]
+fn which_goes_one_step_through_a_compression() {
+    use crate::tar::{gzip, tar};
+    let home = crate::bin::config_home("which-packed", "");
+    let paper = kept("which-packed", "paper.pdf.gz", &gzip(&crate::fixtures::letter("Packed", 1)));
+    let bundle = kept("which-packed", "bundle.tgz", &gzip(&tar(&[("a.txt", b"a".to_vec())])));
+    let twice = kept("which-packed", "twice.gz", &gzip(&gzip(b"plain text\n")));
+    let drawing = kept("which-packed", "drawing.svgz", &gzip(br#"<svg xmlns="http://www.w3.org/2000/svg" width="4" height="4"/>"#));
+    let out = which(&home, &[&paper, &bundle, &twice, &drawing]);
+    assert!(out.status.success() && out.stderr.is_empty(), "{}", text(&out.stderr));
+    let said = format!(
+        "\
+{}
+  gzip   container (gzip's signature)   chosen
+  unpacked:
+    PDF   content (%PDF- at its start)   chosen
+{}
+  gzip   container (gzip's signature)   chosen
+  unpacked:
+    tar   content (a tar header, its checksum right)   chosen
+{}
+  gzip   container (gzip's signature)   chosen
+  unpacked:
+    no backend claims it
+{}
+  svgz   content (gzipped, a root element svg)   chosen
+  gzip   container (gzip's signature)
+",
+        paper.display(),
+        bundle.display(),
+        twice.display(),
+        drawing.display()
+    );
+    assert_eq!(text(&out.stdout), said);
+    let broken = kept("which-packed", "broken.gz", b"\x1f\x8b\x08 and then nothing that gzip wrote");
+    let out = which(&home, &[&broken]);
+    let lines: Vec<String> = text(&out.stdout).lines().map(str::to_owned).collect();
+    assert!(out.status.success() && lines.len() == 3, "{lines:?}");
+    assert!(lines[2].starts_with(&format!("  unpacked: {}: ", broken.display())), "{lines:?}");
+}
+
+/// `--which` says a directory as one, and a file that no backend claims. A name is made
+/// printable. A file that can't be read stops it with the error, after what it said of the files
+/// before; and with no file, it asks for one.
+#[test]
+fn which_says_a_directory_and_a_file_no_backend_claims_and_stops_at_one_it_cannot_read() {
+    let home = crate::bin::config_home("which-others", "");
+    let unknown = kept("which-others", "notes.xyz", b"plain words\n");
+    let odd = kept("which-others", "odd\x1b[31m.xyz", b"plain words\n");
+    let dir = tmp("which-others", "photos");
+    std::fs::create_dir_all(&dir).unwrap();
+    let missing = tmp("which-others", "gone.pdf");
+    let out = which(&home, &[&dir, &unknown, &odd, &missing, &unknown]);
+    let shown = odd.display().to_string().replace('\x1b', "\u{FFFD}");
+    let said = format!(
+        "{}\n  a directory: its files are shown as a list\n{}\n  no backend claims it\n{shown}\n  no backend claims it\n",
+        dir.display(),
+        unknown.display()
+    );
+    assert_eq!(text(&out.stdout), said, "nothing after the file that can't be read");
+    assert!(!out.status.success() && text(&out.stderr).starts_with(&format!("clv: {}: ", missing.display())), "{}", text(&out.stderr));
+    let none = clv_with_config_home(&home, &["--which"]);
+    assert!(!none.status.success() && none.stdout.is_empty());
+    assert_eq!(text(&none.stderr), "clv: missing file\n");
+}
+
+/// A table of the reader's config claims by the config, and `--which` runs no tool to say so: the
+/// command of the table, which would write a file, wrote none.
+#[cfg(feature = "convert")]
+#[test]
+fn which_says_a_tool_of_the_config_and_runs_none() {
+    let ran = tmp("which-tool", "ran");
+    let _ = std::fs::remove_file(&ran);
+    let table = format!("[tool.Mine]\nextensions = [\"dot\"]\nrun = [\"touch\", \"{}\"]\n", ran.display());
+    let home = crate::bin::config_home("which-tool", &table);
+    let graph = kept("which-tool", "graph.dot", b"digraph { a -> b }\n");
+    let out = which(&home, &[&graph]);
+    assert!(out.status.success() && out.stderr.is_empty(), "{}", text(&out.stderr));
+    assert_eq!(text(&out.stdout), format!("{}\n  Mine   config (a table of your config, .dot)   chosen\n", graph.display()));
+    assert!(!ran.exists(), "the tool ran");
+}

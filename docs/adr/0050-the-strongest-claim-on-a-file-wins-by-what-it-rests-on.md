@@ -133,8 +133,10 @@ kind above and on those that the order still settles).
 
 ## Consequences
 
-- **Positive:** one rule decides, and the manual says it whole. The converters ask no other
-  backend. A new backend says its rung and needs a place in the order only against claims on that
+- **Positive:** one rule decides, and `clv --which FILE…` shows it at work: each claim on a
+  file, and the one chosen
+  ([Which backend shows a file](../usage.md#which-backend-shows-a-file)). The converters ask no
+  other backend. A new backend says its rung and needs a place in the order only against claims on that
   rung. Misnamed zips go to the backend that reads them.
 - **Accepted:** six rungs where there were two. A file with an extension of a tool that clv ships
   and an Emacs mode line that names Org goes to the tool: both claims are on the name rung, and

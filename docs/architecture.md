@@ -416,6 +416,16 @@ the strongest:
 backend whose formats go by the file's name comes first. So a backend claims whatever it would
 open and says truly how it knows, and no backend asks another about a file.
 
+`--which` prints the claims ([Which backend shows a file](usage.md#which-backend-shows-a-file)).
+`view::say_which` handles it once the config is read and the backends are configured, so that
+the external tools' claims are there. `source::which` opens each file as far as its first 1024
+bytes and gives its `claims` and the one `chosen`, as a `Which`. Nothing is opened, and no
+program runs. Where the backend chosen wraps another file, `Backend::unwrapped` gives that
+file's first bytes and the backends that it is opened among, and `which` gives the claims on it
+too, one step and no further. Only the tar backend implements it, for a compression: a tar
+within goes among the tar backend alone, and any other file among the other backends, as
+`Tar::open` picks.
+
 The spreadsheet, epub, Org and Mermaid backends go through `opener` too, among the other backends,
 for the PDF, HTML or SVG that they make. So do the tar backend, for what a file compressed alone
 unpacks to, and the external tools' backend, for whatever its program writes. A file's first bytes

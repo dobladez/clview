@@ -140,3 +140,37 @@ Ties at one rung that the order settles, after the change:
 - **The tests' temporary files.** `/tmp` on this machine is a 2 GB tmpfs with a quota for each
   user, and a run of `tests/it/` filled it: the run stopped with its log cut. The runs here set
   `TMPDIR` to a directory under `target/`.
+
+## `--which`
+
+- **Where it is handled.** `view::say_which` runs after the config is read and the backends are
+  configured, since the external tools' claims come from the config. It runs before
+  `file_args`' callers lay anything out, and it takes the files as a run does.
+- **One step through a compression.** The contract gained `Backend::unwrapped`: the file that
+  a backend's file wraps, as far as its first bytes, and the backends that it is opened among.
+  Only the tar backend implements it. `source::which` follows it once. A file compressed twice
+  says `no backend claims it` for what it unpacks to, as `clv` refuses to show it.
+- **What it does not do.** It lists no archive's files, and it does not follow a file to what
+  its backend makes of it (a workbook's PDF, a tool's output). The manual says both.
+- **A gzipped drawing.** The SVG backend claims an `.svgz` by its content, which it reads
+  through the gzip. So `--which` shows that claim as chosen, and gzip's below it, with no
+  `unpacked:` step: the backend chosen is not the one that unwraps.
+- **Seen with `--which`, and left alone.** `notes.md.gz` unpacks to a file that no backend
+  claims: what a file unpacks to keeps the whole name, so no extension of Markdown matches. It
+  was so before this spec. A candidate for the backlog: drop the compression's extension from
+  the name that the other backends are asked with.
+- **Tests, each seen failing.** All in `tests/it/view.rs`, the change reverted in the tree and
+  the files put back and compared with their copies.
+  - With the option not handled in `view`, all four fail:
+    `which_says_each_claim_on_a_file_and_marks_the_one_chosen`,
+    `which_goes_one_step_through_a_compression`,
+    `which_says_a_directory_and_a_file_no_backend_claims_and_stops_at_one_it_cannot_read` and
+    `which_says_a_tool_of_the_config_and_runs_none`.
+  - With the tar backend's `unwrapped` answering `None`, `which_goes_one_step_…` fails: no
+    `unpacked:` lines.
+  - With the paths written as given, not through `printable`, `which_says_a_directory_…`
+    fails: the ESC of a file's name reaches stdout.
+- **The gates before this commit.** `cargo fmt --check` and `cargo clippy --all-targets -j 2 --
+  -D warnings` pass. `cargo test -j 2 --no-fail-fast`: 807 unit tests pass and 1 fails, 13 of
+  `tests/docs.rs` pass, 482 of `tests/it/` pass and 4 fail. The 5 that fail are the 5 that fail
+  on this machine without the change (above).

@@ -122,7 +122,11 @@ const OPTIONS: &[OptionSpec] = &[
         ..flag(GENERATE_CONFIG, "write a config that sets nothing, each setting commented out, where clv reads one, and exit")
     },
     OptionSpec { config: Settable::No(ASKS), ..flag(PRINT_CONFIG, "print the config in effect, and exit") },
+    OptionSpec { config: Settable::No(ASKS_OF_FILES), ..flag(WHICH, "say which backend shows each file, and by what claim, and exit") },
 ];
+
+/// Why a config can't set the option that asks about files.
+const ASKS_OF_FILES: &str = "it asks about the files given, once";
 
 /// Why a config can't set the options that ask for one to be written or printed.
 const ASKS: &str = "it asks for a config, once";
@@ -149,6 +153,7 @@ const CONFIG: &str = "--config";
 const NO_CONFIG: &str = "--no-config";
 const GENERATE_CONFIG: &str = "--generate-config";
 const PRINT_CONFIG: &str = "--print-config";
+const WHICH: &str = "--which";
 /// The value of `--per-row` for a page as wide as the window.
 const WIDTH: &str = "width";
 
@@ -680,6 +685,81 @@ fn generate(options: &Parsed<'_>, catalog: &Catalog, settings: &[&'static Settin
     let template = config::written(catalog, &Parsed::default(), &config::Config::default(), settings, &commands::Keymaps::new(settings));
     config::generate(&path, &template)?;
     crate::stdout_line(format_args!("{}", printable(&config::whole(&path).display().to_string())))
+}
+
+/// `--which`: says, for each file given, each backend's claim on it and what the claim rests on,
+/// the one chosen first and marked, then the rest from the strongest
+/// ([`crate::source::which`]). It lays nothing out and runs no external tool: it reads a file's
+/// first bytes, and of a compressed file the first bytes of what it unpacks to, which it says
+/// too. A directory is said as one. A file that can't be read stops it, after what it said of the
+/// files before.
+fn say_which(options: &Parsed<'_>, backends: &[&'static dyn Backend]) -> Result<(), CliError> {
+    let mut lines = Vec::new();
+    let mut failed = None;
+    for path in file_args(options)? {
+        if std::fs::metadata(path).is_ok_and(|meta| meta.is_dir()) {
+            lines.extend([printable(path), "  a directory: its files are shown as a list".to_owned()]);
+            continue;
+        }
+        match crate::source::which(path, backends) {
+            Ok(which) => {
+                lines.push(printable(path));
+                claimed(&which, 2, &mut lines);
+            }
+            Err(why) => {
+                failed = Some(why);
+                break;
+            }
+        }
+    }
+    let text: String = lines.iter().map(|line| format!("{line}\n")).collect();
+    let mut stdout = std::io::stdout().lock();
+    stdout.write_all(text.as_bytes()).and_then(|()| stdout.flush()).map_err(CliError::Stdout)?;
+    failed.map_or(Ok(()), |why| Err(why.into()))
+}
+
+/// What `--which` says of the claims on a file, onto `lines`, each `indent` spaces in and made
+/// printable: a line for each claim, its format, then what it rests on, the rung and in brackets
+/// what the backend found and the extension; the one chosen first, marked, then the rest from the
+/// strongest, those on one rung in the backends' order. Then, of a file that its backend unwraps,
+/// the claims on what it wraps, two spaces further in.
+fn claimed(which: &crate::source::Which, indent: usize, lines: &mut Vec<String>) {
+    let pad = " ".repeat(indent);
+    if which.claims.is_empty() {
+        lines.push(format!("{pad}no backend claims it"));
+        return;
+    }
+    let rests = |claim: &crate::source::Claim| {
+        let name = claim.name.map(|name| format!(".{name}"));
+        let found: Vec<&str> = [Some(claim.found).filter(|found| !found.is_empty()), name.as_deref()].into_iter().flatten().collect();
+        match found.is_empty() {
+            true => claim.basis.says().to_owned(),
+            false => format!("{} ({})", claim.basis.says(), found.join(", ")),
+        }
+    };
+    let mut order: Vec<usize> = (0..which.claims.len()).collect();
+    // A stable sort: the one chosen, then the strongest, each rung in the order asked.
+    order.sort_by_key(|at| (which.chosen != Some(*at), which.claims.get(*at).map(|claim| std::cmp::Reverse(claim.basis))));
+    let rows: Vec<(bool, String, String)> = order
+        .iter()
+        .filter_map(|at| which.claims.get(*at).map(|claim| (which.chosen == Some(*at), printable(claim.format), printable(&rests(claim)))))
+        .collect();
+    let widest = |cell: fn(&(bool, String, String)) -> &String| rows.iter().map(|row| cell(row).chars().count()).max().unwrap_or(0);
+    let (formats, rested) = (widest(|row| &row.1), widest(|row| &row.2));
+    for (chosen, format, rests) in &rows {
+        lines.push(match chosen {
+            true => format!("{pad}{format:<formats$}   {rests:<rested$}   chosen"),
+            false => format!("{pad}{format:<formats$}   {rests}"),
+        });
+    }
+    match &which.wraps {
+        Some(Ok(wrapped)) => {
+            lines.push(format!("{pad}unpacked:"));
+            claimed(wrapped, indent.saturating_add(2), lines);
+        }
+        Some(Err(why)) => lines.push(format!("{pad}unpacked: {}", printable(why))),
+        None => {}
+    }
 }
 
 /// Refuses a file, or the other of `--generate-config` and `--print-config`, given with `asked`:
@@ -1283,6 +1363,9 @@ fn view(args: &[String], backends: &'static [&'static dyn Backend]) -> Result<()
     let keymaps = commands::Keymaps::bound(&settings, &config.keys).map_err(|(line, why)| config.wrong(line, &why))?;
     if options.has(PRINT_CONFIG) {
         return print_config(&options, &config, &catalog, &settings, &keymaps);
+    }
+    if options.has(WHICH) {
+        return say_which(&options, backends);
     }
     let paths = file_args(&options)?;
     let asked = asked(&options, &catalog, &settings)?;

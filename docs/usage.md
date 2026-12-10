@@ -69,6 +69,7 @@ clv --password PW secret.pdf
 | `--no-config` | read no config. Not with `--config` |
 | `--generate-config` | write a config that sets nothing, each setting commented out, where clv reads one; print its path, whole; and exit ([The config file](#the-config-file)). It takes no file |
 | `--print-config` | print the config in effect, from the file and the command line, and exit. It takes no file |
+| `--which` | say which backend shows each file given, and by what claim, and exit ([Which backend shows a file](#which-backend-shows-a-file)) |
 
 Printed without the pager, pages follow the zoom too, a row of them under another: `--per-row 3`
 prints three to a row, `--per-row width` one to a row as wide as the window, and `auto` two to a row
@@ -1107,6 +1108,47 @@ that only another backend takes is refused, since it would do nothing for the fi
 | [PDFs](#pdfs) | `%PDF-` at their start; or, as a mark, further in their first 1024 bytes | `--password PW`: the user or the owner password of an encrypted PDF |
 | [Images](#images) | Their signature: PNG, JPEG, GIF, WebP, TIFF, BMP, ICO, QOI, JPEG XL, OpenEXR, Radiance HDR, PNM and farbfeld. A signature in letters is only a mark in a file that may be text; and TGA, which has no signature, by its `.tga` name | none |
 | [Zip archives](#archives) | Their signature (`PK`), whatever their name, a container's: jars, cbz comics and other zips that aren't documents, workbooks or books, as directories | none |
+
+### Which backend shows a file
+
+`clv --which FILE…` says why a file goes where it goes. For each file, it prints each backend's
+claim: the format, what the claim rests on, and in brackets what the backend found and the
+extension. The claim that wins comes first, marked `chosen`. The others follow, from the
+strongest:
+
+```
+$ clv --which template.dot graph.dot report.docx
+template.dot
+  Word       container and name (a compound file, .dot)   chosen
+  Graphviz   name (.dot)
+graph.dot
+  Graphviz   name (.dot)   chosen
+report.docx
+  Word   content (a zip with a file in word/)   chosen
+  zip    container (a zip's signature)
+```
+
+`--which` reads a file's first 1024 bytes. It lays nothing out and runs no external tool, so it
+answers at once, and it says a tool's claim whether or not the tool's program is installed or
+approved.
+
+- **A compressed file** is no archive, so `--which` goes one step further and says what the file
+  unpacks to, under `unpacked:`. That is a tar archive, or one file:
+
+  ```
+  paper.pdf.gz
+    gzip   container (gzip's signature)   chosen
+    unpacked:
+      PDF   content (%PDF- at its start)   chosen
+  ```
+
+- **An archive** is said as an archive. `--which` does not list the files in it.
+- **A directory** is said as a directory.
+- **A file that no backend claims** says `no backend claims it`.
+- **A file that clv can't read** stops `--which` with the error, after the files before it.
+
+`--which` says who takes the file, not what happens next: a spreadsheet goes on as the PDF that
+it prints to, and an external tool's output goes to the backend that opens it.
 
 ### PDFs
 

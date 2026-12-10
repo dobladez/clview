@@ -22,7 +22,8 @@ use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 
 use super::tree::Tree;
 use super::{
-    Again, BACKENDS, Backend, Badge, Basis, Bounded, Claim, Container, Format, HEAD, Input, Listing, Near, Opened, Ready, Reopenable, Start, opener,
+    Again, BACKENDS, Backend, Badge, Basis, Bounded, Claim, Container, Format, HEAD, Input, Listing, Near, Opened, Ready, Reopenable, Start,
+    Unwrapped, opener,
 };
 use crate::args::{OptionSpec, Parsed};
 
@@ -89,6 +90,22 @@ impl Backend for Tar {
             Some(codec) => Some(Claim::by(Basis::Container, codec.format().name, codec.signature())),
             None => is_tar(head).then_some(Claim::by(Basis::Content, Codec::None.format().name, "a tar header, its checksum right")),
         }
+    }
+
+    /// What a compressed file unpacks to, read as far as its first bytes: a tar, which is this
+    /// backend's alone, or a file compressed alone, which is any other's ([`alone`]).
+    fn unwrapped(&self, input: Input) -> Option<Result<Unwrapped, String>> {
+        let codec = Codec::of(&input.head)?;
+        let (path, made) = (input.path.clone(), input.made());
+        let unwrapped = Raw::of(input).and_then(|raw| {
+            let head = unpacked_head(&raw, codec, &path)?;
+            if is_tar(&head) {
+                let again: Again = Arc::new(|| Err("a tar is read as an archive".into()));
+                return Ok((Input::held(path, head, again), vec![&Tar as &dyn Backend]));
+            }
+            Ok(alone(path, raw, codec, head, made))
+        });
+        Some(unwrapped)
     }
 
     fn open(&self, input: Input, options: &Parsed<'_>) -> Result<Opened, String> {

@@ -177,6 +177,50 @@ pub(crate) struct Claim {
     not(all(feature = "convert", feature = "pdf", feature = "zip", feature = "word")),
     allow(dead_code, reason = "how a claim is made depends on the backends built")
 )]
+impl Basis {
+    /// The rung, as `--which` says it.
+    pub(crate) fn says(self) -> &'static str {
+        match self {
+            Self::Mark => "mark",
+            Self::Name => "name",
+            Self::Container => "container",
+            Self::ContainerAndName => "container and name",
+            Self::Content => "content",
+            Self::Config => "config",
+        }
+    }
+}
+
+/// The file that another wraps, and the backends that it is opened among
+/// ([`Backend::unwrapped`]).
+pub(crate) type Unwrapped = (Input, Vec<&'static dyn Backend>);
+
+/// What `--which` says of a file ([`which`]): each claim on it, in the backends' order, and the
+/// one chosen; and where the backend chosen unwraps the file (a compression), the same of the
+/// file that it wraps, or why that can't be read.
+pub(crate) struct Which {
+    pub(crate) claims: Vec<Claim>,
+    pub(crate) chosen: Option<usize>,
+    pub(crate) wraps: Option<Result<Box<Which>, String>>,
+}
+
+/// The claims of `backends` on the file at `path`, and the one chosen, as a file is given to a
+/// backend ([`opener`]), with nothing opened. A file that its backend unwraps is followed one
+/// step, to the file that it wraps, and no further.
+pub(crate) fn which(path: &str, backends: &[&dyn Backend]) -> Result<Which, String> {
+    let bare = |claims: Vec<(&dyn Backend, Claim)>| claims.into_iter().map(|(_, claim)| claim).collect();
+    let input = Input::open(path)?;
+    let all = claims(backends, &input.path, &input.head);
+    let at = chosen(&all, &input.path);
+    let wraps = at.and_then(|at| all.get(at)).and_then(|(backend, _)| backend.unwrapped(input)).map(|unwrapped| {
+        unwrapped.map(|(input, among)| {
+            let all = claims(&among, &input.path, &input.head);
+            Box::new(Which { chosen: chosen(&all, &input.path), claims: bare(all), wraps: None })
+        })
+    });
+    Ok(Which { claims: bare(all), chosen: at, wraps })
+}
+
 impl Claim {
     /// A claim to open a file as `format`, on `basis`, by what was `found` in its first bytes.
     pub(crate) const fn by(basis: Basis, format: &'static str, found: &'static str) -> Self {
@@ -221,6 +265,13 @@ pub(crate) trait Backend: Sync {
     /// `None` for a file it doesn't open. Of the claims on a file, the strongest wins ([`opener`]),
     /// so a backend claims whatever it would open, and says truly how it knows.
     fn claim(&self, path: &str, head: &[u8]) -> Option<Claim>;
+    /// The file that `input` wraps, where this backend's file is another file compressed, read as
+    /// far as that file's first bytes, with the backends that it is opened among; or why it can't
+    /// be read. What `--which` asks next of a file that this backend is chosen for. `None` by
+    /// default, and for a file that wraps none.
+    fn unwrapped(&self, _input: Input) -> Option<Result<Unwrapped, String>> {
+        None
+    }
     /// `input` opened, with the values `options` gives its own options: its pages, or for a file
     /// that holds files (an archive), a container of them. A backend that lays a file out for the
     /// room it is shown in ([`Backend::open_at`]) takes a room of its own here.
@@ -740,7 +791,7 @@ impl Input {
     /// The file at `path` in another, which starts with `head` (its first [`HEAD`] bytes, or all
     /// of a shorter file) and which `again` reads whole.
     #[cfg_attr(
-        not(any(feature = "convert", feature = "mermaid", feature = "sheet", feature = "epub", feature = "org", test)),
+        not(any(feature = "convert", feature = "mermaid", feature = "sheet", feature = "epub", feature = "org", feature = "tar", test)),
         expect(dead_code, reason = "only what a backend hands another is held so")
     )]
     fn held(path: String, head: Vec<u8>, again: Again) -> Self {

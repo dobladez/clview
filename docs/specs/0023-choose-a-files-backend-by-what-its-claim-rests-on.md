@@ -174,7 +174,7 @@ None blocks it. The inventory of every backend's claim is in the implementation 
   account of how clv picks a backend, CHANGELOG. *Files:* `src/source.rs`, `src/source/*.rs`,
   `docs/`. *Verify:* `cargo test -j 2`, with the `.dot` tests of spec 0022 still green, and
   `--bin clv the_strongest_claim` for the ranking.
-- [ ] **`--which`** — the option, its output, one step through a compression, and its tests. Its
+- [x] **`--which`** — the option, its output, one step through a compression, and its tests. Its
   docs: usage, CHANGELOG, CONTRIBUTING's Tests. *Files:* `src/view/mod.rs`, `src/source.rs`,
   `src/source/tar.rs`, `tests/it/view.rs`, `docs/`. *Verify:* `cargo test -j 2 --test it which`.
 

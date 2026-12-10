@@ -41,6 +41,10 @@ works today. A version's section becomes the notes of its
   on the right of its page, and `/` searches them, after the slide's text. A PowerPoint 97-2003
   presentation shows its notes too.
 
+- `clv --which FILE…` says which backend shows each file and why: each backend's claim, what it
+  rests on, and the one chosen. For a compressed file, it also says what the file unpacks to. It
+  opens nothing and runs no external tool.
+
 ### Changed
 
 - How a file starts wins over its name. Each backend says what its claim on a file rests on, and

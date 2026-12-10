@@ -280,7 +280,9 @@ CodeQL's default setup scans the Rust and the workflows.
   `--generate-config` (`generate_config_…`): the template written once, its path printed, never
   written over, and the same as `--no-config --print-config`; `--print-config`
   (`print_config_…`): what the file and the command line set, printed as a config that reads
-  back the same. What a
+  back the same. `--which` (`which_…`): each claim on a file and the one chosen, one step
+  through a compression, a directory, a file that no backend claims, a name made printable, a
+  file that can't be read, and a tool of the config that it doesn't run. What a
   config's text gives is unit-tested in `src/view/config.rs`, with a property test that no text
   of a config panics.
 - **`tests/it/view_pager.rs`**: the pager on a pseudo-terminal from script(1), keys in through its
