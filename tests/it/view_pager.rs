@@ -6831,7 +6831,28 @@ pub(crate) fn fake_dot(test: &str) -> &'static str {
         std::fs::write(&program, fake_dot_script()).unwrap();
         std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
     }
+    let d2 = dir.join("d2");
+    std::fs::write(&d2, fake_d2_script()).unwrap();
+    std::fs::set_permissions(&d2, std::fs::Permissions::from_mode(0o755)).unwrap();
     Box::leak(format!("{}:/bin:/usr/bin", dir.display()).into_boxed_str())
+}
+
+/// The fake `d2`'s script ([`fake_dot`]). It takes the command of clv's preset alone, `d2
+/// --bundle=false --target= <a file named .d2> -`, and fails on any other, saying which. It writes
+/// that file but for its comments, the lines that start with `#` ([`d2_text`]).
+#[cfg(feature = "convert")]
+fn fake_d2_script() -> String {
+    let sed = ["/usr/bin/sed", "/bin/sed"].into_iter().find(|sed| Path::new(sed).is_file()).unwrap();
+    let preset = r#"[ "$#" = 4 ] && [ "$1" = --bundle=false ] && [ "$2" = --target= ] && [ "$4" = - ]"#;
+    let named = r#"case "$3" in *.d2) ;; *) echo "fake d2: not a .d2 file: $3" >&2; exit 2 ;; esac"#;
+    format!("#!/bin/sh\n{preset} || {{ echo \"fake d2: not the preset's command: $*\" >&2; exit 2; }}\n{named}\nexec {sed} '/^#/d' \"$3\"\n")
+}
+
+/// A D2 file for the fake `d2`, which draws [`filled`] with `fill`: a comment, which the fake
+/// leaves out, before the drawing.
+#[cfg(feature = "convert")]
+pub(crate) fn d2_text(fill: &str) -> String {
+    format!("# A diagram.\n{}", filled(fill))
 }
 
 /// The fake `dot`'s script ([`fake_dot`]): its `sed` named by its absolute path, so that it runs
@@ -6939,6 +6960,30 @@ fn approve_tool_a_page_asks_a_allows_it_and_the_autosave_file_keeps_it() {
     assert_eq!(last_corner(&view, 1), [255, 0, 0], "the graph at once");
     view.press("q");
     assert!(view.finish().success());
+}
+
+/// A D2 file asks as a Graphviz file does, under its own name: `A` approves D2 and shows the
+/// diagram, which the fake `d2` writes only for the preset's command, and the autosave file keeps
+/// `d2`.
+#[cfg(all(feature = "convert", feature = "svg"))]
+#[test]
+fn approve_tool_a_d2_file_asks_and_a_shows_its_diagram() {
+    if !pty_works() {
+        return;
+    }
+    let terminal = Terminal { path: Some(fake_dot("allow-d2")), ..KITTY };
+    let (config, auto) = autosave_config("approve-tool-d2", "", "");
+    let diagram = crate::view::tmp("approve-tool-d2", "g.d2");
+    std::fs::write(&diagram, d2_text("red")).unwrap();
+    let command = format!("exec '{BIN}' '{}' --pager --config '{config}'", diagram.display());
+    let mut view = Session::start_command(terminal, &command, 80, 40);
+    assert_eq!(last_corner(&view, 1), NOTICE, "the card that asks");
+    view.press("A");
+    view.wait_until("allowed", |t| t.contains("D2 approved"));
+    assert_eq!(last_corner(&view, 2), [255, 0, 0], "the diagram");
+    view.press("q");
+    assert!(view.finish().success());
+    assert_eq!(autosaved(&auto), Some(vec![r#"approve-tools = ["d2"]"#.to_owned()]));
 }
 
 /// The blue-gray of a notice card's band ([`approve_tool_the_page_that_asks_is_a_notice_card`]).

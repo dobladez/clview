@@ -11,7 +11,7 @@ works today. A version's section becomes the notes of its
 - External tools show a format through a program of your machine. A `[tool.<Name>]` table in the
   config names the program and the extensions, and clv shows what the program writes: an SVG, a PDF,
   HTML or a picture. An external tool's `fences` draw a document's fenced blocks too. clv ships
-  external tools for Graphviz, PlantUML and Typst. Each runs once you approve it: `A` on the
+  external tools for Graphviz, PlantUML, D2 and Typst. Each runs once you approve it: `A` on the
   notice card that asks, or `--approve-tools graphviz,typst`. The card has a blue-gray band, so
   that it never looks like the file. Where a tool's program isn't installed, its files show a
   notice card that says so: install it, then press `r`. The cards and the messages quote the

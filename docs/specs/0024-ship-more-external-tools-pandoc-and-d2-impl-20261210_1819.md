@@ -9,8 +9,11 @@ surprises, and what a later reader would want.
   `d1b882b`. The owner asked for it: another session implements Spec-0023 in the main checkout at
   the same time.
 - `main` does not have Spec-0023 yet. The task for pictures doesn't touch a claim, so it
-  starts here. The presets' tasks wait for a merge of `main` once it has Spec-0023, as the spec's
-  Approach says.
+  starts here. The spec's Approach says to merge `main` once it has Spec-0023. The presets'
+  tasks did not wait for that: on 2026-12-10 the branch `spec-0023` held its inventory alone,
+  and no code. So the presets are built on `main`'s rule, where a preset yields a file that a
+  backend is sure of. Whichever branch merges second changes `Converter::converts` and its
+  tests for the other.
 - The spec's review (`spec-update`) ran in this session, just before. It wrote the Tasks and Done
   items, with the owner's answers, so step 3 of the recipe wrote none.
 - The programs are not installed on this machine (Linux). pandoc 3.14 and d2 v0.11.0 ran from
@@ -74,3 +77,33 @@ surprises, and what a later reader would want.
 - So the gates ran on that build, not on the manifest's dev profile (`opt-level = 1`, line
   tables). The tests' results don't depend on clv's own optimization. A panic's backtrace has no
   lines.
+
+## Task 2: the D2 preset
+
+- The preset is after PlantUML in `presets_written()`, so that `--help` lists the diagram tools
+  together. The unit test of the presets' list checks D2's command with its placeholders filled.
+- The fake `d2` of the tests (`fake_d2_script` in `tests/it/view_pager.rs`) fails on any command
+  but the preset's, and on a file not named `.d2`. So a test that shows a red drawing also checks
+  the command, and that a block's text reaches `d2` in a file named `in.d2`.
+- **The tests, each seen failing.** Without the preset in `presets_written()`, these fail:
+  `approve_tool_a_d2_file_is_refused_then_drawn_by_the_presets_command`,
+  `convert_fence_a_d2_block_is_drawn_once_d2_is_approved`,
+  `approve_tool_help_and_the_template_say_the_presets`,
+  `convert_help_tables_the_external_tools_in_80_columns`, the pager's
+  `approve_tool_a_d2_file_asks_and_a_shows_its_diagram`, and the unit test
+  `the_presets_read_and_a_commands_env_is_its_own`.
+- **The task's box stays open.** Its tests pass. Its *Verify* also asks for a look in kitty with
+  d2 installed, and this machine has no kitty. The built clv did show each sample through the
+  preset and the real d2 v0.11.0, printed with `--protocol kitty` and read back as PNG files.
+- **Discovery: `--target=` and an animated diagram.** The spec says that d2 refuses to write a
+  diagram of several boards to stdout without `--target=`. That holds for a plain diagram (exit
+  status 1, `multiboard output cannot be written to stdout`). A diagram that sets
+  `animate-interval` is written as one animated SVG of all its boards (`layer-zoom.d2`: 21,962
+  bytes, against 8,000 bytes for the root board with `--target=`). The preset's command is right
+  for both. The manual says both cases.
+- The samples are in `clview-samples`: seven diagrams in `tools/d2/`, and
+  `tools/markdown/d2-tour-connections.md` with four ` ```d2 ` blocks. Each was shown by clv 0.7.0
+  (`main`'s release build) through a `[tool.D2]` table with the preset's command and the real
+  d2 v0.11.0. The changes in that repository are not committed: the repository is the owner's.
+- The dark theme draws the same picture as the light one (`cmp` on the two PNG files of
+  `composite-primary-keys.d2`), so the manual says that the drawing stays on white.

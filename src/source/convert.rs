@@ -1688,6 +1688,17 @@ fn presets_written() -> Vec<(&'static str, Table)> {
             ]),
         ),
         (
+            "D2",
+            Table(vec![
+                item(EXTENSIONS, texts(&["d2"])),
+                item(FENCES, texts(&["d2"])),
+                // Without a bundle, it fetches no icon. An empty target is the root board alone: it
+                // refuses to write a diagram of several boards to stdout.
+                item(RUN, texts(&["d2", "--bundle=false", "--target=", "{in}", "-"])),
+                item(TIME, seconds(10)),
+            ]),
+        ),
+        (
             "Typst",
             Table(vec![
                 item(EXTENSIONS, texts(&["typ"])),
@@ -2323,8 +2334,13 @@ mod tests {
     fn the_presets_read_and_a_commands_env_is_its_own() {
         let presets = presets();
         let names: Vec<_> = presets.iter().map(|preset| (preset.name, preset.program, preset.time.as_secs(), preset.preset)).collect();
-        assert_eq!(names, [("Graphviz", "dot", 10, true), ("PlantUML", "plantuml", 30, true), ("Typst", "typst", 20, true)]);
-        let Some([plantuml, typst]) = presets.get(1..3) else { panic!("three") };
+        assert_eq!(names, [("Graphviz", "dot", 10, true), ("PlantUML", "plantuml", 30, true), ("D2", "d2", 10, true), ("Typst", "typst", 20, true)]);
+        let Some([plantuml, d2, typst]) = presets.get(1..4) else { panic!("four") };
+        // D2 is given its file by path, so that a diagram's imports are found beside it, and writes
+        // to stdout: off the network, and the root board alone.
+        let texts = |run: &[Vec<Piece>]| run.iter().map(|pieces| filled(pieces, &Places { input: "IN", dir: "DIR", out: "OUT" })).collect::<Vec<_>>();
+        assert_eq!(texts(&d2.run), ["d2", "--bundle=false", "--target=", "IN", "-"]);
+        assert_eq!((d2.format.extensions, d2.format.fences, d2.key().as_str()), (&["d2"][..], &["d2"][..], "d2"));
         assert_eq!(plantuml.env, [("PLANTUML_SECURITY_PROFILE".to_owned(), vec![Piece::Text("ALLOWLIST".into())])]);
         assert!(typst.takes(&Piece::In) && typst.takes(&Piece::Out) && typst.takes(&Piece::Dir));
         let env = Data::Table(table(&[("ROOT", 4, Data::Text("{dir}/x".into())), ("bad name", 5, Data::Text(String::new()))]));

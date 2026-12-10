@@ -353,7 +353,7 @@ fn convert_help_tables_the_external_tools_in_80_columns() {
     let config = format!("approve-tools = [\"graphviz\"]\n[tool.man]\nextensions = [{}]\nrun = [\"/bin/cat\"]\n", extensions.join(", "));
     let (out, err) = help(&home("convert-help-table", &config), Some(&bin));
     assert!(err.is_empty(), "{err}");
-    assert!(out.contains("  External tools: man, Graphviz, PlantUML, Typst (see below)\n"), "{out}");
+    assert!(out.contains("  External tools: man, Graphviz, PlantUML, D2, Typst (see below)\n"), "{out}");
     let table = out.get(out.find("External tools (").unwrap()..).unwrap();
     let table = table.get(..table.find("\n\n").unwrap()).unwrap();
     let wanted = "\
@@ -366,6 +366,7 @@ External tools (press A in the pager, or give
   Graphviz  dot       yes        yes          .dot .gv ```dot ```graphviz
   PlantUML  plantuml  yes        not yet      .puml .plantuml .pu ```plantuml
                                               ```puml
+  D2        d2        no         not yet      .d2 ```d2
   Typst     typst     no         not yet      .typ";
     assert_eq!(table, wanted);
     assert!(table.lines().all(|line| line.chars().count() <= 80));
@@ -903,14 +904,56 @@ fn approve_tool_help_and_the_template_say_the_presets() {
     assert_eq!(row(&said, "Graphviz").get(..4), Some(&["Graphviz", "dot", "yes", "not"][..]), "{said}");
     assert_eq!(row(&said, "Typst").get(..4), Some(&["Typst", "typst", "no", "not"][..]), "{said}");
     assert_eq!(row(&help("approve-tools = [\"graphviz\"]\n"), "Graphviz").get(..4), Some(&["Graphviz", "dot", "yes", "yes"][..]));
+    assert_eq!(row(&said, "D2"), ["D2", "d2", "yes", "not", "yet", ".d2", "```d2"], "{said}");
+    assert_eq!(row(&help("approve-tools = [\"d2\"]\n"), "D2").get(..4), Some(&["D2", "d2", "yes", "yes"][..]));
     let config = crate::view::tmp("allow-template", "config.toml");
     let _ = std::fs::remove_file(&config);
     let out = crate::bin::clv().args(["--generate-config", "--config", config.to_str().unwrap()]).output().unwrap();
     assert!(out.status.success(), "{}", text(&out.stderr));
     let template = std::fs::read_to_string(&config).unwrap();
-    for line in ["# approve-tools = []", "# [tool.Graphviz]", "# run = [\"dot\", \"-Tsvg\"]", "# [tool.PlantUML]", "# [tool.Typst]"] {
+    let d2 = "# run = [\"d2\", \"--bundle=false\", \"--target=\", \"{in}\", \"-\"]";
+    for line in
+        ["# approve-tools = []", "# [tool.Graphviz]", "# run = [\"dot\", \"-Tsvg\"]", "# [tool.PlantUML]", "# [tool.Typst]", "# [tool.D2]", d2]
+    {
         assert!(template.lines().any(|l| l == line), "{line} in:\n{template}");
     }
+}
+
+/// D2 is a preset as Graphviz is. Through a pipe, a `.d2` file is refused until D2 is approved, on
+/// the command line or in the config. Approved, it is shown as what `d2` writes for the preset's
+/// command: the fake fails on any other. Without the program, clv says which is missing.
+#[test]
+fn approve_tool_a_d2_file_is_refused_then_drawn_by_the_presets_command() {
+    let diagram = written("allow-d2", "g.d2", crate::view_pager::d2_text("red"));
+    let said = refused(&with_dot(&home("allow-d2", ""), &diagram, &[]));
+    let refusal = "g.d2: \"d2\" is not approved yet. It shows D2 files: give --approve-tools d2, or press A in the pager.";
+    assert_eq!(said, format!("clv: {refusal}\n"));
+    assert_eq!(colours(&with_dot(&home("allow-d2", ""), &diagram, &["--approve-tools", "d2"])), [RED]);
+    assert_eq!(colours(&with_dot(&home("allow-d2-config", "approve-tools = [\"d2\"]\n"), &diagram, &[])), [RED]);
+    let (none, path) = (home("allow-d2-none", ""), nothing_installed("allow-d2"));
+    let out = view_with(&diagram, &["--protocol", "kitty"], &[("XDG_CONFIG_HOME", none.to_str().unwrap()), ("PATH", &path)]);
+    let line = "g.d2: \"d2\" is not installed. clv shows D2 files by running \"d2\", and can't find it on your PATH.";
+    assert!(refused(&out).contains(line), "{}", text(&out.stderr));
+}
+
+/// A ` ```d2 ` block stays code until D2 is approved, and the warning names D2 with its option.
+/// Approved, `d2` draws it from a file of the block's text, named `.d2`, by the preset's command.
+#[cfg(feature = "word")]
+#[test]
+fn convert_fence_a_d2_block_is_drawn_once_d2_is_approved() {
+    let path = crate::view_pager::fake_dot("convert-fence-d2");
+    let file = written("convert-fence-d2", "a.md", format!("# A diagram\n\n```d2\n{}\n```\n", crate::view_pager::d2_text("red")));
+    let none = home("convert-fence-d2", "");
+    let red =
+        |out: &Output| images(&out.stdout).iter().map(|drawn| count(&image::load_from_memory(&drawn.png).unwrap().into_rgba8(), RED)).sum::<usize>();
+    let out = shown_on(&none, path, &file, &[]);
+    assert!(out.status.success(), "{}", text(&out.stderr));
+    let said = text(&out.stderr);
+    assert!(said.contains("warning: D2 not run: give --approve-tools d2, or set approve-tools in the config\n"), "{said}");
+    assert_eq!(red(&out), 0, "not approved: code");
+    let out = shown_on(&none, path, &file, &["--approve-tools", "d2"]);
+    assert!(out.status.success() && out.stderr.is_empty(), "approved: {}", text(&out.stderr));
+    assert!(red(&out) > 100, "approved: {} red", red(&out));
 }
 
 /// The `PATH` that finds Graphviz's `dot`: the real one's directory where it is installed, else a

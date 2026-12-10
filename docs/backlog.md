@@ -24,7 +24,7 @@ ask merman for its dark theme.
 Graphviz (`dot`), D2, math, drawn from their files and from their fenced blocks as Mermaid's are:
 each a backend of its own, listing the fences it draws
 ([Spec-0009](specs/0009-draw-fenced-blocks-as-pictures.md)). PlantUML needs Java, which Rust only
-rules out. Graphviz and PlantUML show now through external tools, where the reader has their
+rules out. Graphviz, PlantUML and D2 show now through external tools, where the reader has their
 programs ([External tools](usage.md#external-tools)). A backend in Rust would draw them without one.
 
 Math could come through Typst's external tool
