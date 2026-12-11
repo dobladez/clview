@@ -1122,7 +1122,15 @@ asks for nothing; a block or a picture (`Open::Whole`) records the converter's i
 `Converter::converts` gives the extension by which an external tool takes a file: the longest of its
 own that the name ends with, after a dot and at least a character, if the file starts with one of
 its `starts-with`. `chosen` picks, of all, the one whose extension is longest, the first of those
-that match as much, so `1.gz` wins over `gz` whichever table is first. The one chosen makes the
+that match as much, so `1.gz` wins over `gz` whichever table is first. Where that first one is a
+preset and other presets match as much, `chosen` takes the readiest (`readiest`, by
+`Converter::ready`): one whose program is there and allowed, else one whose program is there,
+else one that is allowed, else the first. Weavon's presets come before pandoc's in `presets`, so
+Weavon wins where the two are as ready
+([ADR-0051](adr/0051-of-two-presets-for-a-file-the-readiest-runs.md)). `chosen` looks for a
+program on disk only then. `presets_written` has one table for each name, which is what the
+template writes, and `read_by` makes the tables of one program for the eight formats of `READ`.
+The one chosen makes the
 backend's claim (`Converters::claim`): a reader's table by the config, which nothing outranks, and
 a preset by the name, so a Word 97-2003 template named `.dot`, a compound file, is Word's. A format's `names`, which
 the desktop goes by ([`named_as`](#opening-in-another-app-launchrs)), keep the last part of each
@@ -1219,8 +1227,10 @@ case. A command is a list of arguments, each cut into `Piece`s at its placeholde
 - **Consent.** A preset runs only once its key is in `ALLOWED`, which `configure` fills from
   `--approve-tools` and `Consent::allow` adds to. `Converter::key` is the preset's own name in
   lowercase (`graphviz`). Where presets run one program, `presets` gives them the program's name
-  as their key: the eight pandoc presets share `pandoc`, and one approval allows them all.
-  `Converter::id` stays a converter's own name: `REFUSED` and `MISSING` hold ids, so a warning
+  as their key: the eight pandoc presets share `pandoc`, and one approval allows them all, as
+  Weavon's eight share `weavon`.
+  `Converter::id` stays a converter's own: its name with its program, since Weavon's preset and
+  pandoc's share a format's name. `REFUSED` and `MISSING` hold ids, so a warning
   names the format that did not run, and `Backend::refused` gives one consent for each key.
   Until a preset is allowed, `asked` gives a file or a tile
   a card in its place (`carded`), from what `Converter::unapproved` says (a `Notice`).

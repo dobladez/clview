@@ -1,11 +1,13 @@
-# Spec-0024: Ship more external tools: pandoc and D2
+# Spec-0024: Ship more external tools: pandoc, Weavon and D2
 
 - **Status:** Implementing
 - **Date:** 2026-12-09
 - **Related:** [Spec-0022](0022-show-a-format-through-a-command-from-the-config.md), which made
   external tools and the Graphviz, PlantUML and Typst presets;
   [ADR-0049](../adr/0049-converters-run-the-readers-programs-and-presets-ask-first.md) (presets run
-  only once approved); [Spec-0023](0023-choose-a-files-backend-by-what-its-claim-rests-on.md), which
+  only once approved);
+  [ADR-0051](../adr/0051-of-two-presets-for-a-file-the-readiest-runs.md) (which of two presets
+  runs); [Spec-0023](0023-choose-a-files-backend-by-what-its-claim-rests-on.md), which
   ranks a preset's claim at the name rung; [External tools](../usage.md#external-tools) and
   [Documents](../usage.md#documents); the backlog's
   [More diagram languages](../backlog.md#more-diagram-languages),
@@ -18,7 +20,8 @@
 Spec 0022 ships three presets: Graphviz, PlantUML and Typst. Each one runs only after the reader
 approves it, and only where its program is installed. This spec adds a preset for D2, and eight
 presets that run pandoc, one for each document format that pandoc reads and clv doesn't. The
-reader approves pandoc once for all eight. One change to documents comes with them, because a
+reader approves pandoc once for all eight. Weavon, a pandoc written in Rust, gets a preset for
+each of the same formats, before pandoc's. One change to documents comes with them, because a
 pandoc document is poor without it: a document that an external tool writes draws its pictures
 from beside the tool's input. A notebook's plots arrive in `data:` URLs, which a document draws
 already. LilyPond and LaTeX to PDF don't fit a preset yet, so the manual gets an example table for
@@ -78,6 +81,25 @@ each instead.
   - A pandoc too old to read AsciiDoc fails those files, with pandoc's message.
   - To read included files, the reader writes a table without `--sandbox`.
 
+### Weavon
+
+The owner asked for these on 2026-12-10, while the spec was `Implementing`. A reader may have
+pandoc and Weavon both, and should not have to install Weavon as `pandoc`, which hides the real
+one.
+
+- Each of the eight formats has a second preset, of the same name, that runs
+  `weavon --compat=pandoc`, then pandoc's arguments. Weavon's presets come before pandoc's.
+- The eight Weavon presets are approved together, as `weavon`.
+- Where two presets match a file as much, clv takes the first whose program is installed and
+  approved. Else it takes the first whose program is installed, else the first that the reader
+  approved, else the first. So with both programs installed and approved, Weavon shows the file.
+- A table of the reader's with a format's name takes the place of both presets of that name.
+- The config template writes pandoc's table alone for each format: a config can't have two
+  tables of one name.
+- `--help`'s table has a row for each preset, and lists each format once.
+- A real `weavon` reads a sample of each format with the preset's command, as pandoc did for its
+  presets. A format that it can't read loses its Weavon preset, and the manual says so.
+
 ### D2
 
 - A preset named `D2`, with the program `d2`, for `.d2` files and ` ```d2 ` fenced blocks. It
@@ -128,6 +150,9 @@ each instead.
   feature of the SVG backend, in the
   [backlog](../backlog.md#the-fonts-a-drawing-embeds).
 - **An approval for each pandoc format.** The reader approves the program, once.
+- **A preset's hint.** Another version of this spec gave a preset a sentence that names the
+  other program, on the "not installed" card and under `--help`'s table. The owner asked for the
+  Weavon preset and its order, and not for the hint.
 - **Chains**, such as pandoc's LaTeX through Typst. Spec 0022 forbids a tool's output going to
   another tool.
 - **A drawing's pictures by path.** A drawing that an external tool writes still reads nothing
@@ -185,10 +210,11 @@ each instead.
 
 🔴 blocks it · 🟡 to keep in mind.
 
-- 🟡 **Weavon.** `weavon-cli` 0.3.0 (crates.io) says it replaces pandoc 3.14, and can install a
-  `pandoc` command. Nobody has run it with the presets' command. The manual names it only once
-  someone has tried `--sandbox`, `--standalone`, `--from` and `--embed-resources` with it, and
-  lists the formats that it doesn't read.
+- 🔴 **Weavon, on the real program.** Weavon v0.3.0's README says that it takes pandoc's
+  arguments, that `--compat=pandoc` makes it behave as pandoc 3.14, and that `--sandbox` works as
+  pandoc's does. Nobody has run it with the presets' command. It blocks the Weavon task, not the
+  others: try `--compat=pandoc`, `--sandbox`, `--standalone`, `--from` and `--embed-resources`
+  with it, see that it writes to its stdout, and list the formats that it doesn't read.
 - 🟡 **AsciiDoc's first version.** pandoc 3.14 reads AsciiDoc. Find the first version that does,
   so the manual can say it. If Homebrew's pandoc is older, give `asciidoctor` an example table.
 - 🟡 **pandoc and the network.** `--sandbox` is said to keep pandoc from the network. It was
@@ -215,6 +241,13 @@ each instead.
   `src/source/convert.rs`, `tests/it/convert.rs`, `tests/it/view_pager.rs`, `docs/usage.md`,
   `docs/adr/`, `CHANGELOG.md`. *Verify:* `cargo test -j 2 --test it convert`, and
   `cargo test -j 2 --test it approve_tool`.
+- [ ] **The Weavon presets and the rule between two presets** — a Weavon preset for each of the
+  eight formats, before pandoc's; the readiest of two presets shows a file; their tests with a
+  fake `weavon`, the manual and ADR-0051; each command tried with a real `weavon`. *Files:*
+  `src/source/convert.rs`, `tests/it/convert.rs`, `tests/it/view_pager.rs`, `docs/usage.md`,
+  `docs/architecture.md`, `docs/adr/`, `CHANGELOG.md`. *Verify:*
+  `cargo test -j 2 --test it approve_tool`, and a real `weavon` over the samples in the samples'
+  `pandoc/` folder.
 - [ ] **The examples** — LilyPond and LaTeX to PDF tables in the manual, each tried with its
   program installed. *Files:* `docs/usage.md`. *Verify:* `cargo test -j 2 --test docs`, and
   `Manual: in kitty, a one-page .ly through the LilyPond table, and a .tex through the LaTeX to
@@ -228,6 +261,8 @@ each instead.
   through pandoc: the first asks for approval, `A` shows it with its picture, and the others then
   show without a question, the notebook with its plot.
 - [ ] Manual: in kitty, a `.d2` file and a ` ```d2 ` block: each asks for approval first.
+- [ ] Manual: in kitty, with `weavon` and `pandoc` both installed, a `.rst` asks for `weavon`,
+  and `A` shows it through Weavon. With `approve-tools = ["pandoc"]` alone, pandoc shows it.
 - [ ] The docs say what shipped ([When a spec is Done](README.md#when-a-spec-is-done)).
 
 ## Evidence
@@ -306,3 +341,8 @@ archives, and clv built from `d1b882b`. `P` stands for
   `main` held another `Ready` version of this spec (`2ebe916`), with one `Pandoc` preset, a
   Weavon preset, a rule between two presets and a preset's hint. This version took its place.
   The owner has still to say whether those three come back.
+- 2026-12-10 — The owner's answer: pandoc keeps the commands that were tried, D2 keeps local
+  files, and Weavon gets presets of its own, before pandoc's. A requirement and a task for them,
+  with the rule between two presets
+  ([ADR-0051](../adr/0051-of-two-presets-for-a-file-the-readiest-runs.md)). The hint stays out.
+  The title names Weavon again.

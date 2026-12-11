@@ -12,9 +12,12 @@ works today. A version's section becomes the notes of its
   config names the program and the extensions, and clv shows what the program writes: an SVG, a PDF,
   HTML or a picture. An external tool's `fences` draw a document's fenced blocks too. clv ships
   external tools for Graphviz, PlantUML, D2 and Typst, and eight that run pandoc:
-  reStructuredText, LaTeX, Textile, MediaWiki, Jupyter notebooks, DocBook, OPML and AsciiDoc. Each
+  reStructuredText, LaTeX, Textile, MediaWiki, Jupyter notebooks, DocBook, OPML and AsciiDoc.
+  Weavon shows the same eight where it is installed, and comes before pandoc where you approved
+  both. Each
   runs once you approve it: `A` on the notice card that asks, or `--approve-tools
-  graphviz,pandoc`. You approve `pandoc` once for its eight formats. The card has a blue-gray band, so
+  graphviz,pandoc`. You approve `pandoc` once for its eight formats, and `weavon` once for its
+  eight. The card has a blue-gray band, so
   that it never looks like the file. Where a tool's program isn't installed, its files show a
   notice card that says so: install it, then press `r`. The cards and the messages quote the
   program's name: `"dot" is not approved yet`. A document that a tool writes, such as HTML, draws

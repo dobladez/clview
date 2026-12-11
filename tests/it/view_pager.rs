@@ -6860,6 +6860,40 @@ wanted=no
 printf '<!DOCTYPE html><html><body><p>%s</p><p><img src="%s.svg" alt=""></p></body></html>\n' "$2" "$2"
 "#;
 
+/// A `PATH` for a [`Terminal`] that finds a fake `weavon` first, in a directory of `test`'s own:
+/// then the fake `pandoc` and the rest of [`fake_dot`] where `with_pandoc`, else the system's
+/// programs alone.
+#[cfg(feature = "convert")]
+pub(crate) fn fake_weavon(test: &str, with_pandoc: bool) -> &'static str {
+    use std::os::unix::fs::PermissionsExt as _;
+    let dir = std::env::temp_dir().join(format!("clview-fake-weavon-{test}-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let program = dir.join("weavon");
+    std::fs::write(&program, FAKE_WEAVON).unwrap();
+    std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let rest = if with_pandoc { fake_dot(test) } else { "/bin:/usr/bin" };
+    Box::leak(format!("{}:{rest}", dir.display()).into_boxed_str())
+}
+
+/// The fake `weavon`'s script ([`fake_weavon`]). It takes the command of clv's presets alone, which
+/// is the fake `pandoc`'s after `--compat=pandoc`, and fails on any other, saying which. It writes
+/// an HTML document that names the format, with a picture by path that the fake `pandoc` never
+/// names, `weavon.svg`: so what clv shows says which of the two programs ran.
+#[cfg(feature = "convert")]
+const FAKE_WEAVON: &str = r#"#!/bin/sh
+wrong() { echo "fake weavon: not a preset's command: $*" >&2; exit 2; }
+all="$*"
+[ "$1" = --compat=pandoc ] && [ "$2" = --sandbox ] && [ "$3" = --standalone ] || wrong "$all"
+shift 3
+embeds=no
+if [ "$1" = --embed-resources ]; then embeds=yes; shift; fi
+[ "$#" = 5 ] && [ "$1" = --from ] && [ "$3" = --to ] && [ "$4" = html ] && [ -f "$5" ] || wrong "$all"
+wanted=no
+[ "$2" = ipynb ] && wanted=yes
+[ "$embeds" = "$wanted" ] || wrong "$all"
+printf '<!DOCTYPE html><html><body><p>%s</p><p><img src="weavon.svg" alt=""></p></body></html>\n' "$2"
+"#;
+
 /// The fake `d2`'s script ([`fake_dot`]). It takes the command of clv's preset alone, `d2
 /// --bundle=false --target= <a file named .d2> -`, and fails on any other, saying which. It writes
 /// that file but for its comments, the lines that start with `#` ([`d2_text`]).
@@ -7048,6 +7082,35 @@ fn approve_tool_a_on_one_pandoc_format_approves_pandoc_for_all() {
     assert!(has(&view, 1, [0, 0, 255]), "another of pandoc's formats, at once");
     view.press("q");
     assert!(view.finish().success());
+}
+
+/// With Weavon and pandoc both installed, a reStructuredText file's card asks for Weavon, whose
+/// presets come first. `A` approves it, and Weavon shows the file: the picture that the fake
+/// `weavon` names, and not the fake `pandoc`'s. The autosave file keeps `weavon` alone.
+#[cfg(all(feature = "convert", feature = "svg", feature = "word"))]
+#[test]
+fn approve_tool_a_with_weavon_and_pandoc_installed_approves_weavon() {
+    if !pty_works() {
+        return;
+    }
+    let terminal = Terminal { path: Some(fake_weavon("allow-weavon", true)), ..KITTY };
+    let (config, auto) = autosave_config("approve-tool-weavon", "", "");
+    let rst = crate::view::tmp("approve-tool-weavon", "a.rst");
+    std::fs::write(&rst, "A title\n=======\n\nWords.\n").unwrap();
+    std::fs::write(rst.with_file_name("rst.svg"), filled("red")).unwrap();
+    std::fs::write(rst.with_file_name("weavon.svg"), filled("blue")).unwrap();
+    let command = format!("exec '{BIN}' '{}' --pager --config '{config}'", rst.display());
+    let mut view = Session::start_command(terminal, &command, 80, 40);
+    assert_eq!(last_corner(&view, 1), NOTICE, "the card that asks");
+    view.wait_until("what A does", |t| t.contains("Press \"A\" to allow clv to use \"weavon\""));
+    view.press("A");
+    view.wait_until("allowed", |t| t.contains("weavon approved"));
+    view.wait_until("the page", |t| pages_sent(t).len() >= 2);
+    let count = |colour: [u8; 3]| pages_sent(&view.text()).last().map_or(0, |page| page.pixels().filter(|pixel| pixel.0 == colour).count());
+    assert!(count([0, 0, 255]) > 100 && count([255, 0, 0]) == 0, "Weavon's picture: {} blue, {} red", count([0, 0, 255]), count([255, 0, 0]));
+    view.press("q");
+    assert!(view.finish().success());
+    assert_eq!(autosaved(&auto), Some(vec![r#"approve-tools = ["weavon"]"#.to_owned()]));
 }
 
 /// The blue-gray of a notice card's band ([`approve_tool_the_page_that_asks_is_a_notice_card`]).

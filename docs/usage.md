@@ -1948,9 +1948,24 @@ runs `pandoc --sandbox --standalone --from <format> --to html {in}`:
 | OPML | `opml` | `opml` |
 | AsciiDoc | `adoc`, `asciidoc` | `asciidoc` |
 
+**Weavon and pandoc.** Each of these eight formats has a second preset, which runs
+[Weavon](https://github.com/weavon/weavon), a pandoc written in Rust. Its command is pandoc's
+after `weavon --compat=pandoc`, which makes Weavon behave as pandoc does:
+`weavon --compat=pandoc --sandbox --standalone --from <format> --to html {in}`. You can have
+either program, or both. For a file of these formats, clv chooses between the two presets:
+
+1. The preset whose program is installed and approved shows the file.
+2. Else the preset whose program is installed asks for your approval.
+3. Else the preset that you approved says that its program is not installed.
+
+Where the two are equal, clv takes Weavon's preset. So with both programs installed and both
+approved, Weavon shows the file, and `approve-tools = ["pandoc"]` alone keeps pandoc. With
+neither program installed and neither approved, the card names `weavon`
+([ADR-0051](adr/0051-of-two-presets-for-a-file-the-readiest-runs.md)).
+
 clv runs one only once you approve it, because its program can read more than the file: PlantUML's
 `!include`, D2's imports and icons, and Typst's files under its root. You approve `pandoc` once
-for its eight formats (below). Until you approve it:
+for its eight formats, and `weavon` once for its eight (below). Until you approve it:
 
 - A file shows a notice card in place of the file, whether you open it alone or from a list's
   tile. On a terminal, the card opens the pager though it is one page, so that `A` works on it;
@@ -1987,7 +2002,9 @@ approves them too. clv takes either with any file, since any document's blocks m
 **The name that approves a tool.** Graphviz, PlantUML, D2 and Typst are each approved by the
 format's name: `graphviz`, `plantuml`, `d2`, `typst`. The eight formats that pandoc reads are
 approved together, by the program's name: `approve-tools = ["pandoc"]`, `--approve-tools pandoc`,
-or `A` on the card of any of them. The card names the file's format and the program:
+or `A` on the card of any of them. Weavon's eight presets are approved the same way, by `weavon`.
+An approval of one program is not an approval of the other. The card names the file's format and
+the program:
 
 ```
 This is a reStructuredText file. clv can show it by running the "pandoc" command, an external program.
@@ -1999,8 +2016,12 @@ After `A`, the status line says `pandoc approved`, and a file of another of the 
 shows without a question.
 
 A table of yours with a preset's name, in any case, takes its place and runs without a question.
-`--generate-config` writes the presets as tables, commented out, for you to copy. `clv --help` lists
-the external tools last, in a table: for each, its format, its program, whether clv found the
+For one of the eight formats, it takes the place of both presets of that name, Weavon's and
+pandoc's. `--generate-config` writes the presets as tables, commented out, for you to copy. For
+each of the eight formats it writes pandoc's table alone, because a config can't have two tables
+of one name. `clv --help` lists
+the external tools last, in a table, where each of the eight formats has a row for Weavon and a
+row for pandoc: for each, its format, its program, whether clv found the
 program on `PATH` (`Installed`), whether you approved it (`yes`, `not yet`, or `your config` for a
 table of yours), and its files, the extensions then the fences. A long program's path is cut, its
 end kept after a `…`, and the heading is wrapped, so that the table fits 80 columns. `--help` reads the config as a
@@ -2024,7 +2045,7 @@ D2's preset keeps `d2` off the network, and lets it read your files:
 
 The pandoc presets read nothing but the file. `--sandbox` keeps pandoc from every other file, and
 each preset names its format with `--from`, because pandoc reads a file whose extension it
-doesn't know as Markdown. So:
+doesn't know as Markdown. The Weavon presets give `weavon` the same arguments. So:
 
 - pandoc leaves out the files that a reStructuredText or LaTeX file includes (`.. include::`,
   `\input`). It says so on stderr, which clv shows only when the command fails.
@@ -2038,8 +2059,8 @@ doesn't know as Markdown. So:
 - pandoc's own stylesheet and its MathML stay as pandoc writes them.
 
 To read the files that a document includes, write a table of your own without `--sandbox`. A
-table with a preset's name takes the place of that preset alone, and the other seven still ask
-for `pandoc`:
+table with a format's name takes the place of the presets of that name alone, and the other
+seven formats still ask for `pandoc` or `weavon`:
 
 ```toml
 [tool.LaTeX]
