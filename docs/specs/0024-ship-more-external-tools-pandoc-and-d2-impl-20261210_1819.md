@@ -305,6 +305,9 @@ surprises, and what a later reader would want.
   into a config of its own, and clv showed seven files through it: two scores, three `.tex`
   files, and one of each in a zip.
 - **No CHANGELOG line.** The examples change nothing that clv does.
+- **A discovery, planned.** The `sh` in both tables went to the backlog as "External tools without
+  a shell", with a line in README's Plans: the owner plans it for after this spec. The entry
+  weighs a table key `output`, a key `needs`, and the owner's idea of a wrapper script.
 - **The gates, 2026-12-11.** `fmt` and clippy pass. Unit tests: 810 pass, and
   `links_of_a_word_document_are_its_hyperlinks_and_cross_references` fails. `tests/docs.rs`: 13
   pass. `tests/it/`: 494 pass, and both deckcraft caps tests and the Mermaid caps test fail. Each

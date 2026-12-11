@@ -95,6 +95,7 @@ High level, not in order, no promises; more details and other idesa in the [back
 - `D` for SVG drawings too, as for Markdown, HTML and Mermaid diagrams.
 - More documents: AsciiDoc and reStructuredText.
 - `/` as a search in lists too.
+- External tools without a shell: LilyPond and LaTeX to PDF as presets.
 - More pictures: AVIF, colour profiles, animations.
 - More archives: zstd, 7z; comic book archives as books.
 - Sixel, for Windows Terminal and the terminals that speak only it.
