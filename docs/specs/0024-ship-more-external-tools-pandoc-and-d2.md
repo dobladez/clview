@@ -1,6 +1,6 @@
 # Spec-0024: Ship more external tools: pandoc, Weavon and D2
 
-- **Status:** Implementing
+- **Status:** Done
 - **Date:** 2026-12-09
 - **Related:** [Spec-0022](0022-show-a-format-through-a-command-from-the-config.md), which made
   external tools and the Graphviz, PlantUML and Typst presets;
@@ -249,10 +249,10 @@ one.
 
 ## Done
 
-- [ ] The quality gates in [`CONTRIBUTING.md`](../../CONTRIBUTING.md#quality-gates) pass.
+- [x] The quality gates in [`CONTRIBUTING.md`](../../CONTRIBUTING.md#quality-gates) pass.
   On the machine it was implemented on, `fmt` and clippy pass, and 4 tests fail with and without
-  the change (the notes name them). `main`'s CI fails one of them too, at `5e8613a`. Run the
-  tests on a machine where `main` passes.
+  the change (the notes name them). `main`'s CI fails one of them too, at `5e8613a`. On macOS
+  (arm64), after the rebase onto `284cfab`, `fmt`, clippy and every test pass, those 4 included.
 - [x] Tests added, each seen failing without the change: name them.
   `the_presets_of_one_program_are_allowed_by_its_name` and
   `the_readiest_of_two_presets_is_the_first_of_those_as_ready` (`src/source/convert.rs`);
@@ -417,3 +417,8 @@ built from `d87d8b6`. The tables are the manual's, copied from `docs/usage.md`.
   manual now says. pandoc's `--sandbox` kept it off the network: that open question is answered.
 - 2026-12-11 — `lilypond --pdf` writes a score of any length as one PDF, so the manual's LilyPond
   table is for any score, not for a one-page score alone (the owner). Task 4's Verify says so.
+- 2026-12-11 — The checks in kitty passed, and a bug that they found is fixed: on a dark
+  terminal, the document that `A` showed was on light paper
+  ([notes](0024-ship-more-external-tools-pandoc-and-d2-impl-20261210_1819.md#the-checks-in-kitty)).
+  Rebased onto `main` at `284cfab`, which has Spec-0023 Done.
+- 2026-12-11 — Done.
