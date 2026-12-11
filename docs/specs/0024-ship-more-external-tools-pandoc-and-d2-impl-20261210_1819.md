@@ -240,6 +240,10 @@ surprises, and what a later reader would want.
     and the unit test `the_presets_of_one_program_are_allowed_by_its_name`.
   - Weavon's command without `--compat=pandoc`: the two Weavon tests, whose fake refuses it, and
     the unit test of the presets' list.
+- **The real pandoc and d2, again.** After the rebase and with the Weavon presets in, the built
+  clv showed the samples as before, with pandoc 3.14 and d2 v0.11.0 on `PATH` and no `weavon`:
+  pandoc's presets ran. `clv --which` said of an `.rst`, an `.ipynb`, a `.dbk`, an `.opml` and a
+  `.d2` file that its preset claims it by the name, and no other backend claims it.
 - **Not tried with the real program.** Weavon's command comes from its README (v0.3.0,
   2026-12-07). The task's box stays open until a real `weavon` reads a sample of each format.
 
