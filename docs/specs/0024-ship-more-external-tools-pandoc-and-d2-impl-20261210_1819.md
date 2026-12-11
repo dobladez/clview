@@ -247,6 +247,35 @@ surprises, and what a later reader would want.
 - **Not tried with the real program.** Weavon's command comes from its README (v0.3.0,
   2026-12-07). The task's box stays open until a real `weavon` reads a sample of each format.
 
+## Weavon on the real program
+
+- **A new session, 2026-12-11.** A handoff from the session before led here. The owner approved
+  the download of Weavon v0.3.0 from its GitHub releases. The archive
+  `weavon-v0.3.0-x86_64-unknown-linux-gnu.tar.gz` matched the release's `SHA256SUMS.txt`, and was
+  unpacked in `target/spec-0024-tools/weavon-0.3.0/`. The release also has `weavon-c-…` archives,
+  eight times the size; they were not tried.
+- **Each format reads.** The presets' command wrote HTML to stdout for 20 of the 24 samples, and
+  pandoc for 21. The spec's Evidence has each result. No preset came out, so the code did not
+  change, and the manual says that Weavon 0.3.0 reads each of the eight formats.
+- **One file that Weavon fails.** `latex/lshort-math.tex` fails in Weavon with a parse error, and
+  pandoc reads it. With both programs installed and approved, the file fails, by the rule of
+  ADR-0051. The manual now says so, and says to write a table that runs `pandoc`. The spec asks
+  to take out a format's preset only where Weavon can't read the format, and it reads seven of
+  this format's eight samples. The other choice, LaTeX's preset out for one file, was not taken.
+- **The network.** This build of Weavon has no network access, with `--sandbox` or without. The
+  same check answered the spec's question on pandoc and the network: with `--sandbox`, pandoc made
+  no request. The manual's words for the presets now name the network.
+- **Through clv.** The `clv` built from `d87d8b6` (the tip's code: only these notes changed after
+  it) showed the samples with the real `weavon` (`scripts/real-weavon.sh` in
+  `target/spec-0024-keep/`). A rule of ADR-0051 showed with the real programs: with both
+  installed, `lshort-math.tex` failed through Weavon where both were approved, and pandoc showed
+  it where pandoc alone was approved.
+- **The gates for this commit.** It changes the docs alone. `cargo fmt --check`, clippy and
+  `cargo test --test docs` ran on it. The full run of the tests was on the tip's code, which this
+  commit does not change; it runs again before the next commit.
+- The task's box is ticked: its tests and its real-program check pass. The Done item for Weavon
+  and pandoc in kitty is still the owner's to confirm.
+
 ## Task 4: the examples
 
 - Not started. No LilyPond, Tectonic or latexmk is installed on this machine. Their release

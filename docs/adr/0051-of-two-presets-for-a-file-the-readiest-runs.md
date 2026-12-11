@@ -64,8 +64,18 @@ A converter's id is its name with its program (`Converter::id`), since two prese
   (<https://github.com/weavon/weavon>). It says that Weavon takes pandoc's arguments, that
   `--compat=pandoc` makes it behave as pandoc 3.14, and that `--sandbox` restricts files and the
   network as pandoc's does.
-- The real `weavon` was not run here by 2026-12-10. So nobody has checked that it reads each of
-  the eight formats, takes `--embed-resources`, and writes to its stdout.
+- On 2026-12-11, the release's `weavon-v0.3.0-x86_64-unknown-linux-gnu` ran the presets' command
+  over the 24 samples of the eight formats in `clview-samples/pandoc/`. It wrote HTML to its
+  stdout for 20, and pandoc 3.14 for 21. Weavon failed `latex/lshort-math.tex` (exit status 64, a
+  parse error), which pandoc reads. Both failed the same three others, with the same messages.
+  So each format keeps its Weavon preset.
+- `--sandbox` left out an `.. include::` and an `\input` with a warning, and failed an
+  AsciiDoc `include::` (exit status 99), as pandoc's does. Weavon made no request to a listener on
+  this machine, with `--sandbox` or without: this build says that it has no network access.
+  `--embed-resources` wrote a notebook's 14 plots as `data:` PNG pictures.
+- clv, built from `d87d8b6`, showed the 20 through the presets with `weavon` alone on `PATH`.
+  With both programs installed and approved, `lshort-math.tex` failed with Weavon's message. With
+  `pandoc` alone approved, pandoc showed it.
 
 ## Alternatives considered
 
@@ -92,8 +102,8 @@ A converter's id is its name with its program (`Converter::id`), since two prese
 - **Accepted:** `--help`'s table has two rows for each of the eight formats. The template shows
   pandoc's command alone. A reader who has neither program and approved neither is told to
   install `weavon`, and not that pandoc shows the file too. For each file of these formats, clv
-  looks for two programs on disk, and a list of thousands of such files does it for each.
-- **Follow-ups:** run the real `weavon` on a sample of each format, and take out a preset that it
-  can't serve.
+  looks for two programs on disk, and a list of thousands of such files does it for each. Where
+  both programs are installed and approved, a file that Weavon fails and pandoc reads fails: the
+  reader writes a table that runs `pandoc` for that format.
 - **Revisit when:** a third program reads these formats, or readers who have neither program ask
   which to install.
