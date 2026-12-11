@@ -1432,9 +1432,11 @@ fn view(args: &[String], backends: &'static [&'static dyn Backend]) -> Result<()
     // its next read begun in between, would hold every key until Enter.
     // Only what has a setting that goes by the background (dark paper), or may hold one, asks for
     // it; and not when told not to ask, or when the output is no terminal's. Asking inside tmux is why
-    // raw mode is wanted there too.
+    // raw mode is wanted there too. A page in place of a file (a card that asks for a consent) may
+    // hold one: the file that `A` or `r` shows in its place.
     let by_background = |name: &str| settings.iter().any(|setting| setting.name == name && setting.auto.is_some());
-    let may_go_by_background = shown.pages.source.settings().iter().any(|name| by_background(name)) || shown.is_list();
+    let stands_in = shown.pages.source.stands_in().is_some();
+    let may_go_by_background = shown.pages.source.settings().iter().any(|name| by_background(name)) || shown.is_list() || stands_in;
     let asks_background = may_go_by_background && protocol != Protocol::Kitty && !plain && std::io::stdout().is_terminal();
     let _raw = match (&tty, paging && (!inside_tmux || asks_background)) {
         (Some(tty), true) => Some(tty.raw()?),

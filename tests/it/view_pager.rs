@@ -7084,6 +7084,30 @@ fn approve_tool_a_on_one_pandoc_format_approves_pandoc_for_all() {
     assert!(view.finish().success());
 }
 
+/// On a dark terminal, the document that `A` shows in place of the card is on the terminal's own
+/// colour, as it is when it shows at once. The card has no dark form, but clv asks the terminal's
+/// background for the file it stands in for.
+#[cfg(all(feature = "convert", feature = "svg", feature = "word"))]
+#[test]
+fn approve_tool_a_on_a_dark_terminal_shows_the_document_on_dark_paper() {
+    if !pty_works() {
+        return;
+    }
+    let terminal = Terminal { path: Some(fake_dot("allow-dark")), background: Some(DARK), ..KITTY };
+    let (config, _) = autosave_config("approve-tool-dark", "", "");
+    let rst = crate::view::tmp("approve-tool-dark", "a.rst");
+    std::fs::write(&rst, "A title\n=======\n\nWords.\n").unwrap();
+    let command = format!("exec '{BIN}' '{}' --pager --config '{config}'", rst.display());
+    let mut view = Session::start_command(terminal, &command, 80, 40);
+    assert_eq!(last_corner(&view, 1), NOTICE, "the card that asks");
+    view.wait_until("what A does", |t| t.contains("Press \"A\" to allow clv to use \"pandoc\""));
+    view.press("A");
+    view.wait_until("allowed", |t| t.contains("pandoc approved"));
+    assert_eq!(last_corner(&view, 2), DARK_COLOUR, "the document, on the terminal's colour");
+    view.press("q");
+    assert!(view.finish().success());
+}
+
 /// With Weavon and pandoc both installed, a reStructuredText file's card asks for Weavon, whose
 /// presets come first. `A` approves it, and Weavon shows the file: the picture that the fake
 /// `weavon` names, and not the fake `pandoc`'s. The autosave file keeps `weavon` alone.

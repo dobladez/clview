@@ -586,8 +586,8 @@ and so the options of a backend whose `options_apply_to_all` is true: the extern
 `--approve-tools`, since any document's blocks may need one. The viewer
 reads a setting's value against the catalog ([The options catalog](#the-options-catalog-argsrs)),
 starts each at what its option says or its default, resolving `auto` by the background (`starting`),
-and asks the terminal for its background only when what is shown has a setting with `auto`, or is a
-list. Every request carries the values (`Request::values`, a `Values` of at most `MAX_SETTINGS`, so a
+and asks the terminal for its background only when what is shown has a setting with `auto`, is a
+list, or is a page in place of a file (`Source::stands_in`), which `A` or `r` replaces with the file. Every request carries the values (`Request::values`, a `Values` of at most `MAX_SETTINGS`, so a
 request stays `Copy`) and dark paper's colour (`Request::dark`), and the backend draws by them. The
 pager's `Nav` runs a setting's command, which a key the setting suggested is bound to (`Nav::turn`), then
 says that what is shown hasn't the setting, and which formats have (`Settings::not_here`), as a message that has the
