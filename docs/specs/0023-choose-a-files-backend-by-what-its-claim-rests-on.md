@@ -1,6 +1,6 @@
 # Spec-0023: Choose a file's backend by what its claim rests on, and say why
 
-- **Status:** Implementing
+- **Status:** Done
 - **Date:** 2026-12-09
 - **Related:** [ADR-0039](../adr/0039-a-backend-sure-of-a-file-wins-over-one-that-finds-a-mark-in-it.md)
   (a sure claim wins over a loose one, which this would replace);
@@ -241,3 +241,4 @@ None blocks it. The inventory of every backend's claim is in the implementation 
   wherever two backends claim the file (the owner).
 - 2026-12-10 — The manual check passed in kitty (the owner). A task added at the owner's request:
   the reason as a warning, black on yellow and for 3 seconds.
+- 2026-12-10 — Done.
