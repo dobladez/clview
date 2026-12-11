@@ -2110,7 +2110,8 @@ time = 120
   features that it knows to be insecure.
 - Tectonic reads the files that a document includes, and its pictures, from beside the file.
 - Tectonic downloads the TeX files that a document needs into its cache, once. So a first run
-  needs the network, and takes longer than the runs after it.
+  needs the network, and takes longer than the runs after it. If the first run passes the table's
+  `time`, clv stops it: run `tectonic` on the file once yourself, then open it again.
 
 Why external tools work this way is in
 [ADR-0049](adr/0049-converters-run-the-readers-programs-and-presets-ask-first.md).
