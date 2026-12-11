@@ -316,3 +316,34 @@ surprises, and what a later reader would want.
 - **The box stays open.** `cargo test --test docs` passes. The Verify's look in kitty is the
   owner's to confirm: this machine has no kitty. The PNG files that clv printed with
   `--protocol kitty` were read back and looked at here.
+
+## The checks in kitty
+
+- **A new session, 2026-12-11, on macOS (arm64).** kitty 0.51.1 from Homebrew, in a window of its
+  own (`--config NONE`, remote control on a socket), with keys sent by `kitty @ send-text` and the
+  window captured by `screencapture -l`. pandoc 3.14, d2 v0.11.0, LilyPond 2.26.0 and Tectonic
+  0.17.0 came from Homebrew. Weavon was the release's `weavon-v0.3.0-aarch64-apple-darwin`, which
+  matched `SHA256SUMS.txt`, in a directory off `PATH`. The samples were at `48a3c05`. Each check
+  started with a fresh `XDG_CONFIG_HOME`.
+- **pandoc.** A `.rst` with `map.png` beside it showed the card `"pandoc" is not approved yet`.
+  `A` said `pandoc approved` and showed the page with the map. Then `sample2e.tex` showed at once,
+  and `pdsh-simple-line-plots.ipynb` showed at once with its plots.
+- **D2.** `order-fulfillment.d2` showed the card for `"d2"`, and `A` showed the diagram. In
+  `d2-tour-connections.md`, the blocks showed as code, and the status line said `D2 not run: press
+  "A" to allow "d2"`. `A` drew them.
+- **Weavon and pandoc.** With both on `PATH`, `sphinx-rest-basics.rst` showed the card for
+  `"weavon"`, and `A` showed the page and said `weavon approved`. With `approve-tools =
+  ["pandoc"]` alone, the page showed through pandoc without a card. With both approved,
+  `lshort-math.tex` failed with `weavon failed (exit status 64)`. With pandoc alone, it showed.
+- **LilyPond and LaTeX to PDF.** The manual's TOML block, copied into a config, showed the long
+  score as 3 pages titled "A long scale", and `sample2e.tex` as TeX's own PDF of 3 pages.
+- **Tectonic's first run passed the table's `time`.** With an empty Tectonic cache, clv stopped
+  `sh` after 120 s. `tectonic` run once by hand finished the downloads in 9 s, and clv then showed
+  the PDF. The manual now says what to do when this happens.
+- **A bug, fixed: the page after `A` was on light paper.** On a dark terminal, the document that
+  `A` showed was on white paper. The same file opened again was on the terminal's color. clv asks
+  the terminal for its background only when what it shows first has a setting that goes by it.
+  The card has none, so the theme started light. The fix asks too when the first page stands in
+  for a file (`Source::stands_in`). `approve_tool_a_on_a_dark_terminal_shows_the_document_on_dark_paper`
+  (`tests/it/view_pager.rs`) failed without the fix: the corner was `[255, 255, 255]`. In kitty,
+  the page after `A` was then dark. No CHANGELOG line: no release showed a document after a card.

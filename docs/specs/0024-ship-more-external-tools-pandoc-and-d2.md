@@ -265,14 +265,15 @@ one.
   `approve_tool_a_table_takes_one_pandoc_presets_place_and_the_rest_still_ask` and
   `approve_tool_weavon_comes_before_pandoc_and_the_readiest_of_the_two_shows_a_file`
   (`tests/it/convert.rs`); `approve_tool_a_d2_file_asks_and_a_shows_its_diagram`,
-  `approve_tool_a_on_one_pandoc_format_approves_pandoc_for_all` and
-  `approve_tool_a_with_weavon_and_pandoc_installed_approves_weavon` (`tests/it/view_pager.rs`).
+  `approve_tool_a_on_one_pandoc_format_approves_pandoc_for_all`,
+  `approve_tool_a_with_weavon_and_pandoc_installed_approves_weavon` and
+  `approve_tool_a_on_a_dark_terminal_shows_the_document_on_dark_paper` (`tests/it/view_pager.rs`).
   The notes say what was reverted for each.
-- [ ] Manual: in kitty, a `.rst` with a picture beside it, a `.tex` and an `.ipynb` with a plot
+- [x] Manual: in kitty, a `.rst` with a picture beside it, a `.tex` and an `.ipynb` with a plot
   through pandoc: the first asks for approval, `A` shows it with its picture, and the others then
   show without a question, the notebook with its plot.
-- [ ] Manual: in kitty, a `.d2` file and a ` ```d2 ` block: each asks for approval first.
-- [ ] Manual: in kitty, with `weavon` and `pandoc` both installed, a `.rst` asks for `weavon`,
+- [x] Manual: in kitty, a `.d2` file and a ` ```d2 ` block: each asks for approval first.
+- [x] Manual: in kitty, with `weavon` and `pandoc` both installed, a `.rst` asks for `weavon`,
   and `A` shows it through Weavon. With `approve-tools = ["pandoc"]` alone, pandoc shows it.
 - [x] The docs say what shipped ([When a spec is Done](README.md#when-a-spec-is-done)).
   `CHANGELOG.md`, `docs/usage.md`, `docs/architecture.md`, ADR-0049's addition and ADR-0051. It
