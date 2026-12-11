@@ -275,9 +275,16 @@ fn help(home: &Path, path: Option<&Path>) -> (String, String) {
     (text(&out.stdout), text(&out.stderr))
 }
 
-/// The cells of the row of the external tool `name` in `--help`'s table.
+/// The cells of the row of the external tool `name` in `--help`'s table: the first, where two
+/// tools show one format.
 fn row<'a>(help: &'a str, name: &str) -> Vec<&'a str> {
     help.lines().find(|line| line.starts_with(&format!("  {name} "))).map(|line| line.split_whitespace().collect()).unwrap_or_default()
+}
+
+/// The cells of the row of the external tool `name` that runs `program` in `--help`'s table.
+fn row_of<'a>(help: &'a str, name: &str, program: &str) -> Vec<&'a str> {
+    let mut rows = help.lines().map(|line| line.split_whitespace().collect::<Vec<_>>());
+    rows.find(|cells| cells.first() == Some(&name) && cells.get(1) == Some(&program)).unwrap_or_default()
 }
 
 /// `--help` reads the config and lists its external tools, with their programs; with the config
@@ -371,6 +378,14 @@ External tools (press A in the pager, or give
                                                       ```plantuml ```puml
   D2                d2        no         not yet      .d2 ```d2
   Typst             typst     no         not yet      .typ
+  reStructuredText  weavon    no         not yet      .rst
+  LaTeX             weavon    no         not yet      .tex .latex
+  Textile           weavon    no         not yet      .textile
+  MediaWiki         weavon    no         not yet      .mediawiki .wiki
+  Jupyter           weavon    no         not yet      .ipynb
+  DocBook           weavon    no         not yet      .dbk
+  OPML              weavon    no         not yet      .opml
+  AsciiDoc          weavon    no         not yet      .adoc .asciidoc
   reStructuredText  pandoc    no         not yet      .rst
   LaTeX             pandoc    no         not yet      .tex .latex
   Textile           pandoc    no         not yet      .textile
@@ -917,14 +932,20 @@ fn approve_tool_help_and_the_template_say_the_presets() {
     assert_eq!(row(&help("approve-tools = [\"graphviz\"]\n"), "Graphviz").get(..4), Some(&["Graphviz", "dot", "yes", "yes"][..]));
     assert_eq!(row(&said, "D2"), ["D2", "d2", "yes", "not", "yet", ".d2", "```d2"], "{said}");
     assert_eq!(row(&help("approve-tools = [\"d2\"]\n"), "D2").get(..4), Some(&["D2", "d2", "yes", "yes"][..]));
-    // One approval holds for each of pandoc's formats, and for nothing else.
+    // Each of the eight formats has a row for Weavon, which the fake directory doesn't hold, then
+    // one for pandoc. One approval holds for each of pandoc's formats, and for nothing else.
     let formats = ["reStructuredText", "LaTeX", "Textile", "MediaWiki", "Jupyter", "DocBook", "OPML", "AsciiDoc"];
     let with_pandoc = help("approve-tools = [\"pandoc\"]\n");
     for format in formats {
-        assert_eq!(row(&said, format).get(..4), Some(&[format, "pandoc", "yes", "not"][..]), "{said}");
-        assert_eq!(row(&with_pandoc, format).get(..4), Some(&[format, "pandoc", "yes", "yes"][..]), "{with_pandoc}");
+        assert_eq!(row(&said, format).get(..4), Some(&[format, "weavon", "no", "not"][..]), "the first row: {said}");
+        assert_eq!(row_of(&said, format, "pandoc").get(..4), Some(&[format, "pandoc", "yes", "not"][..]), "{said}");
+        assert_eq!(row_of(&with_pandoc, format, "pandoc").get(..4), Some(&[format, "pandoc", "yes", "yes"][..]), "{with_pandoc}");
+        assert_eq!(row_of(&with_pandoc, format, "weavon").get(..4), Some(&[format, "weavon", "no", "not"][..]), "{with_pandoc}");
     }
-    assert_eq!(row(&said, "Jupyter").get(5..), Some(&[".ipynb"][..]), "{said}");
+    assert_eq!(row_of(&help("approve-tools = [\"weavon\"]\n"), "OPML", "weavon").get(..4), Some(&["OPML", "weavon", "no", "yes"][..]));
+    assert_eq!(row_of(&said, "Jupyter", "pandoc").get(5..), Some(&[".ipynb"][..]), "{said}");
+    // `--help` lists each format once, though each has two presets.
+    assert_eq!(said.matches("reStructuredText, LaTeX,").count(), 1, "{said}");
     assert_eq!(row(&with_pandoc, "Graphviz").get(..4), Some(&["Graphviz", "dot", "yes", "not"][..]), "{with_pandoc}");
     let config = crate::view::tmp("allow-template", "config.toml");
     let _ = std::fs::remove_file(&config);
@@ -946,9 +967,11 @@ fn approve_tool_help_and_the_template_say_the_presets() {
     ] {
         assert!(template.lines().any(|l| l == line), "{line} in:\n{template}");
     }
+    // One table for each format, pandoc's: two tables of one name are no config.
     for format in formats {
-        assert!(template.lines().any(|l| l == format!("# [tool.{format}]")), "{format} in:\n{template}");
+        assert_eq!(template.lines().filter(|l| *l == format!("# [tool.{format}]")).count(), 1, "{format} in:\n{template}");
     }
+    assert!(!template.contains("weavon"), "{template}");
 }
 
 /// D2 is a preset as Graphviz is. Through a pipe, a `.d2` file is refused until D2 is approved, on
@@ -1042,9 +1065,10 @@ fn approve_tool_pandoc_once_shows_each_of_its_formats_by_its_own_command() {
     assert!(said.contains("\"pandoc\" is not approved yet"), "{said}");
 }
 
-/// A table of the reader's with a preset's name takes the place of that preset alone: `[tool.latex]`
-/// runs without a question, and a reStructuredText file still asks for pandoc. Without the
-/// program, a file of pandoc's says which program is missing, by its format.
+/// A table of the reader's with a preset's name takes the place of the presets of that name alone,
+/// Weavon's and pandoc's: `[tool.latex]` runs without a question, and a reStructuredText file still
+/// asks for pandoc, the program that is installed. With neither program, a file of theirs says
+/// that Weavon is missing, whose presets come first, by the file's format.
 #[cfg(feature = "word")]
 #[test]
 fn approve_tool_a_table_takes_one_pandoc_presets_place_and_the_rest_still_ask() {
@@ -1060,8 +1084,61 @@ fn approve_tool_a_table_takes_one_pandoc_presets_place_and_the_rest_still_ask() 
     assert!(said.contains("a.latex: not a file clv shows"), "{said}");
     let (none, path) = (home("allow-pandoc-none", ""), nothing_installed("allow-pandoc-own"));
     let out = view_with(&dir.join("a.ipynb"), &["--protocol", "kitty"], &[("XDG_CONFIG_HOME", none.to_str().unwrap()), ("PATH", &path)]);
-    let line = "a.ipynb: \"pandoc\" is not installed. clv shows Jupyter files by running \"pandoc\", and can't find it on your PATH.";
+    let line = "a.ipynb: \"weavon\" is not installed. clv shows Jupyter files by running \"weavon\", and can't find it on your PATH.";
     assert!(refused(&out).contains(line), "{}", text(&out.stderr));
+}
+
+/// Weavon and pandoc each have a preset for each of the eight formats, and Weavon's come first. Of
+/// the two, the one whose program is installed and approved shows a file; else the one that is
+/// installed asks; else the one that the reader approved says that it is missing. With both
+/// installed and both approved, Weavon shows the file. Each fake checks its preset's command, and
+/// names a picture of its own: Weavon's is blue, pandoc's is red.
+#[cfg(feature = "word")]
+#[test]
+fn approve_tool_weavon_comes_before_pandoc_and_the_readiest_of_the_two_shows_a_file() {
+    let dir = pandoc_files("allow-weavon");
+    std::fs::write(dir.join("weavon.svg"), drawing("blue")).unwrap();
+    let none = home("allow-weavon", "");
+    let both = crate::view_pager::fake_weavon("convert-both", true);
+    let on = |path: &str, name: &str, args: &[&str]| shown_on(&none, path, &dir.join(name), args);
+    // How much of the one page shown is red, and how much is blue.
+    let drawn = |out: &Output, what: &str| {
+        assert!(out.status.success() && out.stderr.is_empty(), "{what}: {}", text(&out.stderr));
+        let pages: Vec<image::RgbaImage> = images(&out.stdout).iter().map(|page| image::load_from_memory(&page.png).unwrap().into_rgba8()).collect();
+        let [page] = pages.as_slice() else { panic!("{what}: {} pages", pages.len()) };
+        (count(page, RED), count(page, BLUE))
+    };
+    let asks = |program: &str, format: &str| {
+        format!("\"{program}\" is not approved yet. It shows {format} files: give --approve-tools {program}, or press A in the pager.")
+    };
+    for (name, format, _, _) in PANDOC_FILES {
+        assert_eq!(refused(&on(both, name, &[])), format!("clv: {name}: {}\n", asks("weavon", format)), "both installed: the first asks");
+        for (approved, weavon) in [("weavon,pandoc", true), ("pandoc,weavon", true), ("weavon", true), ("pandoc", false)] {
+            let (red, blue) = drawn(&on(both, name, &["--approve-tools", approved]), &format!("{name}, {approved}"));
+            assert!(if weavon { blue > 100 && red == 0 } else { red > 100 && blue == 0 }, "{name}, {approved}: {red} red, {blue} blue");
+        }
+    }
+    // Weavon alone installed: it asks, pandoc approved or not, and shows the file once approved.
+    let weavon = crate::view_pager::fake_weavon("convert-weavon", false);
+    for args in [&[][..], &["--approve-tools", "pandoc"][..]] {
+        assert_eq!(refused(&on(weavon, "a.rst", args)), format!("clv: a.rst: {}\n", asks("weavon", "reStructuredText")), "{args:?}");
+    }
+    let (red, blue) = drawn(&on(weavon, "a.rst", &["--approve-tools", "weavon"]), "Weavon alone");
+    assert!(blue > 100 && red == 0, "Weavon alone: {red} red, {blue} blue");
+    // pandoc alone installed: it asks, Weavon approved or not.
+    let pandoc = crate::view_pager::fake_dot("convert");
+    for args in [&[][..], &["--approve-tools", "weavon"][..]] {
+        assert_eq!(refused(&on(pandoc, "a.tex", args)), format!("clv: a.tex: {}\n", asks("pandoc", "LaTeX")), "{args:?}");
+    }
+    // Neither installed: the one that the reader approved says that it is missing.
+    let nowhere = nothing_installed("allow-weavon");
+    for (approved, program) in [("pandoc", "pandoc"), ("weavon", "weavon"), ("pandoc,weavon", "weavon")] {
+        let said = refused(&on(&nowhere, "a.opml", &["--approve-tools", approved]));
+        assert!(
+            said.contains(&format!("a.opml: \"{program}\" is not installed. clv shows OPML files by running \"{program}\"")),
+            "{approved}: {said}"
+        );
+    }
 }
 
 /// A file of one of pandoc's formats as a document's picture is not drawn, and clv says why once.

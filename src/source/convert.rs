@@ -915,9 +915,15 @@ impl Converter {
         self.run.iter().flatten().chain(self.env.iter().flat_map(|(_, pieces)| pieces)).any(|p| p == piece)
     }
 
-    /// Its own name in lowercase, which tells it from every other converter.
+    /// Its name in lowercase with its program, which tells it from every other converter: two
+    /// presets may show one format, each through its own program.
     fn id(&self) -> String {
-        self.name.to_lowercase()
+        format!("{} by {}", self.name.to_lowercase(), self.program)
+    }
+
+    /// How ready a preset is to show a file ([`Ready`], [`chosen`]).
+    fn ready(&self) -> Ready {
+        (on_path_or_there(self.program), self.allowed())
     }
 
     /// The name [`ALLOW`] allows it by, in lowercase: its own, `graphviz`, or its program's where
@@ -929,7 +935,7 @@ impl Converter {
     /// What the reader allows, as they are told it: its format, `Graphviz`, or its program where
     /// allowing it allows every preset of that program, `pandoc`.
     fn approved(&self) -> &'static str {
-        if self.approval == self.id() { self.name } else { self.short() }
+        if self.approval == self.name.to_lowercase() { self.name } else { self.short() }
     }
 
     /// Whether it may run: the reader's own always, a preset once allowed.
@@ -1242,18 +1248,44 @@ enum Open {
     Tile(Room),
 }
 
-/// Of `all`, the converter whose extension `matched` matches more of a file's name, the first of
-/// those that match as much; with its place among them and that extension.
+/// How ready a preset is to show a file ([`Converter::ready`]): whether its program is there, then
+/// whether the reader allowed it. The first counts more: a program that is there can ask, and one
+/// that is missing can't run, allowed or not.
+type Ready = (bool, bool);
+
+/// Of `all`, the converter whose extension `matched` matches more of a file's name, with its place
+/// among them and that extension. Of those that match as much, the first: a table of the reader's,
+/// which come before the presets. Where the first is a preset and other presets match as much,
+/// the readiest of them ([`readiest`]): two presets may show one format through two programs, as
+/// Weavon and pandoc do, and the reader may have one of the programs alone
+/// ([ADR-0051](../../docs/adr/0051-of-two-presets-for-a-file-the-readiest-runs.md)). A program is
+/// looked for on disk only then.
 fn chosen(all: &[Converter], matched: impl Fn(&Converter) -> Option<&'static str>) -> Option<(usize, &Converter, &'static str)> {
-    let mut best: Option<(usize, &Converter, &'static str)> = None;
-    for (at, converter) in all.iter().enumerate() {
-        if let Some(extension) = matched(converter)
-            && best.is_none_or(|(_, _, longest)| extension.len() > longest.len())
-        {
-            best = Some((at, converter, extension));
+    let matches: Vec<(usize, &Converter, &'static str)> =
+        all.iter().enumerate().filter_map(|(at, converter)| Some((at, converter, matched(converter)?))).collect();
+    let longest = matches.iter().map(|(_, _, extension)| extension.len()).max()?;
+    let mut equal = matches.into_iter().filter(|(_, _, extension)| extension.len() == longest);
+    let first = equal.next()?;
+    let mut presets: Vec<(usize, &Converter, &'static str)> = equal.filter(|(_, converter, _)| converter.preset).collect();
+    if presets.is_empty() || !first.1.preset {
+        return Some(first);
+    }
+    presets.insert(0, first);
+    let at = readiest(presets.iter().map(|(_, converter, _)| converter.ready()))?;
+    presets.get(at).copied()
+}
+
+/// The place of the readiest of `ready`, the first of those as ready: a preset whose program is
+/// there and allowed, else one whose program is there, else one that the reader allowed, else the
+/// first.
+fn readiest(ready: impl Iterator<Item = Ready>) -> Option<usize> {
+    let mut best: Option<(usize, Ready)> = None;
+    for (at, ready) in ready.enumerate() {
+        if best.is_none_or(|(_, most)| ready > most) {
+            best = Some((at, ready));
         }
     }
-    best
+    best.map(|(at, _)| at)
 }
 
 /// `input` converted by the converter that converts it: a fenced block, by the first that lists its
@@ -1682,20 +1714,15 @@ fn environment(value: &Data) -> Result<Vec<(String, Vec<Piece>)>, String> {
 
 // The presets.
 
-/// The presets' tables, as a config would write them: each active when its program is on `PATH`,
-/// and run only once allowed ([`ALLOW`]).
+/// The presets' tables, as a config would write them, and as the template has them: each active
+/// when its program is on `PATH`, and run only once allowed ([`ALLOW`]). A table's name is there
+/// once, so that the template is a config: of the two presets for a format that pandoc reads,
+/// pandoc's is written, and Weavon's is made beside it ([`presets`]).
 fn presets_written() -> Vec<(&'static str, Table)> {
     let item = |key: &str, value: Data| Item { key: key.to_owned(), line: 0, value };
     let texts = |texts: &[&str]| Data::Array(texts.iter().map(|text| Data::Text((*text).to_owned())).collect());
     let seconds = |seconds: i64| Data::Integer(seconds);
-    // A format that pandoc reads, as HTML. The sandbox keeps pandoc to its input: no other file,
-    // and no address. The format is named, since pandoc reads an extension it doesn't know as
-    // Markdown. `more` is what one format's command adds.
-    let pandoc = |name: &'static str, extensions: &[&str], from: &str, more: &[&str]| {
-        let run = [&["pandoc", "--sandbox", "--standalone"][..], more, &["--from", from, "--to", "html", "{in}"][..]].concat();
-        (name, Table(vec![item(EXTENSIONS, texts(extensions)), item(RUN, texts(&run)), item(TIME, seconds(30))]))
-    };
-    vec![
+    let mut presets = vec![
         (
             "Graphviz",
             Table(vec![
@@ -1735,28 +1762,54 @@ fn presets_written() -> Vec<(&'static str, Table)> {
                 item(TIME, seconds(20)),
             ]),
         ),
-        pandoc("reStructuredText", &["rst"], "rst", &[]),
-        pandoc("LaTeX", &["tex", "latex"], "latex", &[]),
-        pandoc("Textile", &["textile"], "textile", &[]),
-        pandoc("MediaWiki", &["mediawiki", "wiki"], "mediawiki", &[]),
-        // A notebook's plots are its cells' outputs: written into the HTML as `data:` pictures,
-        // not named as files that pandoc never writes.
-        pandoc("Jupyter", &["ipynb"], "ipynb", &["--embed-resources"]),
-        pandoc("DocBook", &["dbk"], "docbook", &[]),
-        pandoc("OPML", &["opml"], "opml", &[]),
-        pandoc("AsciiDoc", &["adoc", "asciidoc"], "asciidoc", &[]),
-    ]
+    ];
+    presets.extend(read_by(&["pandoc"]));
+    presets
 }
 
-/// The presets, read from their tables: each that reads, which is each ([`tests`]). Those that
-/// run one program are allowed together, by that program's name: the reader allows a program,
-/// and pandoc is one program for eight formats. Any other is allowed by its own name.
+/// A table for each format that pandoc reads ([`READ`]), which shows it as HTML through `program`:
+/// pandoc, or Weavon, which takes pandoc's arguments and behaves as pandoc does with
+/// `--compat=pandoc`. The sandbox keeps the program to its input: no other file, and no address.
+/// The format is named, since pandoc reads an extension it doesn't know as Markdown.
+fn read_by(program: &[&str]) -> Vec<(&'static str, Table)> {
+    let item = |key: &str, value: Data| Item { key: key.to_owned(), line: 0, value };
+    let texts = |texts: &[&str]| Data::Array(texts.iter().map(|text| Data::Text((*text).to_owned())).collect());
+    let table = |(name, extensions, from, more): &Readable| {
+        let run = [program, &["--sandbox", "--standalone"][..], more, &["--from", from, "--to", "html", "{in}"][..]].concat();
+        (*name, Table(vec![item(EXTENSIONS, texts(extensions)), item(RUN, texts(&run)), item(TIME, Data::Integer(30))]))
+    };
+    READ.iter().map(table).collect()
+}
+
+/// A format that pandoc reads: its name, its extensions, pandoc's name for it, and what its
+/// command adds.
+type Readable = (&'static str, &'static [&'static str], &'static str, &'static [&'static str]);
+
+/// The formats that pandoc and Weavon show, each through a preset of each program ([`read_by`]).
+const READ: [Readable; 8] = [
+    ("reStructuredText", &["rst"], "rst", &[]),
+    ("LaTeX", &["tex", "latex"], "latex", &[]),
+    ("Textile", &["textile"], "textile", &[]),
+    ("MediaWiki", &["mediawiki", "wiki"], "mediawiki", &[]),
+    // A notebook's plots are its cells' outputs: written into the HTML as `data:` pictures, not
+    // named as files that the program never writes.
+    ("Jupyter", &["ipynb"], "ipynb", &["--embed-resources"]),
+    ("DocBook", &["dbk"], "docbook", &[]),
+    ("OPML", &["opml"], "opml", &[]),
+    ("AsciiDoc", &["adoc", "asciidoc"], "asciidoc", &[]),
+];
+
+/// The presets, read from their tables: each that reads, which is each ([`tests`]). Weavon's
+/// presets come before pandoc's, which are the last written: with both programs there and
+/// allowed, Weavon shows the file ([`chosen`]). Those that run one program are allowed together,
+/// by that program's name: the reader allows a program, and pandoc is one program for eight
+/// formats, as Weavon is. Any other is allowed by its own name.
 fn presets() -> Vec<Converter> {
-    let mut presets: Vec<Converter> = presets_written()
-        .into_iter()
-        .filter_map(|(name, keys)| converter(name, &keys).ok())
-        .map(|converter| Converter { preset: true, ..converter })
-        .collect();
+    let mut written = presets_written();
+    let pandocs = written.len().saturating_sub(READ.len());
+    written.splice(pandocs..pandocs, read_by(&["weavon", "--compat=pandoc"]));
+    let mut presets: Vec<Converter> =
+        written.into_iter().filter_map(|(name, keys)| converter(name, &keys).ok()).map(|converter| Converter { preset: true, ..converter }).collect();
     let programs: Vec<&'static str> = presets.iter().map(|preset| preset.program).collect();
     for preset in &mut presets {
         if programs.iter().filter(|program| **program == preset.program).count() > 1 {
@@ -2382,12 +2435,23 @@ mod tests {
     fn the_presets_of_one_program_are_allowed_by_its_name() {
         let presets = presets();
         for preset in &presets {
-            let wanted = if preset.program == "pandoc" { "pandoc".to_owned() } else { preset.name.to_lowercase() };
+            let wanted = if ["pandoc", "weavon"].contains(&preset.program) { preset.program.to_owned() } else { preset.name.to_lowercase() };
             assert_eq!(preset.key(), wanted, "{}", preset.name);
-            assert_eq!(preset.id(), preset.name.to_lowercase());
+            assert_eq!(preset.id(), format!("{} by {}", preset.name.to_lowercase(), preset.program));
         }
-        assert_eq!(presets.iter().filter(|preset| preset.key() == "pandoc").count(), 8);
-        let Some(latex) = presets.iter().find(|preset| preset.name == "LaTeX") else { panic!("LaTeX") };
+        // No two presets are one: a format's name is Weavon's preset's and pandoc's.
+        let ids: std::collections::HashSet<String> = presets.iter().map(Converter::id).collect();
+        assert_eq!(ids.len(), presets.len());
+        for program in ["pandoc", "weavon"] {
+            assert_eq!(presets.iter().filter(|preset| preset.key() == program).count(), 8, "{program}");
+        }
+        let of = |program: &str| presets.iter().find(|preset| preset.name == "LaTeX" && preset.program == program);
+        let (Some(latex), Some(weavon)) = (of("pandoc"), of("weavon")) else { panic!("LaTeX") };
+        assert_eq!(
+            weavon.unapproved().line,
+            "\"weavon\" is not approved yet. It shows LaTeX files: give --approve-tools weavon, or press A in the pager."
+        );
+        assert_eq!(weavon.not_run(), "LaTeX not run: \"weavon\" is not installed");
         let asks = latex.unapproved();
         assert_eq!(asks.line, "\"pandoc\" is not approved yet. It shows LaTeX files: give --approve-tools pandoc, or press A in the pager.");
         let svg = String::from_utf8(card::page(&asks.title, &asks.paragraphs)).unwrap();
@@ -2406,6 +2470,26 @@ mod tests {
         assert_eq!((own.key().as_str(), own.preset, own.allowed()), ("latex", false, true));
     }
 
+    /// Of the presets that match a file as much, the first whose program is there and allowed
+    /// shows it; else the first whose program is there; else the first that the reader allowed;
+    /// else the first.
+    #[test]
+    fn the_readiest_of_two_presets_is_the_first_of_those_as_ready() {
+        // A program that is there and allowed, one that is there, one allowed and missing, and
+        // one missing.
+        let (both, there, allowed, neither): (Ready, Ready, Ready, Ready) = ((true, true), (true, false), (false, true), (false, false));
+        let of = |ready: &[Ready]| readiest(ready.iter().copied());
+        assert_eq!(of(&[]), None);
+        assert_eq!(of(&[both, both]), Some(0), "the first of two as ready");
+        assert_eq!(of(&[there, both]), Some(1), "the one that the reader allowed");
+        assert_eq!(of(&[neither, there]), Some(1), "the one that is there");
+        assert_eq!(of(&[allowed, there]), Some(1), "one that is there asks, and one that is missing can't run");
+        assert_eq!(of(&[there, there]), Some(0));
+        assert_eq!(of(&[neither, allowed]), Some(1), "of two missing, the one that the reader allowed says so");
+        assert_eq!(of(&[neither, neither]), Some(0));
+        assert_eq!(of(&[neither, allowed, there, both, both]), Some(3));
+    }
+
     /// The presets each read as a converter would from the config, each run only once allowed; and
     /// a table's `env` is read with its placeholders, and given to the command beside clv's own.
     #[test]
@@ -2414,22 +2498,28 @@ mod tests {
         let names: Vec<_> = presets.iter().map(|preset| (preset.name, preset.program, preset.time.as_secs(), preset.preset)).collect();
         let diagrams = [("Graphviz", "dot", 10, true), ("PlantUML", "plantuml", 30, true), ("D2", "d2", 10, true), ("Typst", "typst", 20, true)];
         assert_eq!(names.get(..4), Some(&diagrams[..]));
+        // Weavon's presets come before pandoc's.
         let formats = ["reStructuredText", "LaTeX", "Textile", "MediaWiki", "Jupyter", "DocBook", "OPML", "AsciiDoc"];
-        assert_eq!(names.get(4..), Some(&formats.map(|format| (format, "pandoc", 30, true))[..]));
+        assert_eq!(names.get(4..12), Some(&formats.map(|format| (format, "weavon", 30, true))[..]));
+        assert_eq!(names.get(12..), Some(&formats.map(|format| (format, "pandoc", 30, true))[..]));
         let Some([plantuml, d2, typst]) = presets.get(1..4) else { panic!("four") };
         // D2 is given its file by path, so that a diagram's imports are found beside it, and writes
         // to stdout: off the network, and the root board alone.
         let texts = |run: &[Vec<Piece>]| run.iter().map(|pieces| filled(pieces, &Places { input: "IN", dir: "DIR", out: "OUT" })).collect::<Vec<_>>();
         assert_eq!(texts(&d2.run), ["d2", "--bundle=false", "--target=", "IN", "-"]);
         assert_eq!((d2.format.extensions, d2.format.fences, d2.key().as_str()), (&["d2"][..], &["d2"][..], "d2"));
-        // Each of pandoc's names its format, and reads nothing but its input. A notebook's plots
-        // are written into the HTML.
+        // Each of pandoc's and of Weavon's names its format, and reads nothing but its input. A
+        // notebook's plots are written into the HTML. Weavon is told to behave as pandoc does.
         let from = |name: &str, extensions: &[&str], format: &str, more: &[&str]| {
-            let Some(preset) = presets.iter().find(|preset| preset.name == name) else { panic!("{name}") };
-            let wanted = [&["pandoc", "--sandbox", "--standalone"][..], more, &["--from", format, "--to", "html", "IN"][..]].concat();
-            assert_eq!(texts(&preset.run), wanted, "{name}");
-            assert_eq!(preset.format.extensions, extensions, "{name}");
-            assert!(preset.format.fences.is_empty() && preset.env.is_empty(), "{name}");
+            for program in [&["pandoc"][..], &["weavon", "--compat=pandoc"][..]] {
+                let Some(preset) = presets.iter().find(|preset| preset.name == name && Some(&preset.program) == program.first()) else {
+                    panic!("{name}")
+                };
+                let wanted = [program, &["--sandbox", "--standalone"][..], more, &["--from", format, "--to", "html", "IN"][..]].concat();
+                assert_eq!(texts(&preset.run), wanted, "{name}");
+                assert_eq!(preset.format.extensions, extensions, "{name}");
+                assert!(preset.format.fences.is_empty() && preset.env.is_empty(), "{name}");
+            }
         };
         from("reStructuredText", &["rst"], "rst", &[]);
         from("LaTeX", &["tex", "latex"], "latex", &[]);

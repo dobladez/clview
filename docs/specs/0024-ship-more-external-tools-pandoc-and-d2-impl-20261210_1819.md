@@ -194,6 +194,55 @@ surprises, and what a later reader would want.
   (Spec-0022's) failed 1 time in 60 here, run alone: `clv --run-capped` ended with a failure and
   an empty stderr. The cause was not looked for. The backlog has it.
 
+## The Weavon presets and the rule between two presets
+
+- **The owner's word.** On 2026-12-10, told of the other `Ready` version, the owner chose: the
+  pandoc commands that were tried stay, D2 keeps local files, and Weavon gets presets of its own,
+  first in the order. The reason given: a reader may have both programs, and should not have to
+  install Weavon as `pandoc`.
+- **Order alone was not enough.** With Weavon's presets first and no other rule, a reader who
+  has pandoc alone would get a card for `weavon` on each file. So `chosen` takes the readiest of
+  the presets that match as much (ADR-0051). The owner said "ordering wins", which holds where
+  the two are as ready.
+- **Installed counts more than approved.** With Weavon alone installed and pandoc alone
+  approved, Weavon asks. The other order would say that pandoc is not installed, to a reader who
+  has a program that shows the file.
+- **Of two missing programs, the approved one says so.** The first version of the rule had three
+  cases, and a reader who approved pandoc and had neither program was told about `weavon`. An
+  existing test caught it (`approve_tool_a_pandoc_file_as_a_picture_is_said_once`). The rule got
+  its third case.
+- **Two presets of one name.** Weavon's preset for LaTeX is named `LaTeX`, as pandoc's is. So a
+  card names the format, `--help` has two rows, and a table `[tool.LaTeX]` of the reader's
+  replaces both. `Converter::id` took the program in, since `REFUSED` and `MISSING` tell
+  converters apart by it. `Converters::formats` gives such a format twice, and `--help` lists a
+  name once all the same: an edit that gave it once changed nothing that a test saw, and came out.
+- **The template has pandoc's tables alone.** The first try wrote both tables for each format.
+  `the_template_uncommented_is_no_config` failed with `duplicate key`: the template must read as
+  a config. `presets_written` kept one table for each name, and `presets` puts Weavon's tables
+  before pandoc's (`read_by`).
+- **No lookup for a file with one preset.** `chosen` looks for programs on disk only where two
+  presets match as much, so a list of Graphviz files costs what it did.
+- **The fake `weavon`** (`FAKE_WEAVON` in `tests/it/view_pager.rs`) takes the preset's command
+  alone, and names a picture that the fake `pandoc` never names. A test tells which program ran
+  by the picture's color.
+- **The tests, each seen failing.** Each change below was made alone, and the tests named failed:
+  - `readiest` giving the first always: the unit test
+    `the_readiest_of_two_presets_is_the_first_of_those_as_ready`,
+    `approve_tool_weavon_comes_before_pandoc_and_the_readiest_of_the_two_shows_a_file`, and four
+    tests of the pandoc presets, which then ask for a `weavon` that the fake directory lacks.
+  - Weavon's presets after pandoc's: that test, the pager's
+    `approve_tool_a_with_weavon_and_pandoc_installed_approves_weavon`, both `--help` tests and the
+    unit test of the presets' list.
+  - "Approved" counting more than "installed" in `Converter::ready`: that test alone, where
+    Weavon alone is installed and pandoc alone is approved.
+  - No Weavon preset: those two tests, both `--help` tests and both unit tests of the presets.
+  - `Converter::id` without the program: `approve_tool_a_pandoc_file_as_a_picture_is_said_once`,
+    and the unit test `the_presets_of_one_program_are_allowed_by_its_name`.
+  - Weavon's command without `--compat=pandoc`: the two Weavon tests, whose fake refuses it, and
+    the unit test of the presets' list.
+- **Not tried with the real program.** Weavon's command comes from its README (v0.3.0,
+  2026-12-07). The task's box stays open until a real `weavon` reads a sample of each format.
+
 ## Task 4: the examples
 
 - Not started. No LilyPond, Tectonic or latexmk is installed on this machine. Their release

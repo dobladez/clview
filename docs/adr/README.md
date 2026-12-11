@@ -62,6 +62,7 @@ Use [`template.md`](template.md) as the starting point.
 | 0048 | [Page keys go on into a list's next file, past a stop and a pause](0048-page-keys-go-on-into-the-next-file-past-a-stop.md) | Accepted |
 | 0049 | [External tools run the reader's programs, and the presets ask first](0049-converters-run-the-readers-programs-and-presets-ask-first.md) | Accepted |
 | 0050 | [The strongest claim on a file wins, by what it rests on](0050-the-strongest-claim-on-a-file-wins-by-what-it-rests-on.md) | Accepted |
+| 0051 | [Of two presets for a file, the readiest runs, and Weavon's comes before pandoc's](0051-of-two-presets-for-a-file-the-readiest-runs.md) | Accepted |
 
 ## When to write one
 
