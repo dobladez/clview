@@ -121,9 +121,10 @@ one.
 
 ### Examples in the manual, not presets
 
-- **LilyPond** (`.ly`): `lilypond` writes one file for each page, with names that it chooses.
-  An external tool takes one output, so the manual gives a table for a one-page score, as an
-  example.
+- **LilyPond** (`.ly`): `lilypond --pdf` writes a score of any length as one PDF, under a name
+  that it chooses. The manual gives a table that moves that PDF to `{out}`, as an example. With
+  `--svg` or `--png`, `lilypond` writes one file for each page, which an external tool can't
+  take.
 - **LaTeX to PDF** (through `tectonic` or `latexmk`): it is slow, and the install is large. The
   manual gives a table as an example. The LaTeX preset already shows `.tex` as HTML.
 - **mandoc** stays an example, as spec 0022 left it (see the open questions).
@@ -243,8 +244,8 @@ one.
   `pandoc/` folder.
 - [ ] **The examples** — LilyPond and LaTeX to PDF tables in the manual, each tried with its
   program installed. *Files:* `docs/usage.md`. *Verify:* `cargo test -j 2 --test docs`, and
-  `Manual: in kitty, a one-page .ly through the LilyPond table, and a .tex through the LaTeX to
-  PDF table`.
+  `Manual: in kitty, a .ly of several pages through the LilyPond table, and a .tex through the
+  LaTeX to PDF table`.
 
 ## Done
 
@@ -318,6 +319,31 @@ Measured on 2026-12-11, with the release's `weavon-v0.3.0-x86_64-unknown-linux-g
   `lshort-math.tex` failed with Weavon's message. With `pandoc` alone approved, pandoc showed
   it. With neither approved, clv asked for `weavon`.
 
+**LilyPond and Tectonic**
+
+Measured on 2026-12-11, with LilyPond 2.24.4 (`lilypond-2.24.4-linux-x86_64.tar.gz`) and
+Tectonic 0.15.0 (its `x86_64-unknown-linux-musl` build), from their release archives, and clv
+built from `d87d8b6`. The tables are the manual's, copied from `docs/usage.md`.
+
+- **LilyPond's names.** `lilypond -o out/x` wrote `out/x.pdf`, and `-o out/x.pdf` wrote
+  `out/x.pdf.pdf`. `-o -` wrote a file named `-.pdf`, and nothing to stdout. So the table moves
+  `$2.pdf` to `{out}` with `sh`.
+- **Pages.** A score of 240 bars, with `--pdf`, was one PDF of 3 pages, and clv showed the 3.
+  With `--svg`, the same score was `x-1.svg`, `x-2.svg` and `x-3.svg`.
+- **Safe mode.** `lilypond -dhelp` says that `safe` "has been removed; using this option results
+  in an error".
+- **Tectonic's names.** `tectonic -o <dir> <file>` wrote `<dir>/<stem>.pdf`, and refused a
+  directory that doesn't exist. From stdin (`-`), it names its output `texput`. So the table moves
+  the one PDF in `{out}`'s directory to `{out}`.
+- **Tectonic's first run** downloaded 43 MB into `$XDG_CACHE_HOME/Tectonic`, and took 15 s for
+  `small2e.tex`. After it, a file took 1.1 s to 2.3 s, and `sample2e.tex` downloaded 20 more files
+  on its first run.
+- **Through clv.** A one-page score, the score of 3 pages, `small2e.tex`, `sample2e.tex` (3 pages)
+  and a `.tex` with a `\input` and a PNG beside it each showed, in 1.2 s to 3.6 s. The PNG and the
+  included text were on the page. A score and a `.tex` in a zip showed too. No file was left
+  beside an input. With `lilypond` not on `PATH`, clv said `sh failed (exit status 127): sh: 1:
+  lilypond: not found`. `--help` names `sh` as both tables' program.
+
 **D2**
 
 - **Output.** `d2 a.d2 -` wrote 12,422 bytes of SVG to stdout in 20 ms, and exited 0, with
@@ -369,3 +395,5 @@ Measured on 2026-12-11, with the release's `weavon-v0.3.0-x86_64-unknown-linux-g
 - 2026-12-11 — The real Weavon 0.3.0 read each of the eight formats with the presets' command
   (Evidence), so each keeps its preset. It fails one LaTeX sample that pandoc reads, which the
   manual now says. pandoc's `--sandbox` kept it off the network: that open question is answered.
+- 2026-12-11 — `lilypond --pdf` writes a score of any length as one PDF, so the manual's LilyPond
+  table is for any score, not for a one-page score alone (the owner). Task 4's Verify says so.

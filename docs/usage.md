@@ -2069,6 +2069,35 @@ A D2 drawing has these known differences:
   `d2` runs on a temporary file. An import, or an icon by a relative path, fails such a diagram.
 - The drawing stays on white, in the dark theme too.
 
+**LilyPond and LaTeX to PDF.** clv ships no preset for these, but a table of yours shows each.
+Each program names its PDF after its input, so each table runs `sh` to move the PDF to `{out}`:
+
+```toml
+[tool.LilyPond]
+extensions = ["ly"]
+run = ["sh", "-c", "lilypond --pdf -o \"$2\" \"$1\" && mv \"$2.pdf\" \"$2\"", "sh", "{in}", "{out}"]
+time = 120
+
+[tool.LaTeX]
+extensions = ["tex", "latex"]
+run = ["sh", "-c", "d=$(dirname \"$2\"); tectonic --untrusted -o \"$d\" \"$1\" && mv \"$d\"/*.pdf \"$2\"", "sh", "{in}", "{out}"]
+time = 120
+```
+
+- `lilypond --pdf` writes every page of a score into one PDF. With `--svg` or `--png`, it writes a
+  file for each page, and clv reads one output.
+- The program of each table is `sh`, and `--help` names it. When `lilypond` or `tectonic` is
+  missing, the command fails with the shell's message, such as `lilypond: not found`.
+- LilyPond 2.24 has no safe mode, so a score can run any Scheme code. Open only the scores that
+  you trust.
+- The `[tool.LaTeX]` table takes the place of the two LaTeX presets. So clv shows a `.tex` file as
+  Tectonic's PDF, not as HTML.
+- `--untrusted` tells Tectonic that the document is not trusted. Tectonic then turns off the
+  features that it knows to be insecure.
+- Tectonic reads the files that a document includes, and its pictures, from beside the file.
+- Tectonic downloads the TeX files that a document needs into its cache, once. So a first run
+  needs the network, and takes longer than the runs after it.
+
 Why external tools work this way is in
 [ADR-0049](adr/0049-converters-run-the-readers-programs-and-presets-ask-first.md).
 
