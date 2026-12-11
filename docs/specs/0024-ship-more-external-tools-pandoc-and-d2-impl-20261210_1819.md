@@ -278,8 +278,38 @@ surprises, and what a later reader would want.
 
 ## Task 4: the examples
 
-- Not started. No LilyPond, Tectonic or latexmk is installed on this machine. Their release
-  archives were downloaded to `target/spec-0024-tools/` (`lilypond-dl/`, `tectonic-dl/`), and
-  the harness refused to unpack and run them: the owner approved pandoc and d2 for this spec,
-  and no other program. The task's tables must be tried with the programs, so the task waits for
-  the owner's word.
+- **The programs.** The session before downloaded LilyPond 2.24.4 and Tectonic 0.15.0, and the
+  harness refused to unpack and run them without the owner's word. On 2026-12-11 the owner gave
+  it. The Tectonic archive's size matched the release's musl build. GitHub gives no digest for
+  that release's assets, so no checksum was compared. Tectonic's cache went to
+  `target/spec-0024-tools/tectonic-cache/` through `XDG_CACHE_HOME`, not to the owner's home or
+  to `/tmp`, which is in memory here.
+- **LilyPond: any score, not one page.** The spec said that `lilypond` writes one file for each
+  page. That holds for `--svg` and `--png`. With `--pdf`, a score of 3 pages was one PDF. Asked,
+  the owner chose the PDF table, for a score of any length. The spec's requirement and Task 4's
+  Verify say so now, with a line in its Changelog.
+- **Both tables need `sh`.** Neither program can write to a name that clv gives: `lilypond -o`
+  adds `.pdf`, and `tectonic -o` takes a directory and names the PDF after the input. So each
+  table runs `sh`, as the manual's paragraph on a shell shows. `--help` then names `sh` as the
+  program, and a missing `lilypond` fails with the shell's message rather than the "not installed"
+  card. The manual says both.
+- **`[tool.LaTeX]`, not `[tool."LaTeX to PDF"]`.** A table with a preset's name takes that
+  preset's place, so the reader sees one LaTeX row in `--help`, and `.latex` goes to the same
+  table. The spec calls it "the LaTeX to PDF table", and the manual's heading keeps that name.
+- **No latexmk.** The spec names `tectonic` or `latexmk`. No TeX Live is on this machine, so the
+  manual gives Tectonic's table alone. A latexmk table would be untried.
+- **What the manual says, each tried.** No LilyPond safe mode (`lilypond -dhelp`). `--untrusted`
+  is quoted from `tectonic --help`. Tectonic reads an `\input` and a picture from beside the file
+  (a page with both, through clv). Its first run needs the network (43 MB, 15 s).
+- **The manual's own block was run.** The script copied the TOML block out of `docs/usage.md`
+  into a config of its own, and clv showed seven files through it: two scores, three `.tex`
+  files, and one of each in a zip.
+- **No CHANGELOG line.** The examples change nothing that clv does.
+- **The gates, 2026-12-11.** `fmt` and clippy pass. Unit tests: 810 pass, and
+  `links_of_a_word_document_are_its_hyperlinks_and_cross_references` fails. `tests/docs.rs`: 13
+  pass. `tests/it/`: 494 pass, and both deckcraft caps tests and the Mermaid caps test fail. Each
+  failure is one that fails here on `main`'s code ([The rebase onto `main`](#the-rebase-onto-main)).
+  `wordcraft::a_paragraph_over_a_mebibyte_is_left_unread_and_the_rest_searched` passed this time.
+- **The box stays open.** `cargo test --test docs` passes. The Verify's look in kitty is the
+  owner's to confirm: this machine has no kitty. The PNG files that clv printed with
+  `--protocol kitty` were read back and looked at here.
