@@ -2043,20 +2043,23 @@ D2's preset keeps `d2` off the network, and lets it read your files:
   Without it, `d2` refuses to write such a diagram to its stdout, or writes an animation of the
   boards where the diagram asks for one (`animate-interval`).
 
-The pandoc presets read nothing but the file. `--sandbox` keeps pandoc from every other file, and
-each preset names its format with `--from`, because pandoc reads a file whose extension it
-doesn't know as Markdown. The Weavon presets give `weavon` the same arguments. So:
+The pandoc and Weavon presets read nothing but the file. `--sandbox` keeps the program from every
+other file and from the network. Each preset names its format with `--from`, because pandoc
+reads a file whose extension it doesn't know as Markdown. Weavon 0.3.0 reads each of the eight
+formats with these arguments, as pandoc 3.14 does. So:
 
-- pandoc leaves out the files that a reStructuredText or LaTeX file includes (`.. include::`,
-  `\input`). It says so on stderr, which clv shows only when the command fails.
-- An AsciiDoc file that has an `include::` fails, with pandoc's message.
+- pandoc and Weavon leave out the files that a reStructuredText or LaTeX file includes
+  (`.. include::`, `\input`). Each says so on stderr, which clv shows only when the command fails.
+- An AsciiDoc file that has an `include::` fails, with the program's message.
 - A pandoc too old to read AsciiDoc fails every AsciiDoc file, with pandoc's message. pandoc 3.14
   reads AsciiDoc.
+- Weavon fails some files that pandoc reads, and clv then shows Weavon's message. To show such a
+  format through pandoc, write a table of yours that runs `pandoc` (below).
 - `--embed-resources` writes a notebook's plots into the HTML as `data:` pictures. clv draws a
   plot that is a PNG, JPEG, GIF, WebP or BMP ([Documents](#documents)), and doesn't show a plot
   in another format, such as SVG.
 - clv draws a picture by path from beside the file, as it does for any external tool (above).
-- pandoc's own stylesheet and its MathML stay as pandoc writes them.
+- The program's own stylesheet and its MathML stay as it writes them.
 
 To read the files that a document includes, write a table of your own without `--sandbox`. A
 table with a format's name takes the place of the presets of that name alone, and the other

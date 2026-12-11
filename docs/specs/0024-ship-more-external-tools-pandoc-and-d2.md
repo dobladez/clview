@@ -210,15 +210,8 @@ one.
 
 🔴 blocks it · 🟡 to keep in mind.
 
-- 🔴 **Weavon, on the real program.** Weavon v0.3.0's README says that it takes pandoc's
-  arguments, that `--compat=pandoc` makes it behave as pandoc 3.14, and that `--sandbox` works as
-  pandoc's does. Nobody has run it with the presets' command. It blocks the Weavon task, not the
-  others: try `--compat=pandoc`, `--sandbox`, `--standalone`, `--from` and `--embed-resources`
-  with it, see that it writes to its stdout, and list the formats that it doesn't read.
 - 🟡 **AsciiDoc's first version.** pandoc 3.14 reads AsciiDoc. Find the first version that does,
   so the manual can say it. If Homebrew's pandoc is older, give `asciidoctor` an example table.
-- 🟡 **pandoc and the network.** `--sandbox` is said to keep pandoc from the network. It was
-  tested for files only.
 - 🟡 **d2 and a public address.** `--bundle=false` made no request to a listener on this machine.
   It was not tried against a public address.
 - 🟡 **mandoc as a preset.** It is on macOS by default. A preset with `starts-with` for `.TH` and
@@ -241,7 +234,7 @@ one.
   `src/source/convert.rs`, `tests/it/convert.rs`, `tests/it/view_pager.rs`, `docs/usage.md`,
   `docs/adr/`, `CHANGELOG.md`. *Verify:* `cargo test -j 2 --test it convert`, and
   `cargo test -j 2 --test it approve_tool`.
-- [ ] **The Weavon presets and the rule between two presets** — a Weavon preset for each of the
+- [x] **The Weavon presets and the rule between two presets** — a Weavon preset for each of the
   eight formats, before pandoc's; the readiest of two presets shows a file; their tests with a
   fake `weavon`, the manual and ADR-0051; each command tried with a real `weavon`. *Files:*
   `src/source/convert.rs`, `tests/it/convert.rs`, `tests/it/view_pager.rs`, `docs/usage.md`,
@@ -297,6 +290,33 @@ archives, and clv built from `d1b882b`. `P` stands for
   a warning, and pandoc exited 0. An AsciiDoc `include::other.rst[]` failed the file: exit 99,
   `File 'other.rst' not found in resource path`.
 - **Time.** 0.13 s for a file of 20 lines.
+- **The network** (2026-12-11). A `.rst` named a picture at `http://127.0.0.1:18475/pic.gif`,
+  where a listener logged its requests, and the command added `--embed-resources`. With
+  `--sandbox`, pandoc made no request, and warned `Could not fetch resource`. Without it, pandoc
+  made one, and embedded the picture.
+
+**Weavon**
+
+Measured on 2026-12-11, with the release's `weavon-v0.3.0-x86_64-unknown-linux-gnu`
+(`weavon 0.3.0 (compatible with Pandoc 3.14)`), and clv built from `d87d8b6`.
+
+- **The samples.** The Weavon presets' command, over the same 24 files, wrote HTML to stdout for
+  20, in 0.04 s to 0.1 s each. It failed the three that pandoc fails, with the same messages and
+  exit statuses. It also failed `latex/lshort-math.tex`, which pandoc reads: exit 64, `unexpected
+  end of input, expecting \end{listing}`. So it reads each of the eight formats.
+- **Includes.** Under `--sandbox`, `.. include::` and `\input{part}` were left out with a warning,
+  exit 0. An AsciiDoc `include::` failed the file, exit 99, as pandoc's does. Without
+  `--sandbox`, each was read.
+- **The network.** With the same listener, Weavon made no request, with `--sandbox` or without.
+  Without it, Weavon warned that `network access is not available`.
+- **A notebook's plots.** `--embed-resources` wrote the 14 plots of
+  `pdsh-simple-line-plots.ipynb` as `data:image/png` pictures.
+- **Math and the stylesheet.** For `causation-learning-theory.tex`, Weavon wrote MathML (618
+  `<math>` elements, pandoc 638) and pandoc's stylesheet.
+- **Through clv.** With `weavon` alone on `PATH` and approved, clv showed the 20 files' first
+  pages, their plots and math drawn. With both programs on `PATH` and approved,
+  `lshort-math.tex` failed with Weavon's message. With `pandoc` alone approved, pandoc showed
+  it. With neither approved, clv asked for `weavon`.
 
 **D2**
 
@@ -346,3 +366,6 @@ archives, and clv built from `d1b882b`. `P` stands for
   with the rule between two presets
   ([ADR-0051](../adr/0051-of-two-presets-for-a-file-the-readiest-runs.md)). The hint stays out.
   The title names Weavon again.
+- 2026-12-11 — The real Weavon 0.3.0 read each of the eight formats with the presets' command
+  (Evidence), so each keeps its preset. It fails one LaTeX sample that pandoc reads, which the
+  manual now says. pandoc's `--sandbox` kept it off the network: that open question is answered.
