@@ -1,6 +1,6 @@
 # Spec-0015: Read options and keys from a config file
 
-- **Status:** Implementing
+- **Status:** Done
 - **Date:** 2026-11-21
 - **Related:** [ADR-0021](../adr/0021-a-backend-declares-its-settings-and-their-options-hold-for-any-file.md)
   (a backend declares its settings); [ADR-0033](../adr/0033-backends-share-a-setting-by-declaring-its-name.md)
@@ -342,7 +342,7 @@ One checkbox each: a session's work, and a commit that builds and passes on its 
     error with its line, `--no-config`, `width` against `per-row`
   - `config_keys_…` in `tests/it/view_pager.rs`: a key bound again and first in `?`, a number and
     Enter with Enter bound again, `ctrl-c` with `q` unbound
-- [ ] Manual: in kitty, with `theme = "dark"` and `[keys] x = "quit"` in the config, open a
+- [x] Manual: in kitty, with `theme = "dark"` and `[keys] x = "quit"` in the config, open a
   Markdown file. See dark paper. Press `?`: see `x` first among the keys that quit. Press `x`:
   clv quits. Do the same inside tmux.
 - [x] Manual: `clv --no-config --print-config` prints what `clv --generate-config` wrote.
@@ -361,3 +361,4 @@ One checkbox each: a session's work, and a commit that builds and passes on its 
 - 2026-11-23 — The template's requirement changed after the owner tried it: its tables of keys are not commented out, and a key that both keymaps bind alike is written once, under `[keys]`. With the tables commented out, a key uncommented under one was read as an option (`unknown option x`), and `q = "quit"` was in the file twice.
 - 2026-11-23 — The words at the top of the template and before its keys rewritten, after the owner read them: a line with one `#` is an example that shows the default, and a line with `##` is an explanation.
 - 2026-11-23 — A banner before each part of the template, a title between two lines of `#`, after the owner asked for the sections to stand out.
+- 2026-12-12 — Done.

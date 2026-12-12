@@ -628,3 +628,27 @@ Five findings on `5aa2f53..HEAD`, fixed in one commit:
 
 Seen failing, each fix reverted alone: item 1 (the graph never came after `r`), item 2 (both tests;
 the SVG backend refused the card), item 4 (the hint for `z` never came), item 5 (3.48 s).
+
+## The checks in kitty
+
+- **A new session, 2026-12-12, on macOS (arm64)**, with the release build of `main` at `1719f08`.
+  kitty 0.51.1 ran in a window of its own (`--config NONE`, remote control on a socket). `kitty @
+  send-text` sent the keys, and `screencapture -l` captured the window. Graphviz 16.1.2, Typst
+  0.15.1 and PlantUML 1.2026.10 came from Homebrew. The checks started with an empty
+  `XDG_CONFIG_HOME`.
+- **Each preset asked first.** A `.dot`, a `.typ` and a `.puml` file each showed the card that
+  names its program. `A` showed the graph, the document and the diagram, and the status line said
+  `Graphviz approved`, `Typst approved` and `PlantUML approved`. The autosave file then held
+  `approve-tools = ["graphviz", "typst", "plantuml"]`. The `.dot` file opened again showed its
+  graph at once.
+- **The Typst document searched.** `/walrus` went to page 2 of 3 and tinted the word, with `1/2` in
+  the status line. `n` went to the match on page 3.
+- **The ` ```dot ` block.** With Graphviz approved, the block was drawn at once. With an empty
+  config again, it showed as code, and the status line said `Graphviz not run: press "A" to allow
+  "dot"`. `A` drew it.
+- **An external tool that hangs.** A table ran `sleep 100` with `time = 4`. At 2 s, `ps` showed
+  `sleep` and its supervisor (`clv --run-capped`). At 6 s, `ps` showed neither, and clv had said
+  `sleep took more than 4 s, and was stopped`. `q` in a list, while the tool ran for a tile, left
+  neither of them a second later.
+- **No temporary directory was left by these runs.** Eight empty `clv-convert-*` directories in the
+  system's temporary directory were made on 2026-12-08, before the supervisor (`bef859a`).

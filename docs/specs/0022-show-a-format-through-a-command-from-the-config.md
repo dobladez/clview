@@ -1,6 +1,6 @@
 # Spec-0022: Show a format through a command from the config
 
-- **Status:** Implementing
+- **Status:** Done
 - **Date:** 2026-12-08
 - **Related:** [The config file](../usage.md#the-config-file),
   [Which files it shows](../usage.md#which-files-it-shows) and [Limits](../usage.md#limits) in the
@@ -308,10 +308,14 @@ One checkbox each: a session's work, and a commit that builds and passes on its 
 ## Done
 
 - [x] The quality gates in [`CONTRIBUTING.md`](../../CONTRIBUTING.md#quality-gates) pass.
-- [x] Tests added, each seen failing without the change: name them.
-- [ ] Manual: in kitty, a Graphviz file, a ` ```dot ` block in Markdown, a Typst document searched
+- [x] Tests added, each seen failing without the change: `convert_…`, `convert_fence_…`,
+  `approve_tool_…` and `not_installed_…` in `tests/it/convert.rs` and `tests/it/view_pager.rs`,
+  and the unit tests of `src/source/convert.rs` and `src/source/convert/card.rs`. Each "Seen
+  failing" in [the notes](0022-show-a-format-through-a-command-from-the-config-impl-20261208_1955.md)
+  names its tests and what was reverted.
+- [x] Manual: in kitty, a Graphviz file, a ` ```dot ` block in Markdown, a Typst document searched
   with `/`, and a PlantUML diagram, each through its preset once approved.
-- [ ] Manual: an external tool that hangs (`sleep 100`) killed at its time, with no process left in
+- [x] Manual: an external tool that hangs (`sleep 100`) killed at its time, with no process left in
   `ps`.
 - [x] The docs say what shipped ([When a spec is Done](README.md#when-a-spec-is-done)).
 
@@ -325,3 +329,4 @@ One checkbox each: a session's work, and a commit that builds and passes on its 
   `--help`'s table of external tools.
 - 2026-12-09 — Amended, with the owner: a supervisor that outlives clv, and a preset that yields a
   file another backend is sure of.
+- 2026-12-12 — Done.

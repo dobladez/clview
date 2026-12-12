@@ -414,3 +414,17 @@ only" and "Keys in a list only". The explanations under the first two no longer 
 - **Seen failing before the change:** `the_template_writes_a_key_that_both_keymaps_bind_alike_once_under_keys`
   and `generate_config_writes_the_template_once_and_print_config_prints_it`, both changed first
   to ask for the banners.
+
+## The check in kitty and inside tmux
+
+- **A new session, 2026-12-12, on macOS (arm64)**, with the release build of `main` at `1719f08`.
+  kitty 0.51.1 ran in a window of its own (`--config NONE`, remote control on a socket). `kitty @
+  send-text` sent the keys, and `screencapture -l` captured the window. The config had `theme =
+  "dark"` and `[keys] x = "quit"`.
+- **The terminal's background was white for this check.** On kitty's default black background,
+  `--theme auto` gives dark paper too, so the check would say nothing of the config. With
+  `--no-config`, the same Markdown file was on white paper, and the reminder said `q quit`.
+- **With the config**, the paper was dark, and the reminder said `x quit`. `?` listed `x  esc  q
+  ctrl-c   quit`. `x` quit clv, with exit status 0.
+- **Inside tmux 3.8**, on a private server (`tmux -L`, `allow-passthrough on`), each result was the
+  same.
