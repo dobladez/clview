@@ -588,24 +588,24 @@ fn page_of(pictures: &[&str]) -> String {
 #[cfg(feature = "word")]
 #[test]
 fn convert_a_document_a_tool_wrote_draws_the_pictures_beside_its_input() {
-    let docs = tmp("convert-beside", "docs");
+    let docs = tmp("convert-beside-made", "docs");
     std::fs::create_dir_all(&docs).unwrap();
     let file = docs.join("a.page");
     std::fs::write(&file, page_of(&["blue.svg", "../red.svg", "lime.sketch"])).unwrap();
     std::fs::write(docs.join("blue.svg"), drawing("blue")).unwrap();
     std::fs::write(docs.join("lime.sketch"), sketched("lime")).unwrap();
-    written("convert-beside", "red.svg", drawing("red"));
-    let counter = tmp("convert-beside", "counter");
+    written("convert-beside-made", "red.svg", drawing("red"));
+    let counter = tmp("convert-beside-made", "counter");
     let _ = std::fs::remove_file(&counter);
-    let (drawn, _) = pages(&home("convert-beside", &paged(&counter)), &file);
+    let (drawn, _) = pages(&home("convert-beside-made", &paged(&counter)), &file);
     let [page] = drawn.as_slice() else { panic!("{} pages", drawn.len()) };
     assert!(count(page, BLUE) > 100, "the picture beside the input: {} blue", count(page, BLUE));
     assert!(count(page, RED) > 100, "the picture a directory up: {} red", count(page, RED));
     assert_eq!(count(page, LIME), 0, "a picture that only a tool could draw");
     assert!(!counter.exists(), "the tool ran for a picture: {:?}", std::fs::read_to_string(&counter));
     // The tool does draw that picture where no program made the document: the color is its own.
-    let markdown = written("convert-beside", "by-hand.md", "![](docs/lime.sketch)\n");
-    let (drawn, _) = pages(&home("convert-beside", &paged(&counter)), &markdown);
+    let markdown = written("convert-beside-made", "by-hand.md", "![](docs/lime.sketch)\n");
+    let (drawn, _) = pages(&home("convert-beside-made", &paged(&counter)), &markdown);
     assert!(drawn.len() == 1 && count(&drawn[0], LIME) > 100, "a Markdown document's picture through the tool");
 }
 
