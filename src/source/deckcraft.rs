@@ -3292,6 +3292,39 @@ mod tests {
         }
     }
 
+    /// [`Holds`], whose second slide takes it past its CPU time.
+    struct SlowSlide(Holds);
+
+    impl Session for SlowSlide {
+        fn answer(&mut self, kind: u8, payload: Vec<u8>) -> (u8, Vec<u8>) {
+            match (kind, payload.first()) {
+                (DRAW, Some(1)) => worker::dies_past_its_cpu_time(),
+                _ => self.0.answer(kind, payload),
+            }
+        }
+    }
+
+    /// A slide that takes the worker past its CPU time fails as a page, saying why, and the next
+    /// worker draws the others. The worker is a fake that ends as the kernel ends one, as in
+    /// [`a_slide_whose_text_takes_the_worker_past_its_cpu_time_costs_the_search_that_slide`].
+    #[test]
+    fn a_slide_that_takes_the_worker_past_its_cpu_time_fails_and_the_others_are_drawn() {
+        let _turn = serial();
+        static SLOW: Fake = Fake(|| Box::new(SlowSlide(Holds { reads: 0, changes: false })));
+        static STARTS: AtomicUsize = AtomicUsize::new(0);
+        static SERVICE: Service = Service::new(|| {
+            STARTS.fetch_add(1, Ordering::SeqCst);
+            worker::spawn(&SLOW)
+        });
+        assert_eq!(SLIDES.takes(DRAW).map(|(cpu, _)| cpu), Some(CPU), "the real worker's time on a slide is limited");
+        let deck = Deck::read(Kind::Package, Kept::Memory(some_bytes()), &SERVICE).unwrap();
+        let why = |page| deck.drawn(Request { page, ..tiny() }).error;
+        assert_eq!((why(0), STARTS.load(Ordering::SeqCst)), (None, 1));
+        assert_eq!(why(1).as_deref(), Some("deckcraft took too long on this slide"));
+        assert_eq!((why(0), STARTS.load(Ordering::SeqCst)), (None, 2), "drawn by the next worker");
+        SERVICE.end();
+    }
+
     /// A presentation's bytes are read in the service's turn, as it opens and as it is given again
     /// to a worker that doesn't hold it: the viewer holds one presentation's at a time, however
     /// many open at once.

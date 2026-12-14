@@ -704,17 +704,12 @@ fn crowded(slides: usize, boxes: usize) -> Vec<u8> {
 }
 
 /// A hostile presentation costs it and never the viewer: one whose read takes the worker past its
-/// heap is refused, saying so; one whose slide takes it past its CPU time has that page fail,
-/// saying so, and the slides around it drawn by the next worker.
+/// heap is refused, saying so. What a slide past the worker's CPU time costs is unit-tested in
+/// `src/source/deckcraft.rs` with a fake worker, since the time a slide takes is the machine's.
 #[test]
-fn past_the_workers_heap_or_its_cpu_time_a_presentation_or_a_slide_fails() {
+fn past_the_workers_heap_a_presentation_is_refused() {
     let heavy = write(tmp("slides-hostile", "heavy.pptx"), &crowded(8, 20_000));
     assert_eq!(refused(&heavy), format!("clv: {}: deckcraft took too much memory on this presentation\n", heavy.display()));
-    let words = "lorem ipsum dolor sit amet consectetur ".repeat((3 << 20) / 39);
-    let slow = write(tmp("slides-hostile", "slow.pptx"), &deck_of(&["Before".into(), words, "After".into()], 960.0, 540.0));
-    let out = view(&slow, &["--protocol", "kitty"]);
-    assert_eq!(images(&out.stdout).len(), 2, "{}", text(&out.stderr));
-    assert_eq!(text(&out.stderr), "clv: page 2: deckcraft took too long on this slide\n");
 }
 
 /// What deckcraft's workspace patches that clv builds from crates.io at 0.37.0 instead: the fonts and
