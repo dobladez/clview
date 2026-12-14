@@ -70,9 +70,7 @@ jobs:
       - id: clippy
         run: cargo clippy --locked --all-targets --message-format=json-render-diagnostics -- -D warnings > "$RUNNER_TEMP/cargo-clippy.json"
       - run: cargo test --locked --no-run --message-format=json-render-diagnostics > "$RUNNER_TEMP/cargo-test.json"
-      # A trial: more test threads than the runner has cores (4 on Linux, 3 on macOS), since the
-      # integration tests wait on a pseudo-terminal for about half of their time.
-      - run: cargo test --locked -- --test-threads=8
+      - run: cargo test --locked
 
       # Whatever came of the builds and the tests, what the builds made is kept, and saved only
       # when they made a dependency's artifact.

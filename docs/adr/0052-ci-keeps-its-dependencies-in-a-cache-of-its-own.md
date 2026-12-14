@@ -1,6 +1,6 @@
 # ADR-0052: CI keeps its dependencies in a cache of its own, pruned to what the run's builds used
 
-- **Status:** Proposed
+- **Status:** Accepted
 - **Date:** 2026-12-14
 
 ## Context
@@ -66,6 +66,16 @@ CARGO_TARGET_DIR=/tmp/copy cargo test --no-run
 
 The script removed 1,665 entries: 31,375 MiB became 2,321 MiB. The last command then built clv
 alone, 6 units, and no dependency.
+
+On GitHub's runners, with Rust 1.95.0 (`gh workflow run CI --ref ci-faster`, twice):
+
+| Run | Cache | Linux | macOS |
+|---|---|---|---|
+| 49401241881 | none | 26 min: everything built, 1,405 units kept, a cache of 1,268 MB saved | 42 min: 1,417 units kept, a cache of 1,238 MB saved after a test that failed |
+| 49411465235 | the cache of the run before | 6 min: clv alone built, nothing saved | 12 min, and 10 min at a second attempt: clv alone built, nothing saved |
+
+rust-cache's caches of the same builds were 1,474 to 1,624 MB. No run has yet met a dependency
+that changed: the first one on `main` will show what it builds.
 
 ## Alternatives considered
 

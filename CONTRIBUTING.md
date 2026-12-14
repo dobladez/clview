@@ -256,6 +256,8 @@ At the end of the job, `.github/prune-target.sh` leaves in `target` what the bui
 ([ADR-0052](docs/adr/0052-ci-keeps-its-dependencies-in-a-cache-of-its-own.md)). After a change of
 a dependency, a run builds that crate and the crates that depend on it. A run with no such change
 builds clv alone. When a run builds more, read the line that the script printed in the run before.
+CI runs the tests on one thread for each core of the runner: with more, a test of a worker's caps
+fails ([ADR-0053](docs/adr/0053-ci-runs-the-tests-on-a-thread-a-core.md)).
 
 Every push and every night, moved or not, CI checks `Cargo.lock` against the RustSec advisory
 database: `cargo deny check advisories` ([`deny.toml`](deny.toml); `cargo install --locked

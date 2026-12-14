@@ -63,7 +63,8 @@ Use [`template.md`](template.md) as the starting point.
 | 0049 | [External tools run the reader's programs, and the presets ask first](0049-converters-run-the-readers-programs-and-presets-ask-first.md) | Accepted |
 | 0050 | [The strongest claim on a file wins, by what it rests on](0050-the-strongest-claim-on-a-file-wins-by-what-it-rests-on.md) | Accepted |
 | 0051 | [Of two presets for a file, the readiest runs, and Weavon's comes before pandoc's](0051-of-two-presets-for-a-file-the-readiest-runs.md) | Accepted |
-| 0052 | [CI keeps its dependencies in a cache of its own, pruned to what the run's builds used](0052-ci-keeps-its-dependencies-in-a-cache-of-its-own.md) | Proposed |
+| 0052 | [CI keeps its dependencies in a cache of its own, pruned to what the run's builds used](0052-ci-keeps-its-dependencies-in-a-cache-of-its-own.md) | Accepted |
+| 0053 | [CI runs the tests on a thread a core](0053-ci-runs-the-tests-on-a-thread-a-core.md) | Accepted |
 
 ## When to write one
 
