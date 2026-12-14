@@ -334,7 +334,10 @@ CodeQL's default setup scans the Rust and the workflows.
   clients on script(1) pseudo-terminals. It covers flips, a hidden pane, a second client, a page
   tinted for a search reaching a client that attaches later, and
   pages printed from a shell, deleted once no pane holds them, `--help`'s icon, on a client whose
-  terminfo entry says it is kitty, and text cells in a pane.
+  terminfo entry says it is kitty, and text cells in a pane. The tests run tmux with
+  `bin::tmux_path()` as `PATH`: the system's directories, and a directory that holds a link to
+  tmux alone where tmux is installed elsewhere, so the `clv` in a pane finds tmux and none of your
+  other programs. A test fails where your `PATH` has a tmux that the servers of the tests don't find.
 - **`tests/it/pdfcraft.rs`** and **`tests/it/pdfcraft_pin.rs`**: the PDF backend's own (passwords,
   XFA forms, its warnings, its pinned dependency), and that nothing else names its library. What
   its text's worker answers (a page's text as searched, a range's rectangles) is unit-tested in

@@ -24,10 +24,23 @@ use crate::bin::script;
 /// [`script`], which keeps `clv` away from the developer's config.
 const BIN: &str = crate::bin::CLV;
 
+/// tmux, as these tests run it: away from the developer's config, and found on the `PATH` that
+/// holds it ([`crate::bin::tmux_path`]), which its server hands on to its panes.
+fn tmux() -> Command {
+    let mut command = Command::new("tmux");
+    crate::bin::own_config(&mut command).env("PATH", crate::bin::tmux_path());
+    command
+}
+
+/// Whether the tests can run tmux at all.
+fn has_tmux() -> bool {
+    tmux().arg("-V").stdin(Stdio::null()).output().is_ok_and(|out| out.status.success())
+}
+
 /// What this machine lacks for the test, if anything: tmux, or a pseudo-terminal of the size
 /// asked for from script(1).
 fn missing() -> Option<&'static str> {
-    if Command::new("tmux").arg("-V").stdin(Stdio::null()).output().is_err() {
+    if !has_tmux() {
         return Some("no tmux");
     }
     let works = (|| {
@@ -81,9 +94,8 @@ impl Server {
     /// A tmux command, outside any tmux the tests run in: its output when it succeeds. One that
     /// starts the server hands its environment on to the panes, so it has the tests' own config too.
     fn run(&self, args: &[&str]) -> Option<Vec<u8>> {
-        let mut command = Command::new("tmux");
+        let mut command = tmux();
         command.arg("-L").arg(&self.socket).args(args);
-        crate::bin::own_config(&mut command);
         for name in NOT_INHERITED {
             command.env_remove(name);
         }
@@ -109,6 +121,7 @@ impl Server {
         // terminfo database; kitty's own entry isn't.
         let line = format!("stty rows 58 cols 200 && exec tmux -L {} -f '{}' {line}", self.socket, self.config.display());
         let mut client = script(&line);
+        client.env("PATH", crate::bin::tmux_path());
         for name in NOT_INHERITED {
             client.env_remove(name);
         }
@@ -251,6 +264,21 @@ fn on_screen(capture: &[u8]) -> HashSet<u32> {
         }
     }
     ids
+}
+
+/// The tests give `clv` the system's directories alone as `PATH`, and a tmux installed
+/// elsewhere (Homebrew's) isn't in them: a server of these tests must still find it. Without
+/// that, every test here waited 20 s for a server that never started, said it was skipped, and
+/// passed.
+#[test]
+fn a_tmux_outside_the_systems_directories_is_the_one_these_tests_run() {
+    // The developer's own `PATH`, as this test binary got it.
+    if Command::new("tmux").arg("-V").stdin(Stdio::null()).output().is_err() {
+        eprintln!("warning: skipped: no tmux here");
+        return;
+    }
+    let server = Server::new("found", PathBuf::from("/dev/null"));
+    assert!(server.run(&["-V"]).is_some(), "tmux is on PATH, and these tests' servers don't find it");
 }
 
 #[test]
@@ -429,7 +457,7 @@ fn inside_tmux_a_tinted_page_reaches_a_terminal_that_attaches_later() {
 
 #[test]
 fn an_off_allow_passthrough_is_left_as_it_was() {
-    if Command::new("tmux").arg("-V").stdin(Stdio::null()).output().is_err() {
+    if !has_tmux() {
         eprintln!("warning: skipped: no tmux here");
         return;
     }

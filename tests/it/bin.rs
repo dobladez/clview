@@ -32,6 +32,27 @@ pub(crate) fn own_config(command: &mut Command) -> &mut Command {
 /// The `PATH` that the tests run `clv` with.
 pub(crate) const SYSTEM_PATH: &str = "/bin:/usr/bin";
 
+/// The `PATH` that the tests of tmux run it with, and that its server hands on to the `clv` in a
+/// pane, which asks tmux about that pane: [`SYSTEM_PATH`], and after it, where tmux is installed
+/// elsewhere (Homebrew's), a directory of the tests' own that holds a link to it and nothing else.
+/// Never tmux's own directory, which holds the developer's other programs too.
+pub(crate) fn tmux_path() -> &'static str {
+    static PATH: OnceLock<String> = OnceLock::new();
+    PATH.get_or_init(|| {
+        let own = std::env::var_os("PATH").unwrap_or_default();
+        let Some(tmux) = std::env::split_paths(&own).map(|dir| dir.join("tmux")).find(|tmux| tmux.is_file()) else {
+            return SYSTEM_PATH.to_string();
+        };
+        if std::env::split_paths(SYSTEM_PATH).any(|dir| Some(dir.as_path()) == tmux.parent()) {
+            return SYSTEM_PATH.to_string();
+        }
+        let dir = std::env::temp_dir().join(format!("clview-tmux-bin-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::os::unix::fs::symlink(&tmux, dir.join("tmux")).unwrap();
+        format!("{SYSTEM_PATH}:{}", dir.display())
+    })
+}
+
 /// The directory that every test's `clv` takes as `XDG_CONFIG_HOME` ([`own_config`]), one for the
 /// whole test binary.
 pub(crate) fn shared_config_home() -> &'static PathBuf {
