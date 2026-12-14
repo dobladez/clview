@@ -234,6 +234,10 @@ pub(crate) fn which(path: &str, backends: &[&dyn Backend]) -> Result<Which, Stri
     Ok(Which { claims: bare(all), chosen: at, wraps })
 }
 
+#[cfg_attr(
+    not(all(feature = "convert", feature = "pdf", feature = "zip", feature = "word")),
+    allow(dead_code, reason = "how a claim is made depends on the backends built")
+)]
 impl Claim {
     /// A claim to open a file as `format`, on `basis`, by what was `found` in its first bytes.
     pub(crate) const fn by(basis: Basis, format: &'static str, found: &'static str) -> Self {
@@ -317,6 +321,7 @@ pub(crate) trait Backend: Sync {
     /// Whether it runs a program of the machine to show a file. Nothing such a program made runs one
     /// in turn ([`Input::made`]): no document it wrote has its blocks drawn by such a backend, so
     /// that a program's output can't come to run it again. Not by default.
+    #[cfg_attr(not(feature = "word"), expect(dead_code, reason = "only documents ask, of what draws their blocks and pictures"))]
     fn runs_programs(&self) -> bool {
         false
     }
@@ -422,7 +427,7 @@ pub(crate) enum Data {
 
 impl Data {
     /// What it is, as an error says what it got: a short one as it is.
-    #[cfg_attr(not(any(feature = "convert", test)), expect(dead_code, reason = "only converters read a table"))]
+    #[cfg_attr(not(feature = "convert"), expect(dead_code, reason = "only converters read a table"))]
     pub(crate) fn got(&self) -> String {
         match self {
             Self::Text(text) => format!("{text:?}").chars().take(40).collect(),
@@ -710,19 +715,12 @@ impl Format {
     }
 
     /// Whether `path` ends in one of its [`extensions`](Format::extensions), in any case.
-    #[cfg_attr(
-        not(any(feature = "convert", feature = "svg", feature = "word", feature = "sheet", feature = "slides", test)),
-        expect(dead_code, reason = "only converters, drawings, documents, spreadsheets and presentations go by a name")
-    )]
+    #[cfg_attr(not(any(feature = "mermaid", feature = "org", test)), expect(dead_code, reason = "only diagrams and Org documents ask"))]
     pub(crate) fn named(&self, path: &str) -> bool {
         self.extension_of(path).is_some()
     }
 
     /// The one of its [`extensions`](Format::extensions) that `path` ends in, in any case.
-    #[cfg_attr(
-        not(any(feature = "convert", feature = "svg", feature = "word", feature = "sheet", feature = "slides", test)),
-        expect(dead_code, reason = "only converters, drawings, documents, spreadsheets and presentations go by a name")
-    )]
     pub(crate) fn extension_of(&self, path: &str) -> Option<&'static str> {
         let extension = std::path::Path::new(path).extension().and_then(|e| e.to_str())?;
         self.extensions.iter().copied().find(|x| extension.eq_ignore_ascii_case(x))
@@ -823,7 +821,7 @@ impl Input {
     /// This file, made by a program of the machine if `made`, or from a file that was
     /// ([`Backend::runs_programs`]).
     #[cfg_attr(
-        not(any(feature = "convert", feature = "org", feature = "epub", feature = "tar", test)),
+        not(any(feature = "convert", feature = "org", feature = "epub", feature = "tar")),
         expect(dead_code, reason = "only what a program made, and what is made from it, is told")
     )]
     pub(crate) fn made_by_a_program(self, made: bool) -> Self {
@@ -833,7 +831,7 @@ impl Input {
     /// Whether a program of the machine made this file, or the file it was made from: what it refers
     /// to is never shown through one.
     #[cfg_attr(
-        not(any(feature = "word", feature = "org", feature = "epub", feature = "tar", test)),
+        not(any(feature = "word", feature = "org", feature = "epub", feature = "tar")),
         expect(dead_code, reason = "only documents draw blocks, and what unpacks to one keeps the mark")
     )]
     pub(crate) fn made(&self) -> bool {
@@ -841,14 +839,14 @@ impl Input {
     }
 
     /// This held file, a document's fenced block in `language` ([`Input::fence`]).
-    #[cfg_attr(not(any(feature = "word", test)), expect(dead_code, reason = "only documents' blocks are fenced"))]
+    #[cfg_attr(not(feature = "word"), expect(dead_code, reason = "only documents' blocks are fenced"))]
     pub(crate) fn fenced_in(self, language: &str) -> Self {
         Self { fence: Some(language.into()), ..self }
     }
 
     /// The language of the fenced block this is, if it is one: what a backend that lists several
     /// formats goes by, before the block's name.
-    #[cfg_attr(not(any(feature = "convert", test)), expect(dead_code, reason = "only converters list a format for each fence"))]
+    #[cfg_attr(not(feature = "convert"), expect(dead_code, reason = "only converters list a format for each fence"))]
     pub(crate) fn fence(&self) -> Option<&str> {
         self.fence.as_deref()
     }
@@ -880,7 +878,6 @@ impl Input {
     }
 
     /// What is beside this file in its holder, if it is held in one that says ([`Input::held_near`]).
-    #[cfg_attr(not(any(feature = "word", test)), expect(dead_code, reason = "only documents refer to what is beside them"))]
     pub(crate) fn near(&self) -> Option<Arc<Beside>> {
         match &self.rest {
             Rest::File(_) => None,
@@ -896,7 +893,7 @@ impl Input {
     /// this file's own path. So a picture's path is read from this file's directory, `..` included,
     /// as a document's on disk is. `None` for a file come through a pipe.
     #[cfg_attr(
-        not(any(feature = "convert", feature = "org", test)),
+        not(any(feature = "convert", feature = "org")),
         expect(dead_code, reason = "only what an external tool or the Org backend makes is read as its input's neighbour")
     )]
     pub(crate) fn beside(&self) -> Option<Beside> {
