@@ -6,73 +6,45 @@ works today. A version's section becomes the notes of its
 
 ## Unreleased
 
+## 0.8.0 (2026-12-14)
+
 ### Added
 
-- External tools show a format through a program of your machine. A `[tool.<Name>]` table in the
-  config names the program and the extensions, and clv shows what the program writes: an SVG, a PDF,
-  HTML or a picture. An external tool's `fences` draw a document's fenced blocks too. clv ships
-  external tools for Graphviz, PlantUML, D2 and Typst, and eight that run pandoc:
-  reStructuredText, LaTeX, Textile, MediaWiki, Jupyter notebooks, DocBook, OPML and AsciiDoc.
-  Weavon shows the same eight where it is installed, and comes before pandoc where you approved
-  both. Each
-  runs once you approve it: `A` on the notice card that asks, or `--approve-tools
-  graphviz,pandoc`. You approve `pandoc` once for its eight formats, and `weavon` once for its
-  eight. The card has a blue-gray band, so
-  that it never looks like the file. Where a tool's program isn't installed, its files show a
-  notice card that says so: install it, then press `r`. The cards and the messages quote the
-  program's name: `"dot" is not approved yet`. A document that a tool writes, such as HTML, draws
-  its pictures by path from beside the tool's input.
-- `L` and `H` in a file opened from a list show the list's next file and its previous one, from
-  any page. They pass over folders, and over files that did not open, and say so. Esc goes back to
-  the list on the file that you see. The commands are `next-file` and `previous-file`.
-- The status line of a file opened from a list says its place in the list after the page's:
-  `page 1/3 · file 5/12`.
-- In a file opened from a list, Space and the other keys that turn pages go on into the next file
-  at the file's end, and `b` back into the previous one at its start. A file on one screen, such
-  as a picture, is left at once. A longer file stops at its end first, and says where the key
-  leads: let the key go and press it again to go on. `--at-file-end stay` (`at-file-end = "stay"`
-  in the config) keeps the keys as they were.
-- PowerPoint presentations: pptx, pptm, ppsx, ppsm, potx and potm, and ppt, pps and pot from
-  PowerPoint 97-2003. clv shows a page for each slide, as deckcraft draws it, in a process of its
-  own. A presentation is a tile in a list, and opens from an archive too. A page says when its
-  slide is hidden, and how many clicks of animation it has. `/` searches the text of a
-  presentation's slides. A pptx and its kin also open through a pipe, and `f` follows their links
-  to slides, files and web addresses. A PowerPoint 97-2003 presentation does neither: clv knows it
-  by its name alone, and deckcraft reads none of its links.
-- A presentation's steps as pages: `a`, or `--steps-as-pages on`, shows each click of a slide's
-  animations as a page of its own, at most 10,000 pages more than the slides. The status line names
-  each page by its slide and its step: `slide 7, step 2 of 3`. `/` and `f` find on each page what
-  that page draws.
-- A presentation's speaker notes: `m`, or `--show-notes beside`, puts each slide's notes in a column
-  on the right of its page, and `/` searches them, after the slide's text. A PowerPoint 97-2003
-  presentation shows its notes too.
-
-- `clv --which FILE…` says which backend shows each file and why: each backend's claim, what it
-  rests on, and the one chosen. For a compressed file, it also says what the file unpacks to. It
-  opens nothing and runs no external tool.
-- When a file's name says one format and the file opens as another, the pager says so when it
-  opens, black on yellow for 3 seconds: `template.dot: Word, by its container and name, over
-  Graphviz`.
+- clv shows PowerPoint presentations, a page for each slide: pptx and its kin, and the older ppt,
+  pps and pot. `/` searches the text of the slides. `f` follows the links of a pptx to slides, files
+  and web addresses.
+- `a`, or `--steps-as-pages on`, shows each click of a slide's animations as a page of its own.
+- `m`, or `--show-notes beside`, shows a presentation's speaker notes beside each slide. `/` searches
+  the notes too.
+- clv shows more formats through external tools, programs that you install. It comes ready for
+  Graphviz, PlantUML, D2 and Typst. Through pandoc or Weavon, it also shows reStructuredText, LaTeX,
+  Textile, MediaWiki, Jupyter notebooks, DocBook, OPML and AsciiDoc.
+- An external tool runs only after you approve it: press `A` on the card that asks, or give
+  `--approve-tools graphviz,pandoc`. When the program is not installed, the card says so.
+- You can add an external tool of your own in the config, in a `[tool.<Name>]` table. The tool can
+  also draw the fenced blocks of a document.
+- `L` and `H` go to the next file and the previous file of a list, from any page of a file. The
+  status line says the file's place in the list: `page 1/3 · file 5/12`.
+- `clv --which FILE…` says which backend shows each file, and why.
+- The pager tells you when a file opens as another format than its name says.
 
 ### Changed
 
-- How a file starts wins over its name. Each backend says what its claim on a file rests on, and
-  the strongest claim wins: your config, then the format's own bytes, then a container and a
-  name, then a container, then a name. So a spreadsheet or a book named `.docx`, and a
-  spreadsheet named `.odt`, are shown as what they are. A zip named `.tga` is an archive.
-- A gzipped PDF that has bytes before its header opens.
-- `/` with a search kept opens an empty prompt for a new search. It no longer starts from the
-  last query. `esc` puts back the search that you had, on the same match.
-- `/` in a list with a filter kept opens an empty prompt for a new filter. `esc` puts back the
-  filter that you had.
+- In a file opened from a list, the keys that turn pages go on into the next file at the file's end,
+  and back into the previous file at its start. A file longer than one screen stops first: let the
+  key go, and press it again. `--at-file-end stay` keeps the keys in the file, as before.
+- The content of a file wins over its name. For example, clv shows a spreadsheet with the name
+  `report.docx` as a spreadsheet.
+- `/` opens an empty prompt each time, for a search and for a list's filter. Before this release, it
+  started from the last one. `esc` puts back the search or the filter that you had.
 
 ### Fixed
 
-- On macOS, an Org document given as `/dev/stdin` and redirected from a file showed without its
-  first 1,024 bytes. clv now reads it whole, as through a pipe.
-- clv keeps a file's pages on screen until the pages that replace them are placed. That holds for
-  the list after Esc, a document laid out again, and a file that `r` reloads. Before this release,
-  the screen went blank while the new pages rendered.
+- clv keeps the pages on screen until the new pages are ready. Before this release, the screen went
+  blank after `esc` to a list, a new layout or `r`.
+- clv opens a gzipped PDF that has bytes before its header.
+- On macOS, clv shows the whole of an Org document redirected to `/dev/stdin`. Before this release,
+  the start of the document was missing.
 
 ## 0.7.0 (2026-11-30)
 
