@@ -1,10 +1,10 @@
 # The quality gates in CONTRIBUTING.md, on Linux and macOS. Every push: the binary shipped, all
-# features, formatted and lint-free in one job, every test in another. Every push and every
-# night: the dependencies' security advisories. Nightly, if main moved since the last nightly: the
+# features, formatted, lint-free and every test. Every push and every night: the dependencies'
+# security advisories. Nightly, if main moved since the last nightly: the
 # viewer without backends, and pdf,svg (the SVG backend without its HTML labels).
 #
-# The two jobs of a push keep the dependencies they built from one run to the next, each in a
-# cache of its own: ADR-0052 says how, and why not through rust-cache.
+# A push's job keeps the dependencies it built from one run to the next: ADR-0052 says how, and
+# why not through rust-cache.
 name: CI
 
 on:
@@ -31,15 +31,15 @@ env:
   CARGO_INCREMENTAL: 0
 
 jobs:
-  lint:
-    name: lint (${{ matrix.os }})
+  gates:
+    name: gates (${{ matrix.os }})
     if: github.event_name != 'schedule'
     strategy:
       fail-fast: false
       matrix:
         os: [ubuntu-latest, macos-latest]
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 60
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -59,66 +59,24 @@ jobs:
             ~/.cargo/registry/cache
             ~/.cargo/git/db
             target
-          key: lint-${{ runner.os }}-${{ runner.arch }}-rust${{ env.RUST }}-${{ github.run_id }}-${{ github.run_attempt }}
-          restore-keys: lint-${{ runner.os }}-${{ runner.arch }}-rust${{ env.RUST }}-
-      # The lints go to the log as cargo writes them, and what it built to the file.
-      - id: build
-        run: cargo clippy --locked --all-targets --message-format=json-render-diagnostics -- -D warnings > "$RUNNER_TEMP/build.json"
-      # Lints that fail too: what the build made is kept, and saved only when it made a
-      # dependency's artifact.
-      - id: prune
-        if: always() && (steps.build.outcome == 'success' || steps.build.outcome == 'failure')
-        run: sh .github/prune-target.sh "$RUNNER_TEMP/build.json"
-      - if: always() && steps.prune.outputs.changed == 'true'
-        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: |
-            ~/.cargo/registry/index
-            ~/.cargo/registry/cache
-            ~/.cargo/git/db
-            target
-          key: ${{ steps.cache.outputs.cache-primary-key }}
-
-  test:
-    name: test (${{ matrix.os }})
-    if: github.event_name != 'schedule'
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-latest, macos-latest]
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 90
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master
-        with:
-          toolchain: ${{ env.RUST }}
-      # The dependencies as the last run left them: the newest cache of this job on this branch,
-      # or else main's. .github/prune-target.sh leaves in `target` what the next run will use.
-      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        id: cache
-        with:
-          path: |
-            ~/.cargo/registry/index
-            ~/.cargo/registry/cache
-            ~/.cargo/git/db
-            target
-          key: test-${{ runner.os }}-${{ runner.arch }}-rust${{ env.RUST }}-${{ github.run_id }}-${{ github.run_attempt }}
-          restore-keys: test-${{ runner.os }}-${{ runner.arch }}-rust${{ env.RUST }}-
+          key: gates-${{ runner.os }}-${{ runner.arch }}-rust${{ env.RUST }}-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: gates-${{ runner.os }}-${{ runner.arch }}-rust${{ env.RUST }}-
       # tests/it/view_tmux.rs skips, with a warning, without tmux.
       - if: runner.os == 'Linux'
         run: sudo apt-get update && sudo apt-get install -y tmux
 
-      - id: build
-        run: cargo test --locked --no-run --message-format=json-render-diagnostics > "$RUNNER_TEMP/build.json"
+      # Each build writes what it used to a file, for the script below. The lints and the errors
+      # go to the log as cargo writes them.
+      - id: clippy
+        run: cargo clippy --locked --all-targets --message-format=json-render-diagnostics -- -D warnings > "$RUNNER_TEMP/cargo-clippy.json"
+      - run: cargo test --locked --no-run --message-format=json-render-diagnostics > "$RUNNER_TEMP/cargo-test.json"
       - run: cargo test --locked
-      # Whatever came after the build, tests that fail too: what the build made is kept, and
-      # saved only when it made a dependency's artifact.
+
+      # Whatever came of the builds and the tests, what the builds made is kept, and saved only
+      # when they made a dependency's artifact.
       - id: prune
-        if: always() && (steps.build.outcome == 'success' || steps.build.outcome == 'failure')
-        run: sh .github/prune-target.sh "$RUNNER_TEMP/build.json"
+        if: always() && (steps.clippy.outcome == 'success' || steps.clippy.outcome == 'failure')
+        run: sh .github/prune-target.sh "$RUNNER_TEMP"/cargo-*.json
       - if: always() && steps.prune.outputs.changed == 'true'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:

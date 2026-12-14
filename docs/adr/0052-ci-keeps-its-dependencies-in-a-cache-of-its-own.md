@@ -24,12 +24,12 @@ the minutes of all 57.
 
 ## Decision
 
-The `lint` job and the `test` job each keep `target` and cargo's downloads with `actions/cache`,
-in caches of their own.
+The `gates` job keeps `target` and cargo's downloads with `actions/cache`, a cache for each
+system.
 
-- A job restores the newest cache of its kind: a cache's key ends with the run's number, and the
-  job restores by the key's start.
-- Each build of the job writes cargo's JSON messages to a file.
+- The job restores the newest cache of its system: a cache's key ends with the run's number, and
+  the job restores by the key's start.
+- Each build of the job (clippy's, and the tests') writes cargo's JSON messages to a file.
   [`.github/prune-target.sh`](../../.github/prune-target.sh) reads them. It removes from `target`
   every artifact of a dependency that no build of the run used, and clv's own artifacts, which
   every run builds again.
@@ -81,6 +81,11 @@ alone, 6 units, and no dependency.
   with every change. Not measured.
 - **A key that changes every month, with nothing removed**: the first push of each month builds
   everything, and the cache grows until then.
+- **A job for the lints beside the job for the tests**, each with its cache: the tests would not
+  wait for clippy, 13 to 38 s with a cache and 4 to 8 minutes without. It doubles the macOS jobs
+  of a push, and the macOS job is the one a push waits for. In run 49397043482, GitHub cancelled
+  two of three macOS jobs after 15 minutes without a runner ("capacity constraints" for macOS
+  arm64), and the third waited 10 minutes.
 - **sccache with GitHub's cache**: each run asks for every crate, one request each, and build
   scripts and links are not kept. Not measured.
 

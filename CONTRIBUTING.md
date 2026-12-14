@@ -246,13 +246,13 @@ TMPDIR=$PWD/target/test-tmp cargo test -j 2
 
 CI (`.github/workflows/ci.yml`) runs on Linux
 and macOS, with Rust 1.95.0, the `rust-version`. Every push tests the binary shipped, all features:
-`fmt` and clippy in the `lint` job, and every test in the `test` job. Nightly, if `main` moved since the last nightly run, it builds and
+`fmt`, clippy and every test. Nightly, if `main` moved since the last nightly run, it builds and
 tests the viewer without backends (which keeps the core free of the extensions,
 [Layers](docs/architecture.md#layers)), and `pdf,svg`; `gh workflow run CI` runs both at once, worth
 it after a change to `cfg` attributes. Each backend alone is tested nowhere.
 
-The `lint` and `test` jobs keep the dependencies that they built in GitHub caches of their own.
-At the end of a job, `.github/prune-target.sh` leaves in `target` what the builds of the run used
+The job of a push keeps the dependencies that it built in a GitHub cache, one for each system.
+At the end of the job, `.github/prune-target.sh` leaves in `target` what the builds of the run used
 ([ADR-0052](docs/adr/0052-ci-keeps-its-dependencies-in-a-cache-of-its-own.md)). After a change of
 a dependency, a run builds that crate and the crates that depend on it. A run with no such change
 builds clv alone. When a run builds more, read the line that the script printed in the run before.
