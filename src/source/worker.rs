@@ -223,7 +223,7 @@ impl Shared {
         match &mut self.lock().process {
             Process::Child(child) => child.try_wait().ok().flatten(),
             #[cfg(test)]
-            Process::Thread => None,
+            Process::Thread(died) => died.get().copied(),
         }
     }
 }
@@ -232,9 +232,10 @@ impl Shared {
 enum Process {
     Child(Child),
     /// The worker's code on a thread of the test harness (which can't be run again as `clv
-    /// --worker`), through pipes: nothing to kill, and no limits.
+    /// --worker`), through pipes: nothing to kill, and no limits. It holds how the worker died, for
+    /// a fake one that says so ([`dies_past_its_cpu_time`]).
     #[cfg(test)]
-    Thread,
+    Thread(Arc<std::sync::OnceLock<ExitStatus>>),
 }
 
 impl Process {
@@ -246,7 +247,7 @@ impl Process {
                 let _ = child.wait();
             }
             #[cfg(test)]
-            Self::Thread => {}
+            Self::Thread(_) => {}
         }
     }
 }
@@ -276,12 +277,28 @@ pub(crate) fn spawn(worker: &'static dyn Worker) -> Result<Link, Died> {
     let unstarted = |e: std::io::Error| Died::Unstarted(e.to_string());
     let (mut from_viewer, to_worker) = std::io::pipe().map_err(unstarted)?;
     let (from_worker, mut to_viewer) = std::io::pipe().map_err(unstarted)?;
+    let died = Arc::new(std::sync::OnceLock::new());
+    let process = Process::Thread(died.clone());
     std::thread::Builder::new()
         .name("worker".into())
         .stack_size(STACK)
-        .spawn(move || serve_on(worker, &mut from_viewer, &mut to_viewer, &mut |_| Ok(())))
+        .spawn(move || {
+            let serving = std::panic::AssertUnwindSafe(|| serve_on(worker, &mut from_viewer, &mut to_viewer, &mut |_| Ok(())));
+            // How it died is kept before its pipes close, which the viewer's side takes for its end.
+            if let Some(status) = std::panic::catch_unwind(serving).err().and_then(|why| why.downcast::<ExitStatus>().ok()) {
+                let _ = died.set(*status);
+            }
+        })
         .map_err(unstarted)?;
-    greeted(linked(Process::Thread, Box::new(to_worker), Box::new(from_worker), alive)?)
+    greeted(linked(process, Box::new(to_worker), Box::new(from_worker), alive)?)
+}
+
+/// The end of a fake worker on a thread ([`spawn`]), as the kernel ends a worker past its CPU time:
+/// a test of what that costs needs no work that takes as long, which another machine does faster.
+#[cfg(all(test, feature = "slides"))]
+pub(crate) fn dies_past_its_cpu_time() -> ! {
+    use std::os::unix::process::ExitStatusExt as _;
+    std::panic::resume_unwind(Box::new(ExitStatus::from_raw(rustix::process::Signal::XCPU.as_raw())))
 }
 
 /// `command` started as a worker in its place `alive`, its stdin and stdout pipes and its stderr
@@ -441,7 +458,7 @@ impl Link {
     fn reaped(&self) -> bool {
         match &mut self.shared.lock().process {
             Process::Child(child) => matches!(child.try_wait(), Ok(Some(_))),
-            Process::Thread => true,
+            Process::Thread(_) => true,
         }
     }
 }

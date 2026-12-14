@@ -3135,6 +3135,55 @@ mod tests {
         SERVICE.end();
     }
 
+    /// A session that reads any presentation as three slides, and gives each slide's text but slide
+    /// 2's, which takes it past its CPU time.
+    struct SlowText;
+
+    impl Session for SlowText {
+        fn answer(&mut self, kind: u8, payload: Vec<u8>) -> (u8, Vec<u8>) {
+            match (kind, payload.first()) {
+                (TEXT, Some(0)) => (TEXT_READ, b"Before".to_vec()),
+                (TEXT, Some(1)) => worker::dies_past_its_cpu_time(),
+                (TEXT, _) => (TEXT_READ, b"After".to_vec()),
+                _ => (OPENED, opened_answer(3)),
+            }
+        }
+    }
+
+    /// A slide whose text takes the worker past its CPU time costs the search that slide, and the
+    /// reader is told why: the slides around it are read, the one after it by the next worker. The
+    /// worker is a fake that ends as the kernel ends one, since how long a text takes is the
+    /// machine's. That the kernel does is tested in `worker.rs`, and that a search goes on past a
+    /// text that failed, in `src/view/search.rs`.
+    #[test]
+    fn a_slide_whose_text_takes_the_worker_past_its_cpu_time_costs_the_search_that_slide() {
+        let _turn = serial();
+        static SLOW: Fake = Fake(|| Box::new(SlowText));
+        static STARTS: AtomicUsize = AtomicUsize::new(0);
+        static SERVICE: Service = Service::new(|| {
+            STARTS.fetch_add(1, Ordering::SeqCst);
+            worker::spawn(&SLOW)
+        });
+        assert_eq!(SLIDES.takes(TEXT).map(|(cpu, _)| cpu), Some(CPU), "the real worker's time on a text is limited");
+        let deck = Deck::read(Kind::Package, Kept::Memory(some_bytes()), &SERVICE).unwrap();
+        let texts = SlidesText::new(Arc::new(deck), Arc::new(Table::Rest(3)), false);
+        texts.set_queue((0..3).map(Want::Text).collect());
+        let mut read = Vec::new();
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while read.len() < 3 && Instant::now() < deadline {
+            match texts.try_recv() {
+                Some(Got::Text(chunk, text)) => read.push((chunk, text)),
+                Some(Got::Rects(..)) => panic!("no rectangles were asked for"),
+                None => std::thread::sleep(Duration::from_millis(5)),
+            }
+        }
+        let why = "slide 2's text took too long to read";
+        assert_eq!(read, [(0, Ok("Before".into())), (1, Err(why.into())), (2, Ok("After".into()))]);
+        assert_eq!(STARTS.load(Ordering::SeqCst), 2, "one worker lost, and the next");
+        drop(texts);
+        SERVICE.end();
+    }
+
     /// A request's payload about a slide at rest: `numbers`, the slide's index first, the step
     /// after it.
     fn rest(numbers: &[u32]) -> Vec<u8> {

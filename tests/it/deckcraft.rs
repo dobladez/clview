@@ -605,28 +605,6 @@ fn slash_searches_a_presentations_text_and_tints_each_match_where_it_is() {
     assert!(view.finish().success());
 }
 
-/// A slide whose text takes the worker past its CPU time costs the search that slide: the slides
-/// around it are searched, and the reader told why. Its text, in mixed scripts, is within what a
-/// search keeps of a slide, 1 MiB: deckcraft placed 810 KB of such text in 11 s, from a file it
-/// read in 3 ms (`docs/architecture.md`, "A presentation's text").
-#[test]
-fn a_slide_past_the_workers_caps_costs_the_search_that_slide() {
-    use crate::view_pager::{Session, drawn, last_bar, pty_works};
-    if !pty_works() {
-        return;
-    }
-    let scripts = "abc אבג عربي 中文字 हिन्दी 😀 ".repeat(19_000);
-    assert!(scripts.len() < 1 << 20);
-    let path = write(tmp("slides-search-slow", "slow.pptx"), &deck_of(&["Before".into(), scripts, "After".into()], 960.0, 540.0));
-    let mut view = Session::start(&path, &["--protocol", "kitty", "--per-row", "1"], 160, 60);
-    view.wait_until("the first slide", |t| drawn(t, "page 1/3"));
-    view.press("/after\r");
-    view.wait_until("the slides around it read", |t| last_bar(t).contains(" /after 1/1 · page 2 unread "));
-    assert!(view.text().contains("slide 2's text took too long to read"), "why, said: {}", last_bar(&view.text()));
-    view.press("\x7fq");
-    assert!(view.finish().success());
-}
-
 /// A link that does `action`.
 fn hyperlink(action: Action) -> Hyperlink {
     Hyperlink { action, tooltip: String::new(), highlight_click: false, sound: None, stop_sound: false, zoom_return: None }

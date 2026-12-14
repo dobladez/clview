@@ -449,8 +449,7 @@ CodeQL's default setup scans the Rust and the workflows.
   file past 512 MiB; a hidden slide and the clicks of a slide's
   animations said on its page, none in a show without animation, and what deckcraft says on
   reading said with the first page; `/` on a presentation, on a pseudo-terminal, its matches in
-  text that wraps, that turns, in a group and in a table each tinted where it is, and a slide whose
-  text takes the worker past its CPU time costing the search that slide; `f` on a slide, on a
+  text that wraps, that turns, in a group and in a table each tinted where it is; `f` on a slide, on a
   pseudo-terminal, a hyperlink that wraps one label, to a slide, the next (a hidden one), the last
   and a file beside it, Backspace back, and one past the first, the end of the show and a custom
   show said; a presentation past the
@@ -459,7 +458,8 @@ CodeQL's default setup scans the Rust and the workflows.
   for a list's (`ps`); the pin, and that nothing else names deckcraft. The worker's service (a
   worker that holds nothing, a file changed on disk or turned into a FIFO, three killed in a row,
   a worker that can't be started or is gone between requests, answers that aren't one, no idle
-  timer, a file's bytes read in the service's turn, with fake workers that die), the real worker's
+  timer, a file's bytes read in the service's turn, a slide whose text takes the worker past its
+  CPU time costing the search that slide, with fake workers that die), the real worker's
   session on a thread, date fields showing the moment a presentation was first read when it is
   read again, a slide's size in pixels, counted as the worker counts them, a presentation let go
   of before the next one's bytes are read, a render that panicked told from a white slide, a
