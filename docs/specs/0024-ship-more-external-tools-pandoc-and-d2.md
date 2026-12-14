@@ -225,7 +225,7 @@ one.
   pictures by path from beside the input: on disk, in an archive, never from a pipe, and never
   through a program. *Files:* `src/source/convert.rs`, `src/source.rs`, `tests/it/convert.rs`,
   `docs/usage.md`, `CHANGELOG.md`. *Verify:* `cargo test -j 2 --test it convert`.
-- [ ] **The D2 preset** — the preset, its fence, its tests, samples, and the manual with its known
+- [x] **The D2 preset** — the preset, its fence, its tests, samples, and the manual with its known
   differences. *Files:* `src/source/convert.rs`, `tests/it/convert.rs`,
   `tests/it/view_pager.rs`, `docs/usage.md`, `CHANGELOG.md`. *Verify:*
   `cargo test -j 2 --test it convert`, and `Manual: in kitty, with d2 installed, open a .d2 file
@@ -242,7 +242,7 @@ one.
   `docs/architecture.md`, `docs/adr/`, `CHANGELOG.md`. *Verify:*
   `cargo test -j 2 --test it approve_tool`, and a real `weavon` over the samples in the samples'
   `pandoc/` folder.
-- [ ] **The examples** — LilyPond and LaTeX to PDF tables in the manual, each tried with its
+- [x] **The examples** — LilyPond and LaTeX to PDF tables in the manual, each tried with its
   program installed. *Files:* `docs/usage.md`. *Verify:* `cargo test -j 2 --test docs`, and
   `Manual: in kitty, a .ly of several pages through the LilyPond table, and a .tex through the
   LaTeX to PDF table`.

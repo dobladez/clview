@@ -347,3 +347,8 @@ surprises, and what a later reader would want.
   for a file (`Source::stands_in`). `approve_tool_a_on_a_dark_terminal_shows_the_document_on_dark_paper`
   (`tests/it/view_pager.rs`) failed without the fix: the corner was `[255, 255, 255]`. In kitty,
   the page after `A` was then dark. No CHANGELOG line: no release showed a document after a card.
+- **The last two Tasks, ticked on 2026-12-13.** The Verify of the D2 preset and of the examples
+  asks for a look in kitty. The owner did both on macOS (arm64), with a release build of `d69e3a1`
+  and a fresh `XDG_CONFIG_HOME` for each. `order-fulfillment.d2` and the blocks of
+  `d2-tour-connections.md` each asked, and `A` showed the diagrams. The manual's two tables showed
+  a score of several pages and `sample2e.tex`.
