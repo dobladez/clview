@@ -47,7 +47,10 @@ With 8 threads, `mermaid::the_costliest_diagrams_merman_accepts_are_drawn_under_
 on both runners: merman said `deadline_exceeded` for `nodes-15000.mmd` on Linux and for
 `class-15000.mmd` on macOS. It passed in every run with a thread a core. On macOS,
 `convert::convert_run_capped_names_a_program_it_cant_run_printable` failed too, with nothing on
-stderr.
+stderr. That failure came from the test, not from the count of threads. The test gave the
+supervisor a lifeline that ended at once. When the supervisor saw that end before it started the
+program, it exited without a word. The test now holds the lifeline open, as clv does. Under load
+on 14 cores, the test failed once in 500 runs before that change, and never in 500 after it.
 
 ## Alternatives considered
 

@@ -679,7 +679,17 @@ fn convert_run_capped_feeds_a_regular_file_alone() {
 /// never reaches the terminal.
 #[test]
 fn convert_run_capped_names_a_program_it_cant_run_printable() {
-    let out = crate::bin::clv().args(["--run-capped", "", "", "/no/such/\u{1b}]0;owned\u{7}program"]).output().unwrap();
+    // Its lifeline held open, as clv holds it: a lifeline that ends at once says that clv is gone,
+    // and the supervisor that sees it first exits without a word.
+    let mut supervisor = crate::bin::clv()
+        .args(["--run-capped", "", "", "/no/such/\u{1b}]0;owned\u{7}program"])
+        .stdin(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    let lifeline = supervisor.stdin.take();
+    let out = supervisor.wait_with_output().unwrap();
+    drop(lifeline);
     assert!(!out.status.success());
     let said = text(&out.stderr);
     assert!(said.contains("/no/such/") && said.contains("program") && !said.contains('\u{1b}') && !said.contains('\u{7}'), "{said:?}");
