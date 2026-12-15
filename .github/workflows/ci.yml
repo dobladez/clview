@@ -2,6 +2,9 @@
 # features, formatted, lint-free and every test. Every push and every night: the dependencies'
 # security advisories. Nightly, if main moved since the last nightly: the
 # viewer without backends, and pdf,svg (the SVG backend without its HTML labels).
+#
+# A push's job keeps the dependencies it built from one run to the next: ADR-0052 says how, and
+# why not through rust-cache.
 name: CI
 
 on:
@@ -22,6 +25,10 @@ concurrency:
 
 env:
   CARGO_TERM_COLOR: always
+  # Cargo.toml's rust-version: CI builds with the oldest Rust it promises.
+  RUST: "1.95.0"
+  # A checkout is new each run, so cargo builds this crate whole: nothing to build on.
+  CARGO_INCREMENTAL: 0
 
 jobs:
   gates:
@@ -37,19 +44,48 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      # Cargo.toml's rust-version: CI builds with the oldest Rust it promises.
       - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master
         with:
-          toolchain: 1.95.0
+          toolchain: ${{ env.RUST }}
           components: rustfmt, clippy
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - run: cargo fmt --check
+      # The dependencies as the last run left them: the newest cache of this job on this branch,
+      # or else main's. .github/prune-target.sh leaves in `target` what the next run will use.
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        id: cache
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            target
+          key: gates-${{ runner.os }}-${{ runner.arch }}-rust${{ env.RUST }}-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: gates-${{ runner.os }}-${{ runner.arch }}-rust${{ env.RUST }}-
       # tests/it/view_tmux.rs skips, with a warning, without tmux.
       - if: runner.os == 'Linux'
         run: sudo apt-get update && sudo apt-get install -y tmux
 
-      - run: cargo fmt --check
-      - run: cargo clippy --locked --all-targets -- -D warnings
+      # Each build writes what it used to a file, for the script below. The lints and the errors
+      # go to the log as cargo writes them.
+      - id: clippy
+        run: cargo clippy --locked --all-targets --message-format=json-render-diagnostics -- -D warnings > "$RUNNER_TEMP/cargo-clippy.json"
+      - run: cargo test --locked --no-run --message-format=json-render-diagnostics > "$RUNNER_TEMP/cargo-test.json"
       - run: cargo test --locked
+
+      # Whatever came of the builds and the tests, what the builds made is kept, and saved only
+      # when they made a dependency's artifact.
+      - id: prune
+        if: always() && (steps.clippy.outcome == 'success' || steps.clippy.outcome == 'failure')
+        run: sh .github/prune-target.sh "$RUNNER_TEMP"/cargo-*.json
+      - if: always() && steps.prune.outputs.changed == 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            target
+          key: ${{ steps.cache.outputs.cache-primary-key }}
 
   # The crates in Cargo.lock against the RustSec advisory database (deny.toml). Every push, and
   # every night whether main moved or not: advisories are published without a push.
@@ -99,9 +135,14 @@ jobs:
           persist-credentials: false
       - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master
         with:
-          toolchain: 1.95.0
+          toolchain: ${{ env.RUST }}
           components: clippy
+      # rust-cache here: it builds everything again on most changes of the dependencies
+      # (ADR-0052), which costs no one a wait at night. Saved after a failure too, so that the
+      # next night builds on it.
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          cache-on-failure: true
       - if: runner.os == 'Linux'
         run: sudo apt-get update && sudo apt-get install -y tmux
 
