@@ -1,6 +1,6 @@
 # Spec-0018: Bring an existing config up to this release's template
 
-- **Status:** Draft
+- **Status:** Ready
 - **Date:** 2026-11-26
 - **Related:** [Spec-0015](0015-read-options-and-keys-from-a-config-file.md), which made
   `--generate-config` and `--print-config`; [Spec-0017](0017-save-pager-settings-to-an-autosave-file.md)
@@ -36,9 +36,9 @@ The merge also needs a fix to the template itself. Today a config with one `[too
 its own loses the examples of every preset, in `--print-config` too. So such a reader never sees a
 preset that a later release adds, such as D2's in 0.8.0.
 
-Whether the merged config goes beside the config or over it, with a copy kept, is the owner's
-decision (Open questions). The first draft wrote over it, and its design is kept after
-[Done](#done).
+The first draft wrote the merged config over the config and kept a copy. On 2026-12-19 the owner
+chose to write it beside the config, never over it (Decided). The first draft's design is kept
+after [Done](#done), as the alternative that was not taken.
 
 ## Requirements
 
@@ -84,8 +84,6 @@ decision (Open questions). The first draft wrote over it, and its design is kept
   merge takes the line as the config writes it.
 
 ### Where it writes
-
-These hold for the answer that this review recommends to the 🔴 question: beside the config.
 
 - clv never writes over the config. It writes the merged config to a new file in the config's
   directory: the config's name with `.new` before its extension. `config.toml` gives
@@ -184,11 +182,20 @@ These hold for the answer that this review recommends to the 🔴 question: besi
 
 **Decided:**
 
+- **Beside the config, never over it** (the owner, 2026-12-19). clv never touches the config, so
+  ADR-0046's rule and the template's first line stay true. A config linked into a dotfiles
+  repository or the Nix store works the same as any other. clv needs no copy, no date in UTC, no
+  rename and no `-2` names, so no copies pile up. The reader keeps their comments, merges with a
+  diff that shows each new line, and moves the file with one `mv`. Rejected: over the config with a
+  copy (the first draft, after [Done](#done)), since the config loses the reader's comments and
+  order at once, a link is refused, and ADR-0046's rule changes.
+- **The new file's name is `config.new.toml`**, not `config.toml.new` (pacman's `.pacnew`), so that
+  an editor reads it as TOML.
 - `--generate-config` stays the verb. Today it refuses in the case that this spec serves, and its
   promise holds: it never writes over a config. A new verb (`--upgrade-config`) would leave
   `--generate-config` refusing there, with a message that names the new verb.
 - clv writes a file, not only stdout. With `clv … > ~/.config/clv/config.toml`, the shell empties
-  the config before clv reads it, and the reader loses the config.
+  the config before clv reads it, and the reader loses the config. Rejected for that: stdout alone.
 - The merged config comes from the config alone, as the Requirements say. The command line belongs
   to one run, and the autosave file keeps what clv saves.
 - What a run refuses, the merge refuses: a smaller build does not merge a full build's config. A
@@ -204,30 +211,15 @@ These hold for the answer that this review recommends to the 🔴 question: besi
 
 🔴 blocks it · 🟡 to keep in mind.
 
-- 🔴 **Beside the config, or over it with a copy?** The first draft (2026-11-26) wrote the merged
-  config over the config, and kept the old one as `config-<time>.toml`. The owner then suggested
-  the time as a prefix of the copy's name. This review recommends `config.new.toml` beside the
-  config, and never over it. The choices:
-  - **Beside** (recommended). clv never touches the config, so ADR-0046's rule and the template's
-    first line stay true. A link into a dotfiles repository or the Nix store works the same, and the
-    first draft refuses it. No copy, no date in UTC, no rename and no `-2` names: no copies to
-    clean up. The reader keeps their comments as they merge by hand, with a diff that shows each new
-    line. It costs the reader one `mv`.
-  - **Over it, with a copy** (the first draft, kept after [Done](#done)). One command does it all,
-    and the old file stays byte for byte. But the config loses the reader's comments and order at
-    once, and the reader copies them back from the copy. A link is refused. ADR-0046's rule changes.
-  - **Stdout alone.** The least code, but `> config.toml` empties the config before clv reads it.
-
-  With the second, the first draft's section takes the place of "Where it writes", and its two 🟡
-  questions come back.
-- 🟡 **The new file's name.** `config.new.toml`, not `config.toml.new` (pacman's `.pacnew`), so that
-  an editor reads it as TOML.
+None left. The owner answered the one 🔴 on 2026-12-19: the merged config goes beside the config,
+as `config.new.toml`, never over it, with `--generate-config` as the verb. The 🟡 on the new file's
+name is decided with it. Both are in Decided.
 
 ## Tasks
 
 - [ ] **The template's examples beside the config's tables** — `config::written` writes the
   config's tables, then the template's tables that the config has none of by name in any case,
-  commented out. It ships alone, before the 🔴 question is settled. *Files:* `src/view/config.rs`,
+  commented out. *Files:* `src/view/config.rs`,
   `tests/it/convert.rs`, `docs/usage.md`, `docs/architecture.md` (its `# [convert.Graphviz]` is
   `# [tool.Graphviz]` now), `CHANGELOG.md`. *Verify:* `cargo test -j 2 --bin clv config::`: a table
   of the config and the template's others, one named in another case left out, read back the same;
@@ -272,8 +264,8 @@ These hold for the answer that this review recommends to the 🔴 question: besi
 
 ## The first draft's design: over the config, with a copy (2026-11-26)
 
-The first draft's answer to the 🔴 question, kept whole for the owner to choose. Where this
-section and "Where it writes" disagree, the answer to the question says which holds.
+The first draft's answer to where the merged config goes, kept whole as the alternative that the
+owner did not take on 2026-12-19. "Where it writes" holds.
 
 The first draft's example:
 
@@ -346,3 +338,5 @@ deletes them. A prompt before the write (still out of scope above).
 - 2026-12-18 — Reconciled with 0.8.0 (tables, presets, `approve-tools`); a task for the template's
   examples beside a config's tables; rewritten for a merged config beside the config, a 🔴 for the
   owner, the first draft's copy moved whole after Done; title shortened (spec-update).
+- 2026-12-19 — The owner chose the merged config beside the config, as `config.new.toml`; the open
+  questions resolved into Decided; Ready (spec-update).
