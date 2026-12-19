@@ -119,7 +119,7 @@ const OPTIONS: &[OptionSpec] = &[
     OptionSpec { config: Settable::No(WHICH_CONFIG), ..flag(NO_CONFIG, "read no config") },
     OptionSpec {
         config: Settable::No(ASKS),
-        ..flag(GENERATE_CONFIG, "write a config that sets nothing, each setting commented out, where clv reads one, and exit")
+        ..flag(GENERATE_CONFIG, "write a config's template where clv reads one, or beside the config there, with its settings, and exit")
     },
     OptionSpec { config: Settable::No(ASKS), ..flag(PRINT_CONFIG, "print the config in effect, and exit") },
     OptionSpec { config: Settable::No(ASKS_OF_FILES), ..flag(WHICH, "say which backend shows each file, and by what claim, and exit") },
@@ -679,12 +679,50 @@ fn print_config(
 /// `--generate-config`: writes the template of a config where clv reads one (the file `--config`
 /// names, or the reader's own), and prints the path it wrote, whole. It takes no file, and never writes
 /// over a config.
-fn generate(options: &Parsed<'_>, catalog: &Catalog, settings: &[&'static Setting]) -> Result<(), CliError> {
+///
+/// Where a config is there, it reads it as a run does, so it refuses what a run refuses, and writes
+/// the config's own lines in the template beside it ([`config::merge`]): not the command line's, nor
+/// what the files it imports set. It prints the path of the file to look at, whole: the one it
+/// wrote, or the config where the config is the template already.
+fn generate(options: &Parsed<'_>, catalog: &Catalog, settings: &[&'static Setting], backends: &[&dyn Backend]) -> Result<(), CliError> {
     asks_alone(options, GENERATE_CONFIG)?;
     let path = config::place(which(options)?).ok_or("no place for a config: HOME is not set (--config FILE names one)")?;
     let template = config::written(catalog, &Parsed::default(), &config::Config::default(), settings, &commands::Keymaps::new(settings));
-    config::generate(&path, &template)?;
-    crate::stdout_line(format_args!("{}", printable(&config::whole(&path).display().to_string())))
+    let print = |path: &std::path::Path| crate::stdout_line(format_args!("{}", printable(&config::whole(path).display().to_string())));
+    if config::generate(&path, &template)? {
+        return print(&path);
+    }
+    // A config is there: read and checked as a run reads it, with what it imports.
+    let config = config::Config::read_from(&path, catalog)?;
+    for warning in &config.warnings {
+        note(&format!("warning: {warning}"));
+    }
+    let read = configured(Parsed::default(), &config)?;
+    configure(backends, &config, &read)?;
+    asked(&read, catalog, settings)?;
+    for entry in catalog.options().filter(|entry| entry.spec.config == Settable::Yes) {
+        given(&read, catalog, entry.spec.name)?;
+    }
+    let keymaps = commands::Keymaps::bound(settings, &config.keys).map_err(|(line, why)| config.wrong(line, &why))?;
+    let own = config.own();
+    let text = config::written(catalog, &configured(Parsed::default(), &own)?, &own, settings, &keymaps);
+    let (old, name) = (config::named(&path), crate::NAME);
+    match config::merge(&path, &text)? {
+        config::Merged::Same => {
+            note(&format!("{name}: {old} is this release's template already, with its settings: nothing written"));
+            print(&path)
+        }
+        config::Merged::There(new) => {
+            note(&format!("{name}: {} is there already, with {old}'s settings in this release's template", config::named(&new)));
+            print(&new)
+        }
+        config::Merged::Written(new) => {
+            let new_named = config::named(&new);
+            note(&format!("{name}: {old} is there already: its settings are in this release's template in {new_named}"));
+            note(&format!("{name}: compare the two, then move the new file over the config: diff {old} {new_named}"));
+            print(&new)
+        }
+    }
 }
 
 /// `--which`: says, for each file given, each backend's claim on it and what the claim rests on,
@@ -1349,7 +1387,7 @@ fn view(args: &[String], backends: &'static [&'static dyn Backend]) -> Result<()
         note(&format!("warning: {}", renamed(typed.typed(name, &catalog), name)));
     }
     if typed.has(GENERATE_CONFIG) {
-        return generate(&typed, &catalog, &settings);
+        return generate(&typed, &catalog, &settings, backends);
     }
     // The config is read before anything is shown, when clv prints too: whatever is wrong with it
     // stops clv here.
@@ -3421,7 +3459,7 @@ mod tests {
         );
         assert!(help.contains("\n  --no-config                         read no config\n"), "{help}");
         assert!(help.contains(
-            "\n  --generate-config                   write a config that sets nothing, each setting commented out, where clv reads one, and exit\n"
+            "\n  --generate-config                   write a config's template where clv reads one, or beside the config there, with its settings, and exit\n"
         ));
         assert!(help.contains("\n  --print-config                      print the config in effect, and exit\n"), "{help}");
     }

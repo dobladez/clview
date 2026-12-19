@@ -67,7 +67,7 @@ clv --password PW secret.pdf
 | `--approve-tools graphviz,pandoc` | the external tools that clv ships that may run, by name, in any case ([External tools](#external-tools)). `A` in the pager approves one |
 | `--config FILE` | read this file as the config, not your own ([The config file](#the-config-file)). The file must be there |
 | `--no-config` | read no config. Not with `--config` |
-| `--generate-config` | write a config that sets nothing, each setting commented out, where clv reads one; print its path, whole; and exit ([The config file](#the-config-file)). It takes no file |
+| `--generate-config` | write a config that sets nothing, each setting commented out, where clv reads one; or, where a config is there, its settings in this release's template, beside it as `config.new.toml`. Print the path, whole, and exit ([The config file](#the-config-file)). It takes no file |
 | `--print-config` | print the config in effect, from the file and the command line, and exit. It takes no file |
 | `--which` | say which backend shows each file given, and by what claim, and exit ([Which backend shows a file](#which-backend-shows-a-file)) |
 
@@ -117,8 +117,47 @@ none.
 
 **A config to start from.** `clv --generate-config` writes a template where clv reads its config:
 your own place, or the file that `--config FILE` names. It makes the directory when there is
-none, and prints the path that it wrote, whole. clv never writes over a config: when a file is
-there, clv refuses and names it. This is the only time that clv writes a config.
+none, and prints the path that it wrote, whole. It never writes over a file. clv writes a config
+at no other time, except beside a config that is there (below).
+
+**A config brought up to this release.** When a config is there, `clv --generate-config` writes
+this release's template with the settings of your config in it. It writes the result beside the
+config as `config.new.toml`, and leaves the config as it was. So you see the options, keys and
+external tools that came after you wrote your config, each with its help:
+
+```
+$ clv --generate-config
+clv: ~/.config/clv/config.toml is there already: its settings are in this release's template in ~/.config/clv/config.new.toml
+clv: compare the two, then move the new file over the config: diff ~/.config/clv/config.toml ~/.config/clv/config.new.toml
+/home/me/.config/clv/config.new.toml
+```
+
+- **What it writes.** clv writes the lines that your config writes: its options, its `import`
+  and `autosave-to` lines, its `approve-tools`, its tables of external tools and its keys. An
+  option below the `import` line stays below it. An option that you set to its default stays
+  set. A key that you bound as it is by default is commented out, since it changes nothing.
+  The new file does not have your comments, your blank lines or your order: compare the two
+  files to keep what you want.
+- **What it leaves out.** The options on the command line, and the values of the files that the
+  config imports. The values that the pager saved stay in the autosave file.
+- **Where.** The new file is in the directory of the config, with `.new` before the config's
+  extension: `config.new.toml`, or `clvrc.new` for a config called `clvrc`. When the config is a
+  symbolic link, as in a repository of dotfiles, the new file is beside the link, and the file
+  that the link leads to stays as it was. The new file has the permissions of the config, and you
+  can always write it.
+- **When it writes nothing.** When your config is the template already, with values set by taking
+  `# ` away, clv says so and prints the path of the config. When the new file is there with the
+  text that clv would write, clv prints its path. When the new file is there with other text, clv
+  refuses: it may be your merge in progress. Move it or remove it, then run `--generate-config`
+  again.
+- **When the config is wrong.** clv reads the config as a run reads it, the files that it imports
+  too. What a run refuses, clv refuses with the same message, and writes nothing. So a build
+  without some backends refuses a config that names what it lacks: run `--generate-config` with
+  the full build.
+
+`--no-config --generate-config` reads your own config, the one that it writes beside. Why clv
+writes beside the config and not over it is in
+[ADR-0054](adr/0054-a-config-brought-up-to-the-template-is-written-beside-it.md).
 
 Every line of the template that sets something is commented out, so the file sets nothing as
 written, and a default that a later release changes still reaches you. A line that starts with

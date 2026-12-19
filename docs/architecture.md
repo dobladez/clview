@@ -238,8 +238,22 @@ commented out, a key uncommented under one was read as an option of the top leve
 nothing given and the default keymaps, the file sets nothing: that is the template, and
 `view::generate` writes it (`config::generate`, with `create_new`, so never over a file, a
 directory or a link) and prints its path whole (`config::whole`). `view` handles
-`--generate-config` before it reads any config, and `--print-config` right after, both before
-`file_args`, since neither takes a file.
+`--generate-config` before it reads the config of the run, and `--print-config` after it, both
+before `file_args`, since neither takes a file.
+
+**A config brought up to the template**
+([ADR-0054](adr/0054-a-config-brought-up-to-the-template-is-written-beside-it.md)). Where
+`config::generate` finds something at the place (`false`), `view::generate` reads it with
+`Config::read_from`, which must find a file there, whatever `--no-config` says. It checks it as
+`view` and `print_config` check a run's config: `configured`, `configure` with the backends,
+`asked`, `given` for each option, and `Keymaps::bound`. `Config::own` keeps the config's own
+lines: no `Set` from `From::Imported`, and the `import` line only where the file writes it.
+`Config::read_at` fills in the default `import` with line 0, which `config::written` would write
+set. `config::written` writes those lines with an empty command line. `config::merge` writes the
+text to `config::beside`: the config's directory as named, so a link's, and its name with `.new`
+before its extension. It writes nothing where the config, or the file beside it, is the text
+already, and refuses a file beside it with other text. It makes the file with `create_new` and the
+config's mode, with `0o600` added (`OpenOptionsExt::mode`), and removes it when the write fails.
 
 ### The autosave file (`autosave.rs`)
 

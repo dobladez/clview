@@ -225,7 +225,7 @@ name is decided with it. Both are in Decided.
   of the config and the template's others, one named in another case left out, read back the same;
   `cargo test -j 2 --test it convert_print_config_writes_the_converters`: the config's
   `[tool.Sketch]`, then `# [tool.Graphviz]`, read back the same.
-- [ ] **The merge beside the config** — `--generate-config` over a config: read it as a run does,
+- [x] **The merge beside the config** — `--generate-config` over a config: read it as a run does,
   refuse what a run refuses, write the merged config beside it, nothing over it. Nothing written
   for a config that is the template already, or for a new file already there with that text. The
   usage, the architecture, the changelog and the ADR. *Files:* `src/view/mod.rs`,

@@ -9,7 +9,8 @@
 //!
 //! The config is also written here, as text ([`written`]): the config in effect, for
 //! `--print-config`, and with nothing set the template that `--generate-config` puts where there
-//! is no config yet ([`generate`]). clv writes a config at no other time.
+//! is no config yet ([`generate`]). Where a config is there, `--generate-config` writes its own
+//! lines in the template beside it, never over it ([`merge`]). clv writes a config at no other time.
 //! Why TOML, and why the file is flat:
 //! [ADR-0043](../../docs/adr/0043-a-config-in-toml-flat-keyed-by-the-names-of-the-catalogs.md).
 
@@ -92,7 +93,8 @@ pub(super) enum From {
     Below,
 }
 
-/// The `import` line of a config: the paths it names, as written, and its line.
+/// The `import` line of a config: the paths it names, as written, and its line, from 1. The line
+/// is 0 where the config leaves it out and [`Config::read`] fills in its default.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct Import {
     pub(super) paths: Vec<String>,
@@ -190,6 +192,14 @@ impl Config {
         Self::read_at(&path, must, home.as_deref(), catalog)
     }
 
+    /// The config at `path`, which must be there, as [`Config::read`] reads it: the config that
+    /// `--generate-config` brings up to the template, at the place where it writes one
+    /// ([`place`]), whatever `--no-config` says.
+    pub(super) fn read_from(path: &Path, catalog: &Catalog) -> Result<Self, String> {
+        let home = std::env::var_os("HOME").map(PathBuf::from);
+        Self::read_at(path, true, home.as_deref(), catalog)
+    }
+
     /// The config at `path`, which `must` be there or else is one that sets nothing, with what it
     /// imports and saves to, as [`Config::read`] reads it; messages name a file from `home`.
     fn read_at(path: &Path, must: bool, home: Option<&Path>, catalog: &Catalog) -> Result<Self, String> {
@@ -284,6 +294,15 @@ impl Config {
         let read = |set: &&Set| matches!(set.from, From::Imported(at) if places.contains(&at));
         let options = self.options.iter().filter(|set| !read(set)).cloned().collect();
         Self { options, ..self.clone() }
+    }
+
+    /// This config's own lines, as its file writes them: what the files that it imports set left
+    /// out, and its `import` line only where the file writes one, not the default that
+    /// [`Config::read`] fills in. What `--generate-config` writes in the template ([`merge`]).
+    pub(super) fn own(&self) -> Self {
+        let options = self.options.iter().filter(|set| !matches!(set.from, From::Imported(_))).cloned().collect();
+        let import = self.import.clone().filter(|import| import.line > 0);
+        Self { options, import, imported: Vec::new(), ..self.clone() }
     }
 
     /// Whether something read after the autosave file sets one of `names`: the config below its
@@ -997,23 +1016,89 @@ pub(super) fn whole(path: &Path) -> PathBuf {
 }
 
 /// Writes `template` to `path`, a config that is not there yet, and makes the directory when there
-/// is none. It never writes over a file: one that is there is the error, which names it. The only
-/// time clv writes a config.
-pub(super) fn generate(path: &Path, template: &str) -> Result<(), String> {
+/// is none: `true`. It never writes over a file: `false` where something is there, a file, a
+/// directory or a link, even one that leads nowhere. That is a config to [`merge`].
+pub(super) fn generate(path: &Path, template: &str) -> Result<bool, String> {
     use std::io::Write;
     let named = path.display();
     if let Some(parent) = path.parent().filter(|parent| !parent.as_os_str().is_empty()) {
         std::fs::create_dir_all(parent).map_err(|e| format!("{named}: can't make its directory ({})", e.kind()))?;
     }
-    // Made only if nothing is there: a file, a directory or a link, even one that leads nowhere.
+    // Made only if nothing is there.
     let mut file = match std::fs::OpenOptions::new().write(true).create_new(true).open(path) {
         Ok(file) => file,
-        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
-            return Err(format!("{named} is there already: {} never writes over a config", crate::NAME));
-        }
+        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => return Ok(false),
         Err(e) => return Err(format!("{named}: can't write it ({})", e.kind())),
     };
-    file.write_all(template.as_bytes()).map_err(|e| format!("{named}: can't write it ({})", e.kind()))
+    file.write_all(template.as_bytes()).map_err(|e| format!("{named}: can't write it ({})", e.kind()))?;
+    Ok(true)
+}
+
+/// The file beside the config at `path` that `--generate-config` writes the config to, brought up
+/// to the template ([`merge`]): in the same directory, the config's name with `.new` before its
+/// extension (`config.new.toml`, so that an editor still reads it as TOML), or at its end where it
+/// has none (`clvrc.new`). The directory is that of `path` as named, so a link's own.
+pub(super) fn beside(path: &Path) -> PathBuf {
+    let mut name = path.file_stem().map(std::ffi::OsStr::to_os_string).unwrap_or_default();
+    name.push(".new");
+    if let Some(extension) = path.extension() {
+        name.push(".");
+        name.push(extension);
+    }
+    path.with_file_name(name)
+}
+
+/// What [`merge`] did.
+#[derive(Debug, PartialEq, Eq)]
+pub(super) enum Merged {
+    /// The config is the text already: nothing written.
+    Same,
+    /// The file beside the config ([`beside`]) holds the text already: nothing written.
+    There(PathBuf),
+    /// The text written to the file beside the config.
+    Written(PathBuf),
+}
+
+/// Writes `text`, the config at `path` brought up to the template, to the file beside it
+/// ([`beside`]), never over the config. Nothing where the config is the text already, or the file
+/// beside it is. A file beside it with other text is refused, since it can be the reader's merge in
+/// progress, and so is one that clv can't read as a config. The file is made with `create_new`,
+/// with the config's permissions and read and write for its owner, as the umask allows: a config
+/// at `0600` gives a file at `0600`, and one in the Nix store at `0444` a file its owner can edit.
+pub(super) fn merge(path: &Path, text: &str) -> Result<Merged, String> {
+    use std::io::Write;
+    use std::os::unix::fs::{OpenOptionsExt as _, PermissionsExt as _};
+    let old = load(path, true).map_err(|why| format!("{}: {why}", path.display()))?;
+    if old.as_deref() == Some(text) {
+        return Ok(Merged::Same);
+    }
+    let new = beside(path);
+    let named = new.display();
+    let there = || format!("{named} is there already: move it or remove it, then run {} --generate-config again", crate::NAME);
+    match load(&new, false) {
+        Ok(Some(held)) if held == text => return Ok(Merged::There(new)),
+        Ok(Some(_)) => return Err(there()),
+        Ok(None) => {}
+        Err(why) => return Err(format!("{named}: {why}")),
+    }
+    let mode = std::fs::metadata(path).map_or(0o644, |metadata| metadata.permissions().mode() & 0o777) | 0o600;
+    // Made only if nothing is there, a link that leads nowhere too.
+    let mut file = match std::fs::OpenOptions::new().write(true).create_new(true).mode(mode).open(&new) {
+        Ok(file) => file,
+        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => return Err(there()),
+        Err(e) => return Err(format!("{named}: can't write it ({})", e.kind())),
+    };
+    if let Err(e) = file.write_all(text.as_bytes()).and_then(|()| file.sync_all()) {
+        // The file that this call made, and only it.
+        let _ = std::fs::remove_file(&new);
+        return Err(format!("{named}: can't write it ({})", e.kind()));
+    }
+    Ok(Merged::Written(new))
+}
+
+/// `path` as a message names it: with `~` for the reader's home, where it is under it.
+pub(super) fn named(path: &Path) -> String {
+    shown(path, std::env::var_os("HOME").map(PathBuf::from).as_deref())
 }
 
 /// `wrong` in `file`, as the reader is told: `~/.config/clv/config.toml:3: width: expected window
@@ -1630,26 +1715,76 @@ mod tests {
     }
 
     /// A config is written once, where none is, its directory made; and never over what is there:
-    /// a file, a directory, or a link that leads nowhere.
+    /// a file, a directory, or a link that leads nowhere, each a config to merge.
     #[test]
     fn a_config_is_written_once_and_never_over_what_is_there() {
         let dir = std::env::temp_dir().join(format!("clview-config-generate-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         let path = dir.join("deep/er/config.toml");
-        assert_eq!(generate(&path, "# width = 72\n"), Ok(()));
+        assert_eq!(generate(&path, "# width = 72\n"), Ok(true));
         assert_eq!(std::fs::read_to_string(&path).unwrap(), "# width = 72\n");
-        let there = format!("{} is there already: clv never writes over a config", path.display());
-        assert_eq!(generate(&path, "other"), Err(there));
+        assert_eq!(generate(&path, "other"), Ok(false));
         assert_eq!(std::fs::read_to_string(&path).unwrap(), "# width = 72\n", "left as it was");
-        assert!(generate(&dir.join("deep"), "x").is_err_and(|why| why.contains("is there already")), "a directory");
+        assert_eq!(generate(&dir.join("deep"), "x"), Ok(false), "a directory");
         let link = dir.join("link.toml");
         std::os::unix::fs::symlink(dir.join("nowhere"), &link).unwrap();
-        assert!(generate(&link, "x").is_err_and(|why| why.contains("is there already")), "a link that leads nowhere");
+        assert_eq!(generate(&link, "x"), Ok(false), "a link that leads nowhere");
         assert!(!dir.join("nowhere").exists());
         // Under a file, where a directory is needed: said, and nothing written.
         assert!(generate(&path.join("under/config.toml"), "x").is_err_and(|why| why.contains("can't make its directory")));
         // Where it goes: the file named, or the reader's own.
         assert_eq!(place(Which::File("x/c.toml")), Some(PathBuf::from("x/c.toml")));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The file that `--generate-config` writes beside a config is the config's name with `.new`
+    /// before its extension, or at its end where it has none, in the config's directory.
+    #[test]
+    fn the_file_beside_a_config_has_new_before_its_extension() {
+        for (config, new) in [
+            ("config.toml", "config.new.toml"),
+            ("/home/me/.config/clv/config.toml", "/home/me/.config/clv/config.new.toml"),
+            ("dotfiles/a.b.toml", "dotfiles/a.b.new.toml"),
+            ("clvrc", "clvrc.new"),
+            (".clv", ".clv.new"),
+        ] {
+            assert_eq!(beside(Path::new(config)), PathBuf::from(new), "{config}");
+        }
+    }
+
+    /// A config's own lines, which `--generate-config` writes in the template: what the files that
+    /// it imports set left out, and the `import` line that it leaves out too, which reading it fills
+    /// in with its default. So the line stays commented out in what is written, as the config has
+    /// it. An `import` line that the config writes stays, with the options below it.
+    #[test]
+    fn a_configs_own_lines_leave_out_its_imports_and_the_import_line_that_it_leaves_out() {
+        let (catalog, settings): (Catalog, [&'static Setting; 2]) = (catalog(), [&SETTINGS[0], &SETTINGS[1]]);
+        let keymaps = Keymaps::new(&settings);
+        let dir = std::env::temp_dir().join(format!("clview-config-own-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("config.toml");
+        std::fs::write(&path, "theme = \"dark\"\n").unwrap();
+        std::fs::write(dir.join(AUTOSAVE_FILE), "width = 80\n").unwrap();
+        let read = Config::read_from(&path, &catalog).unwrap();
+        assert_eq!(read.import.as_ref().map(|import| import.line), Some(0), "the default, filled in");
+        let names = |config: &Config| config.options.iter().map(|set| (set.name, set.from)).collect::<Vec<_>>();
+        assert_eq!(names(&read), [("--theme", From::Above), ("--width", From::Imported(0))]);
+        let own = read.own();
+        assert_eq!((names(&own), &own.import), (vec![("--theme", From::Above)], &None));
+        let text = written(&catalog, &options(&own), &own, &settings, &keymaps);
+        assert!(text.contains("\n# import = [\"config-autosave.toml\"]\n") && text.contains("\ntheme = \"dark\"\n"), "{text}");
+        assert!(!text.contains("width = 80"), "{text}");
+        // An `import` line of the config's own, with an option below it.
+        std::fs::write(&path, "width = 72\nimport = [\"extra.toml\"]\ntheme = \"dark\"\n").unwrap();
+        std::fs::write(dir.join("extra.toml"), "width = 100\n").unwrap();
+        let own = Config::read_from(&path, &catalog).unwrap().own();
+        assert_eq!(own.import.as_ref().map(|import| (import.paths.clone(), import.line)), Some((vec!["extra.toml".to_owned()], 2)));
+        assert_eq!(names(&own), [("--width", From::Above), ("--theme", From::Below)]);
+        let text = written(&catalog, &options(&own), &own, &settings, &keymaps);
+        let at = |line: &str| text.lines().position(|other| other == line);
+        assert!(at("width = 72") < at("import = [\"extra.toml\"]") && at("import = [\"extra.toml\"]") < at("theme = \"dark\""), "{text}");
+        assert!(at("width = 72").is_some() && !text.contains("width = 100"), "{text}");
         let _ = std::fs::remove_dir_all(&dir);
     }
 

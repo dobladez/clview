@@ -65,6 +65,7 @@ Use [`template.md`](template.md) as the starting point.
 | 0051 | [Of two presets for a file, the readiest runs, and Weavon's comes before pandoc's](0051-of-two-presets-for-a-file-the-readiest-runs.md) | Accepted |
 | 0052 | [CI keeps its dependencies in a cache of its own, pruned to what the run's builds used](0052-ci-keeps-its-dependencies-in-a-cache-of-its-own.md) | Accepted |
 | 0053 | [CI runs the tests on a thread a core](0053-ci-runs-the-tests-on-a-thread-a-core.md) | Accepted |
+| 0054 | [A config brought up to the template is written beside it, never over it](0054-a-config-brought-up-to-the-template-is-written-beside-it.md) | Accepted |
 
 ## When to write one
 

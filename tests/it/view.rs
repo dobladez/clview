@@ -418,8 +418,9 @@ fn clv_with_config_home(home: &Path, args: &[&str]) -> Output {
 
 /// `--generate-config` writes the template of a config where clv reads one, makes the directory,
 /// and prints the path. Every line that sets something is commented out, so the file sets nothing. A second
-/// time it refuses, names the file, and leaves it as it was. `--no-config --print-config` prints
-/// what it wrote. With `--config FILE`, it writes that file.
+/// time it writes nothing, since the file is the template, says so, and prints its path. Over a
+/// config of the reader's, it writes beside it, and leaves it as it was. `--no-config
+/// --print-config` prints what it wrote. With `--config FILE`, it writes that file.
 #[test]
 fn generate_config_writes_the_template_once_and_print_config_prints_it() {
     let home = tmp("generate-config", "xdg");
@@ -480,12 +481,18 @@ fn generate_config_writes_the_template_once_and_print_config_prints_it() {
     let read = view_with(&pdf, &["--protocol", "kitty"], &env);
     assert!(read.status.success() && read.stderr.is_empty(), "{}", text(&read.stderr));
     assert_eq!(read.stdout, view(&pdf, &["--protocol", "kitty"]).stdout);
-    // The second time: refused, and the file is as it was.
+    // The second time: nothing written, since the file is the template.
+    let again = run(&["--generate-config"]);
+    assert!(again.status.success() && text(&again.stdout) == format!("{}\n", file.display()), "{}", text(&again.stderr));
+    assert_eq!(text(&again.stderr), format!("clv: {} is this release's template already, with its settings: nothing written\n", file.display()));
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), written);
+    // Over a config of the reader's: written beside it, never over it.
     std::fs::write(&file, "# Mine.\nper-row = 3\n").unwrap();
     let again = run(&["--generate-config"]);
-    assert!(!again.status.success() && again.stdout.is_empty());
-    assert_eq!(text(&again.stderr), format!("clv: {} is there already: clv never writes over a config\n", file.display()));
+    let new = file.with_file_name("config.new.toml");
+    assert!(again.status.success() && text(&again.stdout) == format!("{}\n", new.display()), "{}", text(&again.stderr));
     assert_eq!(std::fs::read_to_string(&file).unwrap(), "# Mine.\nper-row = 3\n");
+    assert_eq!(std::fs::read_to_string(&new).unwrap(), written.replacen("\n# per-row = \"auto\"\n", "\nper-row = 3\n", 1));
     // What it wrote is the config in effect with no config.
     let printed = run(&["--no-config", "--print-config"]);
     assert!(printed.status.success() && printed.stderr.is_empty(), "{}", text(&printed.stderr));
@@ -517,6 +524,208 @@ fn generate_config_writes_the_template_once_and_print_config_prints_it() {
         let out = run(args);
         assert!(!out.status.success() && out.stdout.is_empty() && text(&out.stderr) == said, "{args:?}: {}", text(&out.stderr));
     }
+}
+
+/// `--generate-config` over a config writes the config's own settings in this release's template,
+/// as `config.new.toml` beside it, and leaves the config byte for byte as it was. Its options,
+/// above and below its `import` line, its `autosave-to`, its approvals, its table with the presets'
+/// examples after it, and its keys. Not the command line's, nor what the files it imports set, nor
+/// its comments. Read back beside the same files, the new file is the config in effect that the
+/// config is.
+#[cfg(all(feature = "convert", feature = "word"))]
+#[test]
+fn generate_config_over_a_config_writes_its_settings_beside_it_and_never_over_it() {
+    let config = "# My notes.\nper-row = 3\nrecurse = false\ntheme = \"auto\"\napprove-tools = [\"graphviz\"]\nautosave-to = \"saved.toml\"\nimport = [\"saved.toml\", \"extra.toml\"]\nat-file-end = \"stay\"\n\n[tool.Sketch]\nextensions = [\"sketch\"]\nrun = [\"cat\"]\n\n[keys]\nx = \"quit\"\nq = \"none\"\n";
+    let home = crate::bin::config_home("generate-merge", config);
+    let dir = home.join("clv");
+    let (file, new) = (dir.join("config.toml"), dir.join("config.new.toml"));
+    let _ = std::fs::remove_file(&new);
+    std::fs::write(dir.join("saved.toml"), "auto-reload = true\n").unwrap();
+    std::fs::write(dir.join("extra.toml"), "per-row = 5\n").unwrap();
+    let out = clv_with_config_home(&home, &["--theme", "dark", "--generate-config"]);
+    assert!(out.status.success(), "{}", text(&out.stderr));
+    assert_eq!(text(&out.stdout), format!("{}\n", new.display()));
+    assert_eq!(
+        text(&out.stderr),
+        format!(
+            "clv: {f} is there already: its settings are in this release's template in {n}\nclv: compare the two, then move the new file over the config: diff {f} {n}\n",
+            f = file.display(),
+            n = new.display()
+        )
+    );
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), config, "the config as it was");
+    let merged = std::fs::read_to_string(&new).unwrap();
+    let at = |line: &str| merged.lines().position(|other| other == line).unwrap_or_else(|| panic!("{line}:\n{merged}"));
+    let import = at("import = [\"saved.toml\", \"extra.toml\"]");
+    for line in ["per-row = 3", "recurse = false", "theme = \"auto\"", "approve-tools = [\"graphviz\"]", "autosave-to = \"saved.toml\""] {
+        assert!(at(line) < import, "{line}:\n{merged}");
+    }
+    assert!(at("at-file-end = \"stay\"") > import, "below the import, as the config has it:\n{merged}");
+    assert!(merged.contains("\n[tool.Sketch]\nextensions = [\"sketch\"]\nrun = [\"cat\"]\n\n# [tool.Graphviz]\n"), "{merged}");
+    assert!(at("x = \"quit\"") < at("q = \"none\"") && at("# auto-reload = false") < import, "{merged}");
+    assert!(!merged.contains("My notes") && !merged.contains("theme = \"dark\"") && !merged.contains("per-row = 5"), "{merged}");
+    // Read back beside the same files, it is the config in effect that the config is.
+    let twin = crate::bin::config_home("generate-merge-twin", &merged);
+    for name in ["saved.toml", "extra.toml"] {
+        std::fs::copy(dir.join(name), twin.join("clv").join(name)).unwrap();
+    }
+    let print = |home: &Path| {
+        let out = clv_with_config_home(home, &["--print-config"]);
+        assert!(out.status.success(), "{}", text(&out.stderr));
+        text(&out.stdout)
+    };
+    assert_eq!(print(&twin), print(&home));
+}
+
+/// `--generate-config` writes nothing where nothing would change: over the template that it wrote,
+/// and over that template with values set by taking `# ` away. Over a line of the reader's own, it
+/// writes the file beside it, and a second time finds it there and writes nothing. A file beside it
+/// with other text is the reader's merge in progress: refused, and left as it was.
+#[test]
+fn generate_config_writes_nothing_where_nothing_would_change_nor_over_a_file_beside_it() {
+    let home = tmp("generate-same", "xdg");
+    let _ = std::fs::remove_dir_all(&home);
+    let (file, new) = (home.join("clv/config.toml"), home.join("clv/config.new.toml"));
+    let run = || clv_with_config_home(&home, &["--generate-config"]);
+    assert!(run().status.success());
+    let template = std::fs::read_to_string(&file).unwrap();
+    let same = format!("clv: {} is this release's template already, with its settings: nothing written\n", file.display());
+    let nothing_written = |config: &str| {
+        let out = run();
+        assert!(out.status.success() && text(&out.stdout) == format!("{}\n", file.display()), "{}", text(&out.stderr));
+        assert_eq!(text(&out.stderr), same);
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), config);
+        assert!(!new.exists());
+    };
+    nothing_written(&template);
+    let set = template.replacen("\n# per-row = \"auto\"\n", "\nper-row = 3\n", 1).replacen("\n# recurse = false\n", "\nrecurse = true\n", 1);
+    assert!(set != template && set.contains("\nrecurse = true\n"));
+    std::fs::write(&file, &set).unwrap();
+    nothing_written(&set);
+    // A line of the reader's own: the file beside it, with the template that the values are set in.
+    let mine = format!("# Mine.\n{set}");
+    std::fs::write(&file, &mine).unwrap();
+    let out = run();
+    assert!(out.status.success() && text(&out.stdout) == format!("{}\n", new.display()), "{}", text(&out.stderr));
+    assert_eq!((std::fs::read_to_string(&file).unwrap(), std::fs::read_to_string(&new).unwrap()), (mine.clone(), set.clone()));
+    // Again: there already, as clv would write it.
+    let out = run();
+    assert!(out.status.success() && text(&out.stdout) == format!("{}\n", new.display()), "{}", text(&out.stderr));
+    assert_eq!(
+        text(&out.stderr),
+        format!("clv: {} is there already, with {}'s settings in this release's template\n", new.display(), file.display())
+    );
+    assert_eq!(std::fs::read_to_string(&new).unwrap(), set);
+    // The reader's merge in progress: refused, and left as it was.
+    std::fs::write(&new, "# Merging.\n").unwrap();
+    let out = run();
+    assert!(!out.status.success() && out.stdout.is_empty());
+    assert_eq!(text(&out.stderr), format!("clv: {} is there already: move it or remove it, then run clv --generate-config again\n", new.display()));
+    assert_eq!((std::fs::read_to_string(&file).unwrap(), std::fs::read_to_string(&new).unwrap()), (mine, "# Merging.\n".to_owned()));
+}
+
+/// `--generate-config` over a config that a run refuses refuses it, with the message of a run, and
+/// writes nothing: a value, a key, an imported file, `pager` with `no-pager`, a table of an
+/// external tool. And what is at the config's place and is no file, and a directory it can't write
+/// to: said, and nothing written.
+#[test]
+fn generate_config_refuses_what_a_run_refuses_and_writes_nothing() {
+    let home = tmp("generate-refuses", "xdg");
+    let _ = std::fs::remove_dir_all(&home);
+    let dir = home.join("clv");
+    std::fs::create_dir_all(&dir).unwrap();
+    let (file, new) = (dir.join("config.toml"), dir.join("config.new.toml"));
+    std::fs::write(dir.join("bad.toml"), "per-row = 99\n").unwrap();
+    let mut configs = vec![
+        "per-row = 99\n",
+        "# Mine.\n[keys]\nx = \"frobnicate\"\n",
+        "# Mine.\nimport = [\"bad.toml\"]\n",
+        "pager = true\nno-pager = true\n",
+        "zoom = 2\n",
+    ];
+    if cfg!(feature = "convert") {
+        configs.push("[tool.Mine]\nextensions = [\"mine\"]\n");
+    }
+    for config in configs {
+        std::fs::write(&file, config).unwrap();
+        // The message a run gives: `--print-config` reads the config as a run does.
+        let run = clv_with_config_home(&home, &["--print-config"]);
+        assert!(!run.status.success() && text(&run.stderr).starts_with("clv: "), "{config}: {}", text(&run.stderr));
+        let out = clv_with_config_home(&home, &["--generate-config"]);
+        assert!(!out.status.success() && out.stdout.is_empty(), "{config}");
+        assert_eq!(text(&out.stderr), text(&run.stderr), "{config}");
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), config);
+        assert!(!new.exists(), "{config}");
+    }
+    // At the config's place, a directory and a link that leads nowhere: said, and nothing written.
+    std::fs::remove_file(&file).unwrap();
+    std::fs::create_dir(&file).unwrap();
+    let out = clv_with_config_home(&home, &["--generate-config"]);
+    assert!(!out.status.success() && text(&out.stderr) == format!("clv: {}: not a regular file\n", file.display()), "{}", text(&out.stderr));
+    std::fs::remove_dir(&file).unwrap();
+    std::os::unix::fs::symlink(dir.join("nowhere.toml"), &file).unwrap();
+    let out = clv_with_config_home(&home, &["--generate-config"]);
+    assert!(!out.status.success() && text(&out.stderr).starts_with(&format!("clv: {}: ", file.display())), "{}", text(&out.stderr));
+    assert!(!new.exists() && !dir.join("nowhere.toml").exists());
+    // A directory that it can't write to: said, nothing left there, and the config as it was.
+    std::fs::remove_file(&file).unwrap();
+    std::fs::write(&file, "# Mine.\nper-row = 3\n").unwrap();
+    use std::os::unix::fs::PermissionsExt as _;
+    std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o500)).unwrap();
+    // Where the tests run as root, the directory takes the file all the same: nothing to see.
+    let probe = dir.join("probe");
+    if std::fs::write(&probe, "").is_err() {
+        let out = clv_with_config_home(&home, &["--generate-config"]);
+        assert!(!out.status.success() && out.stdout.is_empty());
+        assert_eq!(text(&out.stderr), format!("clv: {}: can't write it (permission denied)\n", new.display()));
+        assert!(!new.exists());
+    }
+    let _ = std::fs::remove_file(&probe);
+    std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o755)).unwrap();
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), "# Mine.\nper-row = 3\n");
+}
+
+/// `--generate-config` writes beside the config that it reads: one that `--config` names, and the
+/// reader's own with `--no-config` too. Beside a link, in the link's directory, and never through
+/// it: the file that the link leads to stays as it was. The new file has the config's permissions,
+/// and its owner can write it, a config in the Nix store at `0444` too.
+#[test]
+fn generate_config_writes_beside_the_config_a_link_too_with_its_permissions() {
+    use std::os::unix::fs::PermissionsExt as _;
+    let root = tmp("generate-beside", "root");
+    let _ = std::fs::remove_dir_all(&root);
+    let (home, dotfiles) = (root.join("xdg"), root.join("dotfiles"));
+    std::fs::create_dir_all(home.join("clv")).unwrap();
+    std::fs::create_dir_all(&dotfiles).unwrap();
+    let mode = |path: &Path| std::fs::metadata(path).unwrap().permissions().mode() & 0o777;
+    // A link into a repository of dotfiles, to a file at `0600`.
+    let (target, link) = (dotfiles.join("clv.toml"), home.join("clv/config.toml"));
+    std::fs::write(&target, "# Mine.\nper-row = 3\n").unwrap();
+    std::fs::set_permissions(&target, std::fs::Permissions::from_mode(0o600)).unwrap();
+    std::os::unix::fs::symlink(&target, &link).unwrap();
+    let new = home.join("clv/config.new.toml");
+    for args in [&["--generate-config"][..], &["--no-config", "--generate-config"]] {
+        let _ = std::fs::remove_file(&new);
+        let out = clv_with_config_home(&home, args);
+        assert!(out.status.success() && text(&out.stdout) == format!("{}\n", new.display()), "{args:?}: {}", text(&out.stderr));
+        let written = std::fs::read_to_string(&new).unwrap();
+        assert!(written.lines().any(|line| line == "per-row = 3") && !written.contains("# Mine."), "{written}");
+        assert!(!std::fs::symlink_metadata(&new).unwrap().file_type().is_symlink() && mode(&new) == 0o600, "{:o}", mode(&new));
+    }
+    assert!(std::fs::symlink_metadata(&link).unwrap().file_type().is_symlink(), "the link stays");
+    assert_eq!(std::fs::read_to_string(&target).unwrap(), "# Mine.\nper-row = 3\n");
+    assert_eq!(std::fs::read_dir(&dotfiles).unwrap().count(), 1, "nothing beside the file that the link leads to");
+    // A file that `--config` names, read-only: the new file beside it, its owner's to write.
+    let named = root.join("store/clvrc");
+    std::fs::create_dir_all(named.parent().unwrap()).unwrap();
+    std::fs::write(&named, "recurse = true\n").unwrap();
+    std::fs::set_permissions(&named, std::fs::Permissions::from_mode(0o444)).unwrap();
+    let out = clv_with_config_home(&home, &["--config", named.to_str().unwrap(), "--generate-config"]);
+    let beside = root.join("store/clvrc.new");
+    assert!(out.status.success() && text(&out.stdout) == format!("{}\n", beside.display()), "{}", text(&out.stderr));
+    assert!(std::fs::read_to_string(&beside).unwrap().lines().any(|line| line == "recurse = true"));
+    assert!(mode(&beside) & 0o600 == 0o600 && mode(&beside) & 0o022 == 0, "{:o}", mode(&beside));
+    std::fs::set_permissions(&named, std::fs::Permissions::from_mode(0o644)).unwrap();
 }
 
 /// `--print-config` prints the config in effect, from the file and the command line: a line that

@@ -6,6 +6,13 @@ works today. A version's section becomes the notes of its
 
 ## Unreleased
 
+### Added
+
+- `clv --generate-config` over your config writes your settings in this release's template, with
+  the help of every option and key, beside your config as `config.new.toml`. Compare the two, then
+  move the new file over your config. clv never writes over the config. Before this release,
+  `--generate-config` refused when a config was there.
+
 ### Fixed
 
 - `clv --print-config` writes the external tools that clv ships, commented out, after the tables
