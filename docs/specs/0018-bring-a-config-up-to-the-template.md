@@ -217,7 +217,7 @@ name is decided with it. Both are in Decided.
 
 ## Tasks
 
-- [ ] **The template's examples beside the config's tables** — `config::written` writes the
+- [x] **The template's examples beside the config's tables** — `config::written` writes the
   config's tables, then the template's tables that the config has none of by name in any case,
   commented out. *Files:* `src/view/config.rs`,
   `tests/it/convert.rs`, `docs/usage.md`, `docs/architecture.md` (its `# [convert.Graphviz]` is

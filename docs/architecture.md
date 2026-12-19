@@ -215,8 +215,9 @@ no config.
   each command every key bound to it without a number (`Keymap::all`, the keys that `?` doesn't
   list too). `ctrl-c` and the bindings with a number are left out, and two lines of help say so.
 - Each table that a backend declares, after the options and before the keys
-  (`config::table_written`): as the config has it, or else the backend's template, commented out
-  (`# [convert.Graphviz]`).
+  (`config::table_written`): as the config has it, then the examples of the backend's template
+  that the config has no table of, commented out (`# [tool.Graphviz]`). `config::examples` compares
+  the names in any case, since a table of the reader's takes a preset's place in any case.
 
 With an `import` line, the options are in two groups (`config::option_written` says which): below
 the line what the command line typed (`Parsed::by_config`) and what the config sets below it, above

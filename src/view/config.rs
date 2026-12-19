@@ -438,6 +438,15 @@ pub(super) fn table_written(path: &str, table: &Table, commented: bool) -> Strin
     out
 }
 
+/// The examples of `template`, a table that a backend declares, that the config's table of that
+/// name (`own`) has no key of, by its name in any case: the template writes them, commented out,
+/// after the config's own. A table of the reader's takes an example's place, and a reader who names
+/// it in another case (`[tool.graphviz]`) still sees no `# [tool.Graphviz]` beside it.
+fn examples(template: &Table, own: Option<&Table>) -> Table {
+    let ours = |key: &str| own.is_some_and(|own| own.0.iter().any(|item| item.key.eq_ignore_ascii_case(key)));
+    Table(template.0.iter().filter(|item| !ours(&item.key)).cloned().collect())
+}
+
 /// `data` as a config writes it.
 fn data_written(data: &Data) -> String {
     match data {
@@ -719,19 +728,18 @@ pub(super) fn written(catalog: &Catalog, options: &Parsed<'_>, config: &Config, 
     if config.import.is_some() {
         group(&mut out, true);
     }
-    // The tables that backends read, after every option: a table's header ends the options. A
-    // table the config doesn't have is its examples, commented out.
+    // The tables that backends read, after every option: a table's header ends the options. Each as
+    // the config has it, then the examples that it has no table of, commented out.
     for (name, template) in catalog.templates() {
-        match config.tables.iter().find(|(table, _)| table == name) {
-            Some((_, table)) => {
-                out.push('\n');
-                out.push_str(&table_written(name, table, false));
-            }
-            None if !template.0.is_empty() => {
-                out.push('\n');
-                out.push_str(&table_written(name, template, true));
-            }
-            None => {}
+        let own = config.tables.iter().find(|(table, _)| table == name).map(|(_, table)| table);
+        if let Some(table) = own {
+            out.push('\n');
+            out.push_str(&table_written(name, table, false));
+        }
+        let examples = examples(template, own);
+        if !examples.0.is_empty() {
+            out.push('\n');
+            out.push_str(&table_written(name, &examples, true));
         }
     }
     out.push('\n');
@@ -1458,6 +1466,40 @@ mod tests {
         assert_eq!(keys_of(&read, &settings), keys_of(&keymaps, &settings));
         assert_ne!(keys_of(&read, &settings), keys_of(&defaults, &settings));
         assert_eq!(written(&catalog, &options(&again), &again, &settings, &read), effective, "written again, it is the same file");
+    }
+
+    /// A table that a backend reads is written as the config has it, then the template's examples
+    /// that the config has no table of, commented out. An example that the config names in another
+    /// case is left out, since the reader's table takes its place. Read back, the file is the same.
+    #[test]
+    fn a_configs_table_is_written_with_the_examples_that_it_has_none_of() {
+        let settings = [&SETTINGS[0], &SETTINGS[1]];
+        let keymaps = Keymaps::new(&settings);
+        let mut catalog = catalog();
+        let item = |key: &str, value: Data| Item { key: key.to_owned(), line: 0, value };
+        let example = |run: &str| Data::Table(Table(vec![item("run", Data::Array(vec![Data::Text(run.to_owned())]))]));
+        catalog.declare_table("tool", Table(vec![item("Graphviz", example("dot")), item("D2", example("d2")), item("Typst", example("typst"))]));
+        let text = "width = 72\n\n[tool.d2]\nrun = [\"mine\"]\n\n[tool.man]\nrun = [\"mandoc\"]\n";
+        let config = Config::parse(text, &catalog).unwrap();
+        let effective = written(&catalog, &options(&config), &config, &settings, &keymaps);
+        let tables = "\n[tool.d2]\nrun = [\"mine\"]\n[tool.man]\nrun = [\"mandoc\"]\n\n# [tool.Graphviz]\n# run = [\"dot\"]\n# [tool.Typst]\n# run = [\"typst\"]\n";
+        assert!(effective.contains(tables), "{effective}");
+        assert!(!effective.contains("[tool.D2]"), "{effective}");
+        let again = Config::parse(&effective, &catalog).unwrap();
+        assert_eq!(
+            again.tables.iter().map(|(name, table)| table_written(name, table, false)).collect::<Vec<_>>(),
+            ["[tool.d2]\nrun = [\"mine\"]\n[tool.man]\nrun = [\"mandoc\"]\n"]
+        );
+        assert_eq!(written(&catalog, &options(&again), &again, &settings, &keymaps), effective, "written again, it is the same file");
+        // With no table of the config's, every example; with one of each name, none.
+        let none = written(&catalog, &Parsed::default(), &Config::default(), &settings, &keymaps);
+        assert!(
+            none.contains("\n# [tool.Graphviz]\n# run = [\"dot\"]\n# [tool.D2]\n# run = [\"d2\"]\n# [tool.Typst]\n# run = [\"typst\"]\n"),
+            "{none}"
+        );
+        let all = Config::parse("[tool.GRAPHVIZ]\nrun = [\"a\"]\n[tool.d2]\nrun = [\"b\"]\n[tool.typst]\nrun = [\"c\"]\n", &catalog).unwrap();
+        let text = written(&catalog, &options(&all), &all, &settings, &keymaps);
+        assert!(!text.contains("# [tool."), "{text}");
     }
 
     /// A command's keys keep their order through the file. `[keys]` comes first, so of the keys

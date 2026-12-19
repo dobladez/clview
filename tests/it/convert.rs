@@ -398,16 +398,23 @@ External tools (press A in the pager, or give
     assert!(table.lines().all(|line| line.chars().count() <= 80));
 }
 
-/// `--print-config` writes the converters as the config has them, and what it writes reads back.
+/// `--print-config` writes the converters as the config has them, then the presets that they take
+/// no place of, commented out, and what it writes reads back. A table of the config with a preset's
+/// name, in another case, takes that preset's place, so its example is left out.
 #[test]
 fn convert_print_config_writes_the_converters() {
-    let table = "[tool.Sketch]\nextensions = [\"sketch\", \"sk.gz\"]\nstarts-with = [\"<svg\", \"<?xml\"]\nrun = [\"sh\", \"-c\", \"cat \\\"$0\\\"\", \"{in}\"]\nfences = [\"sketch\"]\ntime = 5\n";
+    let table = "[tool.Sketch]\nextensions = [\"sketch\", \"sk.gz\"]\nstarts-with = [\"<svg\", \"<?xml\"]\nrun = [\"sh\", \"-c\", \"cat \\\"$0\\\"\", \"{in}\"]\nfences = [\"sketch\"]\ntime = 5\n[tool.plantuml]\nextensions = [\"puml\"]\nrun = [\"cat\"]\n";
     let home = home("convert-print", table);
-    let printed = crate::bin::clv().arg("--print-config").env("XDG_CONFIG_HOME", &home).output().unwrap();
-    assert!(printed.status.success(), "{}", text(&printed.stderr));
-    let printed = text(&printed.stdout);
-    assert!(printed.contains(table), "{printed}");
+    let print = |home: &Path| {
+        let printed = crate::bin::clv().arg("--print-config").env("XDG_CONFIG_HOME", home).output().unwrap();
+        assert!(printed.status.success(), "{}", text(&printed.stderr));
+        text(&printed.stdout)
+    };
+    let printed = print(&home);
+    assert!(printed.contains(&format!("{table}\n# [tool.Graphviz]\n# extensions = [\"dot\", \"gv\"]\n")), "{printed}");
+    assert!(printed.contains("\n# [tool.D2]\n") && !printed.contains("[tool.PlantUML]"), "{printed}");
     let again = crate::bin::config_home("convert-print-again", &printed);
+    assert_eq!(print(&again), printed, "read back, it prints the same");
     let file = written("convert-print", "a.sketch", drawing("red"));
     assert_eq!(colours(&shown(&again, &file, &[])), [RED]);
 }

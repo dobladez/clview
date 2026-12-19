@@ -161,9 +161,13 @@ back. A value from an imported file has a comment after it, which names the file
 config gives without it: `theme = "dark"  # from extra.toml; config.toml gives "auto"`. A width
 that yields to a count that you typed, where an imported file sets one, is printed as
 `width = "window"` below the line, which keeps that width out. Of `per-row` and `tile-width` in one
-group, the one that wins in a list is printed after the other. It prints the keys as the template
-has them: a key that both keymaps bind alike under `[keys]`, once, and any other key under the
-table of its keymap. A key that you unbound is `"none"` under the command that had it.
+group, the one that wins in a list is printed after the other.
+
+clv prints the tables of your external tools as the config has them. Then it prints the external
+tools that clv ships, commented out, except those that a table of yours takes the place of. It
+prints the keys as the template has them: a key that both keymaps bind alike under `[keys]`, once,
+and any other key under the table of its keymap. A key that you unbound is `"none"` under the
+command that had it.
 
 **What it holds.** The file is [TOML](https://toml.io). An option goes at the top level, under its
 name without the dashes: `--per-row` is `per-row`. The value has one of these forms:
