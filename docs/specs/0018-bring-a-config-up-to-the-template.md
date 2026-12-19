@@ -1,6 +1,6 @@
 # Spec-0018: Bring an existing config up to this release's template
 
-- **Status:** Implementing
+- **Status:** Done
 - **Date:** 2026-11-26
 - **Related:** [Spec-0015](0015-read-options-and-keys-from-a-config-file.md), which made
   `--generate-config` and `--print-config`; [Spec-0017](0017-save-pager-settings-to-an-autosave-file.md)
@@ -249,17 +249,17 @@ name is decided with it. Both are in Decided.
 
 ## Done
 
-- [ ] The quality gates in [`CONTRIBUTING.md`](../../CONTRIBUTING.md#quality-gates) pass.
-- [ ] Tests added, each seen failing without the change: the `config::` tests of the examples, the
+- [x] The quality gates in [`CONTRIBUTING.md`](../../CONTRIBUTING.md#quality-gates) pass.
+- [x] Tests added, each seen failing without the change: the `config::` tests of the examples, the
   new file's name and the config's own lines; `convert_print_config_writes_the_converters`; and the
   `generate_config` tests that the second task names.
-- [ ] Manual: take a config written by `--generate-config`. Set two options and a key, add a
+- [x] Manual: take a config written by `--generate-config`. Set two options and a key, add a
   `[tool.man]` table, and delete an option's help lines and the `# [tool.D2]` example. Run
   `clv --generate-config`: the config is as it was, and `config.new.toml` has the two options,
   the key and the table set, and the help and `# [tool.D2]` back. `clv --print-config` and
   `clv --config ~/.config/clv/config.new.toml --print-config` print the same. Run it again: it
   writes nothing, and prints the path of `config.new.toml`.
-- [ ] The docs say what shipped ([When a spec is Done](README.md#when-a-spec-is-done)), and the ADR
+- [x] The docs say what shipped ([When a spec is Done](README.md#when-a-spec-is-done)), and the ADR
   is written.
 
 ## The first draft's design: over the config, with a copy (2026-11-26)
@@ -341,3 +341,4 @@ deletes them. A prompt before the write (still out of scope above).
 - 2026-12-19 — The owner chose the merged config beside the config, as `config.new.toml`; the open
   questions resolved into Decided; Ready (spec-update).
 - 2026-12-19 — Implementing ([notes](0018-bring-a-config-up-to-the-template-impl-20261219_1607.md)).
+- 2026-12-19 — Done.

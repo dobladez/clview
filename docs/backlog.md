@@ -111,6 +111,10 @@ for that change:
 - Key sequences (`g g`), and the keys that clv does not read: Tab, Delete, Insert and the function
   keys.
 - The config read again while clv runs, and a config for each directory.
+- A notice when clv runs that the config is older than this release's options, which points to
+  `--generate-config` ([ADR-0054](adr/0054-a-config-brought-up-to-the-template-is-written-beside-it.md)).
+  clv would need to know which release wrote the config: a version number in it, or a scan of each
+  run's config. A scan would nag a reader whose short config is short by choice.
 - A file's pages that keep their size after a resize, and a file's zoom saved with its place.
 
 ### More pictures and archives

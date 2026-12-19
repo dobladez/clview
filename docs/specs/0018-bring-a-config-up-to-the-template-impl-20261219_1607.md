@@ -82,3 +82,25 @@ changes from its plan, surprises, and what a later reader would want.
   `open_a_document_laid_out_again`, `open_in_a_list_…`), each waiting at `view_pager.rs:230` past
   its patience on a machine shared by four builds. Each passed alone (5 to 10 s), and the whole
   `--test it` run again passed, 504 of 504.
+
+## The Done checklist
+
+- **The gates** passed at each task's commit (above).
+- **The tests**, each seen failing without its fix (above).
+- **The manual check**, done by the agent in a shell, with a scratch `XDG_CONFIG_HOME` and the
+  debug build of the second task's commit. It is a check of text, with nothing to see in a
+  terminal. The template from `--generate-config`, then `per-row = 3`, `recurse = true`,
+  `x = "quit"` under `[keys]`, a `[tool.man]` table, the two help lines of `per-row` deleted, and
+  the `# [tool.D2]` example deleted. `clv --generate-config`: the config the same bytes (`cmp`),
+  `config.new.toml` with the two options, the key and the table set, the help lines back, and
+  `# [tool.D2]` back. `clv --print-config` and `clv --config …/config.new.toml --print-config`
+  printed the same (`diff`). A second run wrote nothing, and printed the path of
+  `config.new.toml`. With `HOME` set, the messages name the files from `~`, and the `diff` that
+  they give shows the help lines and the example back, and `x = "quit"` moved under its command.
+- **The docs.** `git diff main --stat` against "When a spec is Done": the changelog (Added, Fixed),
+  usage, architecture, ADR-0054 in its index. It delivers no bullet of README's Plans.
+  CONTRIBUTING's Tests line for `generate_config_…` says what the new tests cover.
+- **Discoveries.** The notice when clv runs, that a config is older than this release's options, is
+  in the backlog's "A config file", linking ADR-0054. A release that renames an option of the
+  config could have the merge write the new name: ADR-0054's follow-ups say so. Nothing else
+  turned up.
