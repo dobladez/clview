@@ -5508,9 +5508,9 @@ fn follow(view: &mut Session, links: usize, label: &str) -> usize {
     before
 }
 
-/// Whether the file called `name` is on screen with nothing still to come: every page rendered,
-/// and the document not being laid out again for the window, as one just opened from a link is,
-/// which would drop labels asked for meanwhile.
+/// Whether the status line says `name`, a file's name or a message, with nothing still to come.
+/// Every page is rendered, and no layout for the window is under way. A document opened from a
+/// link gets such a layout, which would drop labels asked for meanwhile.
 #[cfg(feature = "word")]
 fn settled(text: &str, name: &str) -> bool {
     let bar = last_bar(text);
@@ -7510,7 +7510,10 @@ fn not_installed_a_block_stays_code_and_the_status_line_says_so_once() {
     let command = format!("exec '{BIN}' '{}' --pager --no-config --approve-tools graphviz", md.display());
     let mut view = Session::start_command(terminal, &command, 80, 40);
     let said = "Graphviz not run: \"dot\" is not installed";
-    view.wait_until("said", |t| t.contains(said));
+    // The status line says it when `dot` fails, which can come before the page that shows the
+    // block as code. The page's draw then says it again. After that page, the pager draws nothing
+    // until a key.
+    view.wait_until("said, the page drawn", |t| settled(t, said));
     let red = |text: &str| pages_sent(text).last().map_or(0, |page| page.pixels().filter(|pixel| pixel.0 == [255, 0, 0]).count());
     assert_eq!(red(&view.text()), 0, "code");
     let before = view.text().len();

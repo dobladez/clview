@@ -196,15 +196,6 @@ could ask with the compression's extension dropped (`notes.md`), so that a name 
 file unpacks to. Seen on 2026-12-10, for
 [Spec-0023](specs/0023-choose-a-files-backend-by-what-its-claim-rests-on.md).
 
-### A pager test that fails under load
-
-`not_installed_a_block_stays_code_and_the_status_line_says_so_once` (`tests/it/view_pager.rs`)
-failed once in a full run on a loaded machine with 2 cores, and passed 4 times of 4 alone
-(2026-12-10). It waits for the status line's message, takes the screen's length at once, and then
-checks that the message is not said again past that length. A redraw that is still under way
-when the length is taken puts the same message past it. The test could wait for the screen to
-settle before it takes the length.
-
 ### The fonts a drawing embeds
 
 A drawing can carry its fonts in its stylesheet: an `@font-face` rule whose `src` is a `data:`
