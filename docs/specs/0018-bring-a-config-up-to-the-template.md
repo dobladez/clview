@@ -1,6 +1,6 @@
 # Spec-0018: Bring an existing config up to this release's template
 
-- **Status:** Ready
+- **Status:** Implementing
 - **Date:** 2026-11-26
 - **Related:** [Spec-0015](0015-read-options-and-keys-from-a-config-file.md), which made
   `--generate-config` and `--print-config`; [Spec-0017](0017-save-pager-settings-to-an-autosave-file.md)
@@ -340,3 +340,4 @@ deletes them. A prompt before the write (still out of scope above).
   owner, the first draft's copy moved whole after Done; title shortened (spec-update).
 - 2026-12-19 — The owner chose the merged config beside the config, as `config.new.toml`; the open
   questions resolved into Decided; Ready (spec-update).
+- 2026-12-19 — Implementing ([notes](0018-bring-a-config-up-to-the-template-impl-20261219_1607.md)).
