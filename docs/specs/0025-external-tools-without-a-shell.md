@@ -1,6 +1,6 @@
 # Spec-0025: Name an external tool's output, and ship LilyPond and LaTeX to PDF as presets
 
-- **Status:** Ready
+- **Status:** Implementing
 - **Date:** 2026-12-18
 - **Related:** [Spec-0022](0022-show-a-format-through-a-command-from-the-config.md), which made
   external tools; [Spec-0024](0024-ship-more-external-tools-pandoc-and-d2.md), which found the need
@@ -371,3 +371,4 @@ a directory of the session's own. The `.tex` files were copies of the samples' `
   requirement: `A` approves one file, for the run, and saves nothing. The lead took Tectonic on the
   network. The tasks without presets came out. The approval of one file joined the LilyPond task,
   and ADR-0058 records it.
+- 2026-12-19 — Implementing ([notes](0025-external-tools-without-a-shell-impl-20261219_2111.md)).
