@@ -1238,6 +1238,36 @@ fn approve_tool_weavon_comes_before_pandoc_and_the_readiest_of_the_two_shows_a_f
     }
 }
 
+/// A file with no path of its own is written for the command in a directory apart from `{outdir}`,
+/// so `output` never names it: a command that writes nothing fails a drawing in a zip as it fails
+/// one on disk, and never shows the input as its output.
+#[cfg(feature = "zip")]
+#[test]
+fn convert_output_is_never_the_input_written_for_the_command() {
+    use std::io::Write as _;
+    let run = r#"["sh", "-c", ": \"$0\" \"$1\"", "{outdir}", "{in}"]"#;
+    let config = format!("[tool.Same]\nextensions = [\"svg\"]\nrun = {run}\noutput = \"{{outdir}}/{{stem}}.svg\"\n");
+    let home = home("convert-output-staged", &config);
+    let alone = written("convert-output-staged", "in.svg", drawing("blue"));
+    let archive = tmp("convert-output-staged", "drawings.zip");
+    let mut zip = ::zip::ZipWriter::new(std::fs::File::create(&archive).unwrap());
+    zip.start_file("a.svg", ::zip::write::SimpleFileOptions::default()).unwrap();
+    zip.write_all(drawing("blue").as_bytes()).unwrap();
+    zip.finish().unwrap();
+    for path in [&alone, &archive] {
+        let out = shown(&home, path, &[]);
+        let said = text(&out.stderr);
+        assert!(said.contains("wrote nothing to {outdir}/{stem}.svg"), "{}: {said}", path.display());
+        assert!(
+            !images(&out.stdout)
+                .iter()
+                .any(|drawn| image::load_from_memory(&drawn.png).is_ok_and(|picture| picture.into_rgba8().pixels().any(|pixel| pixel.0 == BLUE))),
+            "{}: the input shown",
+            path.display()
+        );
+    }
+}
+
 /// Tectonic's LaTeX preset comes before Weavon's and pandoc's, and ADR-0051's rule chooses among the
 /// three: installed and approved, else installed, else approved, else the first. With all three
 /// installed, the one that the reader approved shows a `.tex` or a `.latex` file: Tectonic's is

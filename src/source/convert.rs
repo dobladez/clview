@@ -1629,14 +1629,19 @@ fn ran(converter: &Converter, extension: &str, of: &Of) -> Result<Arc<Vec<u8>>, 
             (real.clone(), dir, stdin)
         }
         Of::Bytes(_, bytes) => {
-            // Written to a file of its own, given by `{in}` or for its stdin.
-            let file = private.path().join(format!("in.{extension}"));
-            std::fs::write(&file, bytes.as_slice()).map_err(|e| format!("it can't be written for {} ({e})", converter.program))?;
+            // Written to a file of its own, given by `{in}` or for its stdin, in a directory within
+            // the private one: `output` names a file in the private directory itself, so a command
+            // that writes nothing never has the input read as its output.
+            let staged = private.path().join("in");
+            let file = staged.join(format!("in.{extension}"));
+            std::fs::create_dir(&staged)
+                .and_then(|()| std::fs::write(&file, bytes.as_slice()))
+                .map_err(|e| format!("it can't be written for {} ({e})", converter.program))?;
             let stdin = match converter.takes(&Piece::In) {
                 true => Feed::Null,
                 false => Feed::File(file.clone()),
             };
-            (file, private.path().to_path_buf(), stdin)
+            (file, staged, stdin)
         }
     };
     let text =
@@ -2335,8 +2340,12 @@ mod tests {
         let added = made(&["sh", "-c", "printf drawn > \"$0.pdf\"", "{out}"], "{out}.pdf");
         assert_eq!(super::ran(&added, "tex", &on_disk("b.tex", b"")).unwrap().as_slice(), b"drawn");
         // A file with no path of its own is written as `in.` and its extension, so its stem is `in.1`.
+        // It is written apart from `{outdir}`: a command that writes nothing never has it read.
         let held = Of::Bytes(hashed(b"held"), Arc::new(b"held".to_vec()));
-        assert_eq!(super::ran(&made(&["true", "{outdir}"], "{outdir}/{stem}.gz"), "1.gz", &held).unwrap().as_slice(), b"held");
+        let named = made(&["sh", "-c", "cp \"$0\" \"$1/in.1.x\"", "{in}", "{outdir}"], "{outdir}/{stem}.x");
+        assert_eq!(super::ran(&named, "1.gz", &held).unwrap().as_slice(), b"held");
+        let unwritten = made(&["true", "{outdir}"], "{outdir}/{stem}.gz");
+        assert_eq!(super::ran(&unwritten, "1.gz", &held), Err("true couldn't be run (it wrote nothing to {outdir}/{stem}.gz)".into()));
         // The stem of `...` is `..`, which names no file.
         let bare = made(&["true", "{outdir}"], "{outdir}/{stem}");
         assert_eq!(super::ran(&bare, "tex", &on_disk("...", b"")), Err("output = \"{outdir}/{stem}\" names no file for it".into()));

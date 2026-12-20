@@ -1247,8 +1247,9 @@ a `/` and `{stem}` alone. `ran` fills it, and refuses a name that `{stem}` made 
 - **The input.** `made` reads what to convert: the file's own path where it has one
   (`Of::Disk`, with its `Stamp`), otherwise its bytes, at most `MAX_INPUT`, 128 MiB (`Of::Bytes`).
   Where it has no path, `ran` writes the bytes to a file named `in.` and the extension that
-  matched (`in.1.gz`, for a program that goes by it) in a `Private` directory, removed once the
-  command exits. Without `{in}`, the supervisor opens the file for the program's stdin (`Feed`).
+  matched (`in.1.gz`, for a program that goes by it) in the directory `in` of the `Private`
+  directory, removed once the command exits. `output` names a file in the `Private` directory
+  itself, never in `in`, so a command that writes nothing never has its input read as its output. Without `{in}`, the supervisor opens the file for the program's stdin (`Feed`).
 - **The cache.** `CACHE` keeps each output, or its failure, by the external tool and the input
   (`Key`: the external tool's place, the extension that matched, and the path and its `Stamp`, or
   the bytes' hash and the bytes), at most `MAX_CACHED`, 1,024, and `MAX_CACHED_BYTES`, 256 MiB, the
@@ -1345,7 +1346,11 @@ a `/` and `{stem}` alone. `ran` fills it, and refuses a name that `{stem}` made 
   `converted` asks the input for its place (`Input::place`: its real path, or its path in its
   holder; none for a pipe or a fenced block) before it gives the input away. `Converter::allowed`,
   `ready` and `chosen` take the place, and `consent` gives a `Consent` whose `allow` adds the key
-  and the place to `ALLOWED_HERE`, with `once` set. `unapproved` says the warning; without a place,
+  and the place to `ALLOWED_HERE`, with `once` set. The pager allows such a consent only where its
+  card is on screen: never on a tile, and only on a level that the last draw placed whole, none
+  of its pages failed (`Pager::seen`). `L` and `A` in one read find the next file unseen.
+  `on_disk_now` gives the path a file was opened by (`OnDisk::opened`), so `r` and `A` open a link
+  named `.ly` by that name, and its preset again. `unapproved` says the warning; without a place,
   its card asks for nothing (`asked` gives no consent) and names the option. A picture of such a
   preset goes to `WARNED`, never to `REFUSED`: `not_run` says the option once, and `A` has nothing
   to approve.

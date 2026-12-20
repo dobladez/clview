@@ -33,6 +33,8 @@ approved once, for one document (2026-12-19).
   viewer keeps nothing of it for the autosave file. The status line says `approved for this file`.
 - **`A` approves it only on the file's own card, never on a list's tile**, which shows the band
   alone, not the warning. On a tile, the status line says to open the file and read its card.
+  On a file, `A` approves it only once the last draw placed the card: a key typed ahead, as `L`
+  and `A` at once, approves nothing.
 - **A document's picture never runs under an approval of one file**: `converted` gives a picture no
   place, so only `approve-tools` runs it, and no output made for the file is reused for it.
 - **A file in an archive given through a pipe has a place**: its path in the archive. clv holds the
@@ -77,6 +79,13 @@ Measured on 2026-12-18, on macOS (arm64), with Homebrew's LilyPond 2.26.0:
   editing their own score with `r` or auto-reload, and editors save by rename, a new inode, so it
   would ask on every save. A file replaced in the reader's directory comes from the reader's own
   tools, and someone else who can write there can already do worse.
+
+- **Key the approval by the archive's boundary too.** A zip that holds a nested `x.zip` and a
+  folder `x.zip/` gives a score in each the same place, so an approval of one approves the other.
+  Dismissed in review (2026-12-19): a held file knows its whole path alone, and some 30 places in
+  10 files make held files, so the boundary would change each. The two files show the same name,
+  so the reader can't tell them apart either: the consent is to a name that the reader saw. A
+  crafted archive comes from the same source as the file approved.
 
 ## Consequences
 

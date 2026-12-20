@@ -1915,7 +1915,8 @@ A placeholder stands anywhere in an argument of `run`, or in a value of `env`
 Without `{in}`, the command reads the file on its stdin. Otherwise stdin is empty. A file can have
 no path of its own: from a pipe, in an archive, or a fenced block. Then clv writes it to a
 temporary file, with the whole extension that matched (`in.1.gz`), and deletes it after the
-command exits. Its `{stem}` is `in`, or `in.1` for `in.1.gz`. Without `output` or `{out}`, clv
+command exits. The file is in a directory of its own, `{dir}`, apart from `{outdir}`, so
+`output` never names it. Its `{stem}` is `in`, or `in.1` for `in.1.gz`. Without `output` or `{out}`, clv
 reads the command's stdout.
 
 `output` is for a program that names its output after its input, or adds an extension to the path
@@ -2092,10 +2093,13 @@ So these two presets warn, and `A` approves each for one file at a time:
   `LilyPond approved for this file`, or `tectonic approved for this file`. The autosave file keeps
   nothing, and the next run asks again.
 - A file is its real path on disk, or its path in an archive. `r` and auto-reload show it again
-  without a question, though it changed. `L` and `H` go to another file, which asks.
+  without a question, though it changed. clv opens it again by the path that you gave, so a link
+  `score.ly` to `take-3.txt` stays a score. `L` and `H` go to another file, which asks.
 - In a list, each file's tile asks on its own. A tile shows less than the card, so `A` on a tile
   approves nothing: the status line says `read its card before you approve "lilypond": press
   "enter"`. Open the file, read its card, and press `A` there.
+- `A` typed before the file's card shows approves nothing either, as when you type `L` and `A`
+  at once. The status line says `read its card before you approve "lilypond"`.
 - A file in an archive given through a pipe asks as a file on disk does: clv holds the archive's
   bytes for the run, so the file reads the same, and `A` shows it.
 - A file from a pipe, or from `/dev/stdin`, can't be opened again. Its card asks for nothing, and

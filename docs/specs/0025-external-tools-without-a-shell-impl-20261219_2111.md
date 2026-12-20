@@ -150,3 +150,35 @@ changes from its plan, surprises, and what a later reader would want.
   `approve_tool_a_lilypond_file_in_a_zip_through_a_pipe_is_approved_on_its_card` pins that.
 - [P1] The approval bound to the path, not the file's identity: dismissed. ADR-0058's Alternatives
   say why (editors save by rename; the reader's own directory).
+
+## Review: Codex, round 2
+
+The lead rebased the branch onto `main` (Spec-0018 in) and ran the gates: 830 unit tests (1
+ignored), 13 of the docs, 519 integration tests.
+
+- [P1] `L` and `A` typed at once approved the next file before its card was drawn: `go_into_file`
+  makes the next level with no draw between. Fixed: the draw records the level whose pages it
+  placed whole, none failed (`Pager::seen`), and `allow` gives a `once` consent only there. Before
+  that, the status line says `read its card before you approve "lilypond"`. `H`, `f` to a file
+  and Backspace each make or restore a level, so each is unseen until a draw places it.
+  `approve_tool_a_typed_ahead_of_the_next_card_approves_nothing` failed with the check reverted
+  (the next score drawn blue).
+  The status line offers `A` as the level is made, a draw before its card is placed. So the card
+  tests now wait for the card (`corners`), not for the offer alone: the link test, written first
+  to wait for the offer, was refused, as the fix means it to be.
+- [P2] A link named `.ly` to `take-3.txt` lost its preset when opened again: `reload` chose a
+  backend by the real path. Fixed: `on_disk_now` gives `OnDisk::opened`, the path that the file
+  was opened by. The stamp is still the real path's, and `{in}` and the approval are still the real
+  path. `approve_tool_a_link_named_as_a_score_is_shown_once_approved` failed with the real path
+  (no score drawn). The fake `lilypond` takes a `.txt` file too, for it.
+- [P2] An input with no path was written to `{outdir}`, where `output = "{outdir}/{stem}.svg"`
+  found it. Fixed: `ran` writes it to `{outdir}/in/`, and `{dir}` is that directory. `output`
+  can't name a file below `{outdir}`. `convert_output_is_never_the_input_written_for_the_command`
+  failed with the input in `{outdir}` (the zip's drawing shown blue). Task 1's
+  `output_is_read_from_the_private_directory_by_the_stem` read a held input as its own output,
+  the very bug: it now checks the stem `in.1` by a copy, and that nothing written is refused. It
+  failed with the fix reverted too.
+- [P2] A nested archive and a folder of one name give the same place: dismissed. ADR-0058 says
+  why: some 30 places in 10 files make held files, and the reader sees one name for both.
+- Gates: `cargo fmt --check`, clippy with `-D warnings`, and `cargo test -j 2 --
+  --test-threads=4`: 830 unit tests passed (one ignored), 13 of the docs, 522 integration tests.

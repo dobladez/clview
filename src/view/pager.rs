@@ -229,6 +229,7 @@ pub(super) fn run(
         bounds_for: None,
         ready: false,
         whole: None,
+        seen: None,
         stop: None,
         last_key: None,
         replaced: false,
@@ -2690,6 +2691,9 @@ struct Pager<'a> {
     /// The screen the last draw placed with every page ready, if it did: the level, and where its
     /// screen starts ([`Nav::first`]) and is scrolled to. A key leaves a file only from there.
     whole: Option<(u64, usize, u16)>,
+    /// The level whose every page on screen the last draw placed, none of them failed: where a
+    /// consent for its file alone may be given, since its card is on screen ([`Consent::once`]).
+    seen: Option<u64>,
     /// The stop at a file's end, where a page key has stopped: the level, and whether at its end
     /// (`true`) or its start. Any other key ends it ([`Pager::past`]).
     stop: Option<(u64, bool)>,
@@ -3031,6 +3035,8 @@ impl Pager<'_> {
         }
         let nav = &self.level.nav;
         self.whole = (ready && !nav.help).then(|| (self.level.id, nav.first(), nav.scroll));
+        let placed = on_screen.iter().flatten().next().is_some() && on_screen.iter().flatten().all(|v| self.sent.iter().any(|s| s.view == *v));
+        self.seen = (ready && placed && !nav.help && !nav.list).then_some(self.level.id);
         let labels_sent = self.draw_labels(&mut out, cell, size.cols, area_rows);
         cursor(&mut out, size.rows.saturating_sub(1), 0);
         out.extend_from_slice(b"\x1b[2K");
@@ -4141,9 +4147,11 @@ impl Pager<'_> {
     }
 
     /// How the file on screen stands on disk now against the stamp taken when it was read: the same,
-    /// changed or gone. `None` for what has no file of its own (a list, a pipe, an archive's file).
+    /// changed or gone; and the path to open it again by, as it was opened, so that a link named for
+    /// another format than its file's goes to the same backend. `None` for what has no file of its
+    /// own (a list, a pipe, an archive's file).
     fn on_disk_now(&self) -> Option<(Disk, PathBuf, Option<Stamp>)> {
-        let Ok(OnDisk { path, stamp, .. }) = &self.level.on_disk else { return None };
+        let Ok(OnDisk { path, stamp, opened, .. }) = &self.level.on_disk else { return None };
         if self.level.nav.list {
             return None;
         }
@@ -4153,7 +4161,7 @@ impl Pager<'_> {
             None => Disk::Gone,
             Some(_) => Disk::Changed,
         };
-        Some((disk, path.clone(), now))
+        Some((disk, opened.clone(), now))
     }
 
     /// How the list on screen stands on disk now: changed when a directory it was read from or the
@@ -4385,19 +4393,25 @@ impl Pager<'_> {
     /// document's pictures were refused for ([`Opener::refused`]), allowed, and kept for the
     /// autosave file, unless it is for its file alone ([`Consent::once`]); then the file opened
     /// again, or the list's tiles that ask made again. The status line says what was allowed, and
-    /// that it holds for this file, or for this run only where nothing is saved. A tile's consent
-    /// for its file alone is not allowed: the tile shows less than the file's card, which says why
-    /// it asks, so the status line says to open the file first.
+    /// that it holds for this file, or for this run only where nothing is saved. A consent for its
+    /// file alone is allowed only once the file's card is on screen ([`Pager::seen`]): never on a
+    /// tile, which shows less than the card, nor on a file whose card the last draw didn't place, as
+    /// after `L` and `A` typed at once. The status line says to read the card first.
     fn allow(&mut self, tile: Option<usize>, opener: &Opener<'_, '_>) {
         let own = match tile {
             Some(at) => self.level.items.get(at).and_then(asking),
             None if !self.level.nav.list => self.level.source.consent(),
             None => None,
         };
-        if let Some(consent) = own.as_ref().filter(|consent| tile.is_some() && consent.once && !(consent.given)()) {
+        let unseen = tile.is_some() || self.seen != Some(self.level.id);
+        if let Some(consent) = own.as_ref().filter(|consent| unseen && consent.once && !(consent.given)()) {
             let key = self.level.nav.keymap().first(Command::Open);
-            let opens = if key.is_empty() { "open the file".to_owned() } else { format!("press \"{key}\"") };
-            self.level.nav.message = Some(format!("read its card before you approve {}: {opens}", printable(&consent.subject)));
+            let opens = match tile {
+                Some(_) if key.is_empty() => ": open the file".to_owned(),
+                Some(_) => format!(": press \"{key}\""),
+                None => String::new(),
+            };
+            self.level.nav.message = Some(format!("read its card before you approve {}{opens}", printable(&consent.subject)));
             return;
         }
         // A refusal only as the status line said it when `A` came, so that `A` allows what the

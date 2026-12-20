@@ -6897,6 +6897,7 @@ printf '<!DOCTYPE html><html><body><p>%s</p><p><img src="weavon.svg" alt=""></p>
 /// A `PATH` for a [`Terminal`] that finds a fake `lilypond` first, in a directory of `test`'s own,
 /// then the system's programs alone. The fake takes the command of clv's preset alone, `lilypond
 /// --pdf -dno-point-and-click -o <out> <a file named .ly>`, and fails on any other, saying which.
+/// A file named `.txt` is taken too: a link named `.ly` leads to it, and `{in}` is the real path.
 /// It writes that file but for its `\version` line ([`ly_text`]) to `<out>.pdf`, as LilyPond adds
 /// `.pdf` to the path that it gets: a drawing, which clv shows by its first bytes.
 #[cfg(feature = "convert")]
@@ -6906,7 +6907,7 @@ pub(crate) fn fake_lilypond(test: &str) -> &'static str {
     std::fs::create_dir_all(&dir).unwrap();
     let sed = ["/usr/bin/sed", "/bin/sed"].into_iter().find(|sed| Path::new(sed).is_file()).unwrap();
     let preset = r#"[ "$#" = 5 ] && [ "$1" = --pdf ] && [ "$2" = -dno-point-and-click ] && [ "$3" = -o ]"#;
-    let named = r#"case "$5" in *.ly) ;; *) echo "fake lilypond: not a .ly file: $5" >&2; exit 2 ;; esac"#;
+    let named = r#"case "$5" in *.ly|*.txt) ;; *) echo "fake lilypond: not a .ly file: $5" >&2; exit 2 ;; esac"#;
     let script = format!(
         "#!/bin/sh\n{preset} || {{ echo \"fake lilypond: not the preset's command: $*\" >&2; exit 2; }}\n{named}\nexec {sed} '/^\\\\version/d' \"$5\" > \"$4.pdf\"\n"
     );
@@ -7447,7 +7448,9 @@ fn approve_tool_a_lilypond_file_is_approved_for_this_file_alone() {
     assert_eq!(corners(&view.text()).len(), 2, "nothing drawn");
     let before = view.text().len();
     view.press("\r");
-    view.wait_until("its card", |t| t.get(before..).is_some_and(|t| t.contains("page 1/1") && t.contains("\"lilypond\" for this file")));
+    view.wait_until("its card", |t| {
+        t.get(before..).is_some_and(|t| t.contains("page 1/1") && t.contains("\"lilypond\" for this file") && corners(t).last() == Some(&NOTICE))
+    });
     let before = view.text().len();
     view.press("A");
     view.wait_until("approved", |t| t.get(before..).is_some_and(|t| t.contains("LilyPond approved for this file")));
@@ -7456,7 +7459,9 @@ fn approve_tool_a_lilypond_file_is_approved_for_this_file_alone() {
     view.wait_until("the list again", |t| last_bar(t).contains("1/2 · 2 per row"));
     let before = view.text().len();
     view.press("l\r");
-    view.wait_until("its card", |t| t.get(before..).is_some_and(|t| t.contains("page 1/1") && t.contains("\"lilypond\" for this file")));
+    view.wait_until("its card", |t| {
+        t.get(before..).is_some_and(|t| t.contains("page 1/1") && t.contains("\"lilypond\" for this file") && corners(t).last() == Some(&NOTICE))
+    });
     view.press("q");
     assert!(view.finish().success());
     assert!(autosaved(&auto).is_none_or(|lines| !lines.iter().any(|line| line.contains("lilypond"))), "{:?}", autosaved(&auto));
@@ -7482,7 +7487,7 @@ fn approve_tool_a_tex_file_asks_for_tectonic_for_this_file_alone() {
     std::fs::write(&tex, "\\documentclass{article}\n\\begin{document}\nWords.\n\\end{document}\n").unwrap();
     let command = format!("exec '{BIN}' '{}' --config '{config}'", tex.display());
     let mut view = Session::start_command(terminal, &command, 100, 40);
-    view.wait_until("its card", |t| t.contains("page 1/1") && t.contains("\"tectonic\" for this file"));
+    view.wait_until("its card", |t| t.contains("page 1/1") && t.contains("\"tectonic\" for this file") && corners(t).last() == Some(&NOTICE));
     assert_eq!(corners(&view.text()), [NOTICE], "the card");
     let before = view.text().len();
     view.press("A");
@@ -7491,6 +7496,66 @@ fn approve_tool_a_tex_file_asks_for_tectonic_for_this_file_alone() {
     view.press("q");
     assert!(view.finish().success());
     assert!(autosaved(&auto).is_none_or(|lines| !lines.iter().any(|line| line.contains("tectonic"))), "{:?}", autosaved(&auto));
+}
+
+/// `A` approves a file alone only once its card is on screen. From a score's card, `L` and `A` typed
+/// at once go to the next score, whose tile is open, and approve nothing: the status line says to
+/// read its card, and the score isn't drawn. Once its card is placed, `A` approves it.
+#[cfg(all(feature = "convert", feature = "svg"))]
+#[test]
+fn approve_tool_a_typed_ahead_of_the_next_card_approves_nothing() {
+    if !pty_works() {
+        return;
+    }
+    let terminal = Terminal { path: Some(fake_lilypond("allow-once-ahead")), ..KITTY };
+    let red = crate::view::tmp("approve-tool-once-ahead", "a.ly");
+    let blue = red.with_file_name("b.ly");
+    std::fs::write(&red, ly_text("red")).unwrap();
+    std::fs::write(&blue, ly_text("blue")).unwrap();
+    let command = format!("exec '{BIN}' '{}' '{}' --pager", red.display(), blue.display());
+    let mut view = Session::start_command(terminal, &command, 100, 40);
+    view.wait_until("the list", |t| drawn(t, "1/2 · 2 per row") && transmitted(t) >= 2);
+    let before = view.text().len();
+    view.press("\r");
+    view.wait_until("its card", |t| t.get(before..).is_some_and(|t| t.contains("\"lilypond\" for this file") && corners(t).last() == Some(&NOTICE)));
+    let before = view.text().len();
+    view.press("LA");
+    view.wait_until("said", |t| t.get(before..).is_some_and(|t| t.contains("read its card before you approve \"lilypond\"")));
+    view.wait_until("the next card", |t| t.get(before..).is_some_and(|t| t.contains(" b.ly ") && corners(t).last() == Some(&NOTICE)));
+    std::thread::sleep(Duration::from_millis(500));
+    assert!(view.text().get(before..).is_some_and(|t| !corners(t).contains(&[0, 0, 255])), "the next score drawn unseen");
+    let before = view.text().len();
+    view.press("A");
+    view.wait_until("approved", |t| t.get(before..).is_some_and(|t| t.contains("LilyPond approved for this file")));
+    view.wait_until("drawn", |t| t.get(before..).is_some_and(|t| corners(t).last() == Some(&[0, 0, 255])));
+    view.press("q");
+    assert!(view.finish().success());
+}
+
+/// A link named `.ly` to a file of another name is a score, and stays one once approved: `A` opens
+/// it again by the path it was opened by, so LilyPond's preset shows it, and not the link's file by
+/// its own name, which no backend claims.
+#[cfg(all(feature = "convert", feature = "svg"))]
+#[test]
+fn approve_tool_a_link_named_as_a_score_is_shown_once_approved() {
+    if !pty_works() {
+        return;
+    }
+    let terminal = Terminal { path: Some(fake_lilypond("allow-once-link")), ..KITTY };
+    let take = crate::view::tmp("approve-tool-once-link", "take-3.txt");
+    std::fs::write(&take, ly_text("red")).unwrap();
+    let link = take.with_file_name("score.ly");
+    let _ = std::fs::remove_file(&link);
+    std::os::unix::fs::symlink(&take, &link).unwrap();
+    let command = format!("exec '{BIN}' '{}' --pager", link.display());
+    let mut view = Session::start_command(terminal, &command, 100, 40);
+    view.wait_until("its card", |t| t.contains("\"lilypond\" for this file") && corners(t).last() == Some(&NOTICE));
+    let before = view.text().len();
+    view.press("A");
+    view.wait_until("approved", |t| t.get(before..).is_some_and(|t| t.contains("LilyPond approved for this file")));
+    view.wait_until("drawn", |t| t.get(before..).is_some_and(|t| corners(t).last() == Some(&[255, 0, 0])));
+    view.press("q");
+    assert!(view.finish().success());
 }
 
 /// A score approved for its file alone, on its card, is still no document's picture: a picture has
@@ -7512,7 +7577,7 @@ fn approve_tool_a_lilypond_file_approved_for_itself_is_no_documents_picture() {
     view.wait_until("the list", |t| drawn(t, "1/2 · 2 per row") && transmitted(t) >= 2);
     let before = view.text().len();
     view.press("\r");
-    view.wait_until("its card", |t| t.get(before..).is_some_and(|t| t.contains("\"lilypond\" for this file")));
+    view.wait_until("its card", |t| t.get(before..).is_some_and(|t| t.contains("\"lilypond\" for this file") && corners(t).last() == Some(&NOTICE)));
     let before = view.text().len();
     view.press("A");
     view.wait_until("the score drawn", |t| t.get(before..).is_some_and(|t| corners(t).last() == Some(&[255, 0, 0])));
@@ -7544,7 +7609,7 @@ fn approve_tool_a_lilypond_file_in_a_zip_through_a_pipe_is_approved_on_its_card(
     view.wait_until("the list", |t| drawn(t, "1/2 · 2 per row") && transmitted(t) >= 2);
     let before = view.text().len();
     view.press("\r");
-    view.wait_until("its card", |t| t.get(before..).is_some_and(|t| t.contains("\"lilypond\" for this file")));
+    view.wait_until("its card", |t| t.get(before..).is_some_and(|t| t.contains("\"lilypond\" for this file") && corners(t).last() == Some(&NOTICE)));
     let before = view.text().len();
     view.press("A");
     view.wait_until("approved", |t| t.get(before..).is_some_and(|t| t.contains("LilyPond approved for this file")));
