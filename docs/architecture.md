@@ -424,9 +424,10 @@ reader to follow: `Source::links`, `None` by default, otherwise a `Links`, under
 A source may ask the reader to approve something before it shows the file: `Source::consent`, `None`
 by default, otherwise a `Consent`. It holds the name to show, the option and the value that keep
 the choice, and two closures: `allow`, which approves it in the backend, and `given`, which says
-whether it is approved now. The viewer names nothing that it approves: the `approve-tool` command
-calls `allow`, puts the option's value in the autosave file, and opens the file again
-([External tools](#external-tools-convertrs)).
+whether it is approved now. `once` says that it approves the file alone: the viewer then keeps
+nothing for the autosave file. The viewer names nothing that it approves: the `approve-tool`
+command calls `allow`, puts the option's value in the autosave file unless `once`, and opens the
+file again ([External tools](#external-tools-convertrs)).
 
 A source may name its pages too: `Source::label`, `None` by default, which a presentation's steps
 give (`slide 7, step 2 of 3`). The pager asks it of each page once, when it makes a level
@@ -1334,6 +1335,16 @@ a `/` and `{stem}` alone. `ran` fills it, and refuses a name that `{stem}` made 
   document whose block was refused. In a list, `asked_again` makes the list
   again, with the tiles that asked left out of the old ones, so that they open anew. Through a
   pipe, `view` refuses a source that has a consent, and names the option.
+- **A preset with a warning** (`Converter::warning`, from `WARNINGS` by program: LilyPond's)
+  is approved for one file at a time
+  ([ADR-0058](adr/0058-a-preset-that-a-file-can-turn-against-the-reader-is-approved-a-file-at-a-time.md)).
+  `converted` asks the input for its place (`Input::place`: its real path, or its path in its
+  holder; none for a pipe or a fenced block) before it gives the input away. `Converter::allowed`,
+  `ready` and `chosen` take the place, and `consent` gives a `Consent` whose `allow` adds the key
+  and the place to `ALLOWED_HERE`, with `once` set. `unapproved` says the warning; without a place,
+  its card asks for nothing (`asked` gives no consent) and names the option. A picture of such a
+  preset goes to `WARNED`, never to `REFUSED`: `not_run` says the option once, and `A` has nothing
+  to approve.
 - **What it says.** `tabled` gives `--help`'s table (`Tabled`): a row for each external tool, then
   for each preset whose program isn't found. A row holds the format, the program, whether the
   program is found, whether it is approved (`your config` for a table of the reader's), and the

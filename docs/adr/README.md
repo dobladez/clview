@@ -68,6 +68,7 @@ Use [`template.md`](template.md) as the starting point.
 | 0054 | [A config brought up to the template is written beside it, never over it](0054-a-config-brought-up-to-the-template-is-written-beside-it.md) | Accepted |
 | 0055 | [A document shown alone keeps its layout for its first render](0055-a-document-shown-alone-keeps-its-layout-for-its-first-render.md) | Accepted |
 | 0056 | [A picture's stand-in is packed by hand, not by a compressor](0056-a-pictures-stand-in-is-packed-by-hand.md) | Accepted |
+| 0058 | [A preset that a file can turn against the reader warns, and is approved a file at a time](0058-a-preset-that-a-file-can-turn-against-the-reader-is-approved-a-file-at-a-time.md) | Accepted |
 
 ## When to write one
 

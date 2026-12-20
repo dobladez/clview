@@ -40,3 +40,43 @@ changes from its plan, surprises, and what a later reader would want.
 - Gates: `cargo fmt --check`, clippy with `-D warnings` (one `iter().cloned().collect()` in a test
   became `to_vec()`), and `cargo test -j 2 -- --test-threads=4`: 817 unit tests passed (one
   ignored), 13 of the docs, 503 integration tests.
+
+## Task 2: the LilyPond preset, its warning and the approval of one file
+
+- The warning is the effect alone (`run any program`), by program in `WARNINGS`; the card puts
+  the format's name and the program around it. `presets` gives it, as it gives the approval.
+- `Input::place` is the file's real path, or its path in its holder, and none for a pipe or a
+  fenced block. `converted` asks it before `reopener` and `made` take the input. `chosen` takes it
+  for `ready`, and `claim` gives none: the presets of one format make one claim.
+- `Consent::once` is the one field that the viewer reads: `allow` keeps nothing for the autosave
+  file, and `Nav::allows` and `allow` say `for this file`. The field names no format.
+- A picture of a preset with a warning goes to `WARNED`, and `not_run` says the option. In print
+  mode, `view` printed the same line for `REFUSED` before, so only the pager tells the two apart.
+- The list is made again after `A`, and the new level drops what `A` said: `relist` says
+  `reloading…`, then what was left out. That holds for every preset in a list, so the test checks
+  `approved for this file` in a file gone into, and ADR-0058 says it. A change to `asked_again`,
+  to keep the tiles that still ask, was tried and undone: the other tile shows its card either
+  way, and the spec doesn't need it.
+- `\bookOutputName` and `\bookOutputSuffix`, measured with LilyPond 2.26.0 on 2026-12-19: a
+  book named `elsewhere` wrote `elsewhere.pdf` in `-o`'s directory, a suffix `part` wrote
+  `out-part.pdf`, and a name `../escaped` wrote `escaped.pdf` in the directory above. clv says
+  that `lilypond` wrote nothing to `{out}.pdf`. The manual says so.
+- Verify with Homebrew's LilyPond 2.26.0 through `clv --protocol kitty --approve-tools lilypond`:
+  a score of 1,600 notes printed 5 pages in 1.5 s, a score of two books printed one page, and a
+  zip of two scores printed both tiles. Without the option, the file was refused with the warning.
+- Seen failing, each by a revert copied aside and back (`cmp`):
+  - `consent` approving the program, not the file: `a_preset_with_a_warning_is_approved_for_one_file`
+    (`once` false), and `approve_tool_a_lilypond_file_is_approved_for_this_file_alone` (the second
+    score drawn blue after `A` on the first).
+  - `asked` noting a picture in `REFUSED`:
+    `approve_tool_a_lilypond_picture_is_said_with_the_option_and_a_approves_nothing` (the status
+    line offered `A`). `approve_tool_a_lilypond_file_warns_and_shows_with_the_option` still passed,
+    since print mode says the same line both ways.
+  - `WARNINGS` empty: `approve_tool_a_lilypond_file_warns_and_shows_with_the_option` (the line
+    without the warning).
+  - The pager keeping a consent of one file: the pager test, at the autosave file.
+- Files beyond the task's: none. `src/source.rs` holds `Input::place` and `Consent::once`, as the
+  Approach says.
+- Gates: `cargo fmt --check`, clippy with `-D warnings` (an `assert_eq!` of a bool became
+  `assert!`), and `cargo test -j 2 -- --test-threads=4`: 818 unit tests passed (one ignored), 13
+  of the docs, 506 integration tests.

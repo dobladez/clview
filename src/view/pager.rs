@@ -1454,7 +1454,8 @@ impl Nav {
     /// key is bound to it.
     fn allows(&self, consent: &Consent) -> Option<String> {
         let key = self.keymap().first(Command::Allow);
-        (!key.is_empty()).then(|| format!("Press \"{key}\" to allow {} to use {}", crate::NAME, printable(&consent.subject)))
+        let here = if consent.once { " for this file" } else { "" };
+        (!key.is_empty()).then(|| format!("Press \"{key}\" to allow {} to use {}{here}", crate::NAME, printable(&consent.subject)))
     }
 
     /// What the status line says, whole and for a moment, when what is shown has a place where its
@@ -4382,8 +4383,9 @@ impl Pager<'_> {
 
     /// `A`: what the file on screen asks the reader to allow, or the tile `tile`'s, or else what a
     /// document's pictures were refused for ([`Opener::refused`]), allowed, and kept for the
-    /// autosave file; then the file opened again, or the list's tiles that ask made again. The
-    /// status line says what was allowed, and that it holds for this run only where nothing is saved.
+    /// autosave file, unless it is for its file alone ([`Consent::once`]); then the file opened
+    /// again, or the list's tiles that ask made again. The status line says what was allowed, and
+    /// that it holds for this file, or for this run only where nothing is saved.
     fn allow(&mut self, tile: Option<usize>, opener: &Opener<'_, '_>) {
         let own = match tile {
             Some(at) => self.level.items.get(at).and_then(asking),
@@ -4407,12 +4409,13 @@ impl Pager<'_> {
         };
         (consent.allow)();
         let mut allowed = self.settings.allowed.borrow_mut();
-        if !allowed.iter().any(|(option, value)| *option == consent.option && *value == consent.value) {
+        if !consent.once && !allowed.iter().any(|(option, value)| *option == consent.option && *value == consent.value) {
             allowed.push((consent.option, consent.value.clone()));
         }
         drop(allowed);
         let name = printable(&consent.name);
         self.level.nav.message = Some(match self.settings.saves.get() {
+            _ if consent.once => format!("{name} approved for this file"),
             true => format!("{name} approved"),
             false => format!("{name} approved, not saved"),
         });

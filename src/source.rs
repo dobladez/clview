@@ -378,6 +378,9 @@ pub(crate) struct Consent {
     pub(crate) value: String,
     /// Allows it, for this run.
     pub(crate) allow: Arc<dyn Fn() + Send + Sync>,
+    /// Whether it allows it for its file alone: the viewer keeps nothing of it for the autosave
+    /// file, and says so.
+    pub(crate) once: bool,
     /// Whether it is allowed now.
     pub(crate) given: Arc<dyn Fn() -> bool + Send + Sync>,
     /// The file that asked, opened again once it is allowed, with the viewer's options and for the
@@ -1015,6 +1018,18 @@ const THROUGH_SYSTEM: &str = "it is read through /dev or /proc, not from a file 
 const SYSTEM: &[&str] = &["/dev", "/proc"];
 
 impl Input {
+    /// Where this file is, which tells it from the run's other files: its real path on disk
+    /// ([`Input::on_disk`]), or its path in the file that holds it. None for a pipe, a device or
+    /// a fenced block, which can't be opened again by it.
+    #[cfg_attr(not(feature = "convert"), expect(dead_code, reason = "only an external tool is approved for one file"))]
+    pub(crate) fn place(&self) -> Option<String> {
+        match &self.rest {
+            _ if self.fence.is_some() => None,
+            Rest::File(_) => self.on_disk().ok()?.to_str().map(str::to_owned),
+            Rest::Held { .. } => Some(self.path.clone()),
+        }
+    }
+
     /// The file's own path, for another app to open it by: real (absolute, every link followed), and
     /// a regular file's; or why it has none. Held in another (an archive), not a regular file (a
     /// pipe, a device), or given or resolved under `/dev` or `/proc` (`/dev/stdin`, even redirected

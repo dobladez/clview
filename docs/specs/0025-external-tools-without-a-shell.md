@@ -285,7 +285,7 @@ LilyPond's Scheme. A LaTeX document can make Tectonic write any file that the re
   `src/source/convert.rs`, `tests/it/convert.rs`, `docs/usage.md`, `docs/architecture.md`,
   `CHANGELOG.md`, `docs/adr/`. *Verify:* `cargo test -j 2 --bin clv convert`,
   `cargo test -j 2 --test it convert_output`.
-- [ ] **The LilyPond preset, its warning and the approval of one file** — the preset, its approval
+- [x] **The LilyPond preset, its warning and the approval of one file** — the preset, its approval
   and its fake; a preset's warning on its card and in its line; `A` for one file, kept nowhere;
   a picture and a pipe; `Consent`'s field and the pager's `allow`; `--help` and the template; the
   manual, its LilyPond example out; README's line; ADR-0058. The tests that change:

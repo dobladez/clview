@@ -284,7 +284,8 @@ writes it, and `--print-config` says on stderr that the file is not read.
   not at the width that you saw go. A list's zoom, as `tile-width`, after `+`, `-`, `,` or `.` in
   any list ([Several files](#several-files)). Auto-reload, when you turned it with `R`: `auto-reload
   = true` or `auto-reload = false`. The external tools that you approved with `A`: `approve-tools`,
-  with the names that the config approves too.
+  with the names that the config approves too. An approval of one file, such as LilyPond's, isn't
+  saved.
 - **What clv writes.** For each value, clv compares it with what the config gives without the
   autosave file and without the command line. When the two are the same, clv removes the option
   from the file. Otherwise clv writes it. An option that you did not change stays as it was. So
@@ -481,7 +482,7 @@ In a file's pages:
 | `T` | to the contents, in a file that has a place for them: a [book](#books). Backspace comes back |
 | `r`, `ctrl-l` | render the pages again; reload the file if it changed on disk ([The status line](#the-status-line)) |
 | `R` | auto-reload on or off: reload the file by itself when it changes on disk |
-| `A` | approve the external tool that the page asks for, and show the file; or the external tool of a block that stayed code ([External tools](#external-tools)) |
+| `A` | approve the external tool that the page asks for, and show the file; LilyPond for that score alone; or the external tool of a block that stayed code ([External tools](#external-tools)) |
 | `c` | copy the page you are on to the clipboard ([Copying a page](#copying-a-page)) |
 | `o` | open the file in the app the desktop opens it with ([Opening in another app](#opening-in-another-app)) |
 | `D` | Markdown, HTML, [books](#books), [Org documents](#org-documents) and Mermaid diagrams light on dark, or dark on light ([Documents](#documents), [Mermaid diagrams](#mermaid-diagrams)); on any other file it says that this format doesn't, and two that do ([The status line](#the-status-line)); with documents or Mermaid diagrams |
@@ -518,7 +519,7 @@ In a list:
 | `,`, `.` | one more tile to a row, or one fewer, down to one; a number, then `,` or `.`, sets that many, and `0.` goes back to `auto` |
 | `r`, `ctrl-l` | render the tiles again; make the list again if it changed on disk ([The status line](#the-status-line)) |
 | `R` | auto-reload on or off: make the list again by itself when it changes on disk |
-| `A` | approve the external tool that the tile asks for, and show each tile that asked ([External tools](#external-tools)) |
+| `A` | approve the external tool that the tile asks for, and show each tile that asked; LilyPond for that tile's score alone ([External tools](#external-tools)) |
 | `c` | copy the tile's picture to the clipboard: a file's first page (a folder has none) |
 | `o` | open the tile's file in the app the desktop opens it with, or its folder in the file manager ([Opening in another app](#opening-in-another-app)) |
 | `D` | Markdown, HTML and Mermaid diagrams light on dark, or dark on light; the rest of the list stays as it is |
@@ -1998,6 +1999,7 @@ not:
 | PlantUML | `puml`, `plantuml`, `pu` | `plantuml`, `puml` | `plantuml -tsvg -pipe`, with `PLANTUML_SECURITY_PROFILE = "ALLOWLIST"` in `env` | 30 s |
 | D2 | `d2` | `d2` | `d2 --bundle=false --target= {in} -` | 10 s |
 | Typst | `typ` | none | `typst compile --root {dir} --format pdf {in} {out}` | 20 s |
+| LilyPond | `ly` | none | `lilypond --pdf -dno-point-and-click -o {out} {in}`, with `output = "{out}.pdf"` | 120 s |
 
 Eight more run `pandoc`, which writes the file as HTML. Each has no fences, may take 30 s, and
 runs `pandoc --sandbox --standalone --from <format> --to html {in}`:
@@ -2029,8 +2031,9 @@ neither program installed and neither approved, the card names `weavon`
 ([ADR-0051](adr/0051-of-two-presets-for-a-file-the-readiest-runs.md)).
 
 clv runs one only once you approve it, because its program can read more than the file: PlantUML's
-`!include`, D2's imports and icons, and Typst's files under its root. You approve `pandoc` once
-for its eight formats, and `weavon` once for its eight (below). Until you approve it:
+`!include`, D2's imports and icons, and Typst's files under its root. `lilypond` can run any
+program, so you approve it for one score at a time (below). You approve `pandoc` once for its
+eight formats, and `weavon` once for its eight. Until you approve it:
 
 - A file shows a notice card in place of the file, whether you open it alone or from a list's
   tile. On a terminal, the card opens the pager though it is one page, so that `A` works on it;
@@ -2064,8 +2067,32 @@ again approves it. The [autosave file](#the-config-file) keeps the choice, as `a
 saved. `approve-tools = ["graphviz", "pandoc"]` in the config, or `--approve-tools graphviz,pandoc`,
 approves them too. clv takes either with any file, since any document's blocks may need a tool.
 
-**The name that approves a tool.** Graphviz, PlantUML, D2 and Typst are each approved by the
-format's name: `graphviz`, `plantuml`, `d2`, `typst`. The eight formats that pandoc reads are
+**A tool that a file can turn against you.** A LilyPond score can run any program, through
+LilyPond's Scheme: LilyPond has no safe mode. So LilyPond's preset warns, and `A` approves it for
+one file at a time:
+
+- The card says the warning after the line on what the file is: `A LilyPond file can make
+  "lilypond" run any program. Approve it only for a file that you trust.` Then it says `Press "A"
+  to allow clv to use the "lilypond" command for this file alone.`, and how to approve every score.
+- `A` lets clv use `lilypond` for that file alone, until clv quits. The status line says `LilyPond
+  approved for this file`. The autosave file keeps nothing, and the next run asks again.
+- A file is its real path on disk, or its path in an archive. `r` and auto-reload show it again
+  without a question, though it changed. `L` and `H` go to another score, which asks.
+- In a list, each score's tile asks on its own. `A` on one tile shows that score, and the others
+  keep their cards.
+- A score from a pipe, or from `/dev/stdin`, can't be opened again. Its card asks for nothing, and
+  says to give `--approve-tools lilypond`.
+- A score as a document's picture (`![](score.ly)`) stays out. The status line says once
+  `LilyPond not run: give --approve-tools lilypond, or set approve-tools in the config`. `A`
+  doesn't approve it, because you never saw the score.
+- `approve-tools = ["lilypond"]` in the config, or `--approve-tools lilypond`, approves `lilypond`
+  for every score, as for any preset.
+
+Why one file at a time is in
+[ADR-0058](adr/0058-a-preset-that-a-file-can-turn-against-the-reader-is-approved-a-file-at-a-time.md).
+
+**The name that approves a tool.** Graphviz, PlantUML, D2, Typst and LilyPond are each approved by
+the format's name: `graphviz`, `plantuml`, `d2`, `typst`, `lilypond`. The eight formats that pandoc reads are
 approved together, by the program's name: `approve-tools = ["pandoc"]`, `--approve-tools pandoc`,
 or `A` on the card of any of them. Weavon's eight presets are approved the same way, by `weavon`.
 An approval of one program is not an approval of the other. The card names the file's format and
@@ -2148,16 +2175,20 @@ A D2 drawing has these known differences:
   `d2` runs on a temporary file. An import, or an icon by a relative path, fails such a diagram.
 - The drawing stays on white, in the dark theme too.
 
-**LilyPond and LaTeX to PDF.** clv ships no preset for these, but a table of yours shows each.
-Each program names its PDF after its input, so each table names that PDF with `output`:
+A LilyPond score has these known differences:
+
+- `lilypond --pdf` writes every page of a score into one PDF, which clv shows.
+- clv shows a score's first book. LilyPond writes each other `\book` to a PDF of its own
+  (`{out}-1.pdf`), which clv doesn't read.
+- A score that names its own output, with `\bookOutputName` or `\bookOutputSuffix`, writes a PDF
+  that clv doesn't read. clv says that `lilypond` wrote nothing to `{out}.pdf`.
+- `-dno-point-and-click` leaves out the link that LilyPond puts on each note to its place in the
+  score's text, so `f` labels no note.
+
+**LaTeX to PDF.** clv ships no preset for it, but a table of yours shows it. Tectonic names its PDF
+after its input, so the table names that PDF with `output`:
 
 ```toml
-[tool.LilyPond]
-extensions = ["ly"]
-run = ["lilypond", "--pdf", "-o", "{out}", "{in}"]
-output = "{out}.pdf"
-time = 120
-
 [tool.LaTeX]
 extensions = ["tex", "latex"]
 run = ["tectonic", "--untrusted", "-o", "{outdir}", "{in}"]
@@ -2165,11 +2196,7 @@ output = "{outdir}/{stem}.pdf"
 time = 120
 ```
 
-- `lilypond --pdf` writes every page of a score into one PDF. With `--svg` or `--png`, it writes a
-  file for each page, and clv reads one output.
-- `--help` names `lilypond` and `tectonic`. When one is missing, the file's card says so.
-- LilyPond 2.24 has no safe mode, so a score can run any Scheme code. Open only the scores that
-  you trust.
+- `--help` names `tectonic`. When it is missing, the file's card says so.
 - The `[tool.LaTeX]` table takes the place of the two LaTeX presets. So clv shows a `.tex` file as
   Tectonic's PDF, not as HTML.
 - `--untrusted` keeps Tectonic from running a program for the document (`\write18`). It doesn't

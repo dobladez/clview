@@ -6894,6 +6894,35 @@ wanted=no
 printf '<!DOCTYPE html><html><body><p>%s</p><p><img src="weavon.svg" alt=""></p></body></html>\n' "$2"
 "#;
 
+/// A `PATH` for a [`Terminal`] that finds a fake `lilypond` first, in a directory of `test`'s own,
+/// then the system's programs alone. The fake takes the command of clv's preset alone, `lilypond
+/// --pdf -dno-point-and-click -o <out> <a file named .ly>`, and fails on any other, saying which.
+/// It writes that file but for its `\version` line ([`ly_text`]) to `<out>.pdf`, as LilyPond adds
+/// `.pdf` to the path that it gets: a drawing, which clv shows by its first bytes.
+#[cfg(feature = "convert")]
+pub(crate) fn fake_lilypond(test: &str) -> &'static str {
+    use std::os::unix::fs::PermissionsExt as _;
+    let dir = std::env::temp_dir().join(format!("clview-fake-lilypond-{test}-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let sed = ["/usr/bin/sed", "/bin/sed"].into_iter().find(|sed| Path::new(sed).is_file()).unwrap();
+    let preset = r#"[ "$#" = 5 ] && [ "$1" = --pdf ] && [ "$2" = -dno-point-and-click ] && [ "$3" = -o ]"#;
+    let named = r#"case "$5" in *.ly) ;; *) echo "fake lilypond: not a .ly file: $5" >&2; exit 2 ;; esac"#;
+    let script = format!(
+        "#!/bin/sh\n{preset} || {{ echo \"fake lilypond: not the preset's command: $*\" >&2; exit 2; }}\n{named}\nexec {sed} '/^\\\\version/d' \"$5\" > \"$4.pdf\"\n"
+    );
+    let program = dir.join("lilypond");
+    std::fs::write(&program, script).unwrap();
+    std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+    Box::leak(format!("{}:/bin:/usr/bin", dir.display()).into_boxed_str())
+}
+
+/// A LilyPond score for the fake `lilypond`, which draws [`filled`] with `fill`: a `\version` line,
+/// which the fake leaves out, before the drawing.
+#[cfg(feature = "convert")]
+pub(crate) fn ly_text(fill: &str) -> String {
+    format!("\\version \"2.24.0\"\n{}", filled(fill))
+}
+
 /// The fake `d2`'s script ([`fake_dot`]). It takes the command of clv's preset alone, `d2
 /// --bundle=false --target= <a file named .d2> -`, and fails on any other, saying which. It writes
 /// that file but for its comments, the lines that start with `#` ([`d2_text`]).
@@ -7361,6 +7390,73 @@ fn approve_tool_on_a_tile_shows_each_tile_that_asked() {
     // Nothing asks now.
     view.press("A");
     view.wait_until("nothing", |t| t.contains("nothing here asks to be approved"));
+    view.press("q");
+    assert!(view.finish().success());
+}
+
+/// LilyPond's preset carries a warning, and `A` approves it for one file alone. In a list of two
+/// scores, both tiles ask; `A` on the first shows that score, and the second keeps its card. Gone
+/// into, the second's status line offers it for this file, and `A` shows it and says so. The
+/// autosave file keeps no `lilypond`, and the next run asks again.
+#[cfg(all(feature = "convert", feature = "svg"))]
+#[test]
+fn approve_tool_a_lilypond_file_is_approved_for_this_file_alone() {
+    if !pty_works() {
+        return;
+    }
+    let terminal = Terminal { path: Some(fake_lilypond("allow-once")), ..KITTY };
+    let (config, auto) = autosave_config("approve-tool-once", "", "");
+    let red = crate::view::tmp("approve-tool-once", "a.ly");
+    let blue = red.with_file_name("b.ly");
+    std::fs::write(&red, ly_text("red")).unwrap();
+    std::fs::write(&blue, ly_text("blue")).unwrap();
+    let command = format!("exec '{BIN}' '{}' '{}' --pager --config '{config}'", red.display(), blue.display());
+    let mut view = Session::start_command(terminal, &command, 100, 40);
+    view.wait_until("the list", |t| drawn(t, "1/2 · 2 per row") && transmitted(t) >= 2);
+    assert_eq!(corners(&view.text()), [NOTICE, NOTICE], "two tiles that ask");
+    // The list is made again: the first score drawn, and the second's card again.
+    view.press("A");
+    view.wait_until("the first drawn", |t| corners(t).contains(&[255, 0, 0]));
+    std::thread::sleep(Duration::from_millis(500));
+    let after: Vec<[u8; 3]> = corners(&view.text()).split_off(2);
+    assert!(after.contains(&NOTICE) && !after.contains(&[0, 0, 255]), "the first score alone: {after:?}");
+    let before = view.text().len();
+    view.press("l\r");
+    view.wait_until("its card", |t| t.get(before..).is_some_and(|t| t.contains("page 1/1") && t.contains("\"lilypond\" for this file")));
+    let before = view.text().len();
+    view.press("A");
+    view.wait_until("approved", |t| t.get(before..).is_some_and(|t| t.contains("LilyPond approved for this file")));
+    view.wait_until("the second drawn", |t| t.get(before..).is_some_and(|t| corners(t).last() == Some(&[0, 0, 255])));
+    view.press("q");
+    assert!(view.finish().success());
+    assert!(autosaved(&auto).is_none_or(|lines| !lines.iter().any(|line| line.contains("lilypond"))), "{:?}", autosaved(&auto));
+    let mut view = Session::start_command(terminal, &command, 100, 40);
+    view.wait_until("the list again", |t| drawn(t, "1/2 · 2 per row") && transmitted(t) >= 2);
+    assert_eq!(corners(&view.text()), [NOTICE, NOTICE], "the next run asks again");
+    view.press("q");
+    assert!(view.finish().success());
+}
+
+/// A score as a Markdown document's picture is not drawn, and the status line says once the option
+/// that runs it. `A` approves nothing: the reader never saw the score.
+#[cfg(all(feature = "convert", feature = "svg", feature = "word"))]
+#[test]
+fn approve_tool_a_lilypond_picture_is_said_with_the_option_and_a_approves_nothing() {
+    if !pty_works() {
+        return;
+    }
+    let terminal = Terminal { path: Some(fake_lilypond("allow-once-picture")), ..KITTY };
+    let score = crate::view::tmp("approve-tool-once-picture", "s.ly");
+    std::fs::write(&score, ly_text("red")).unwrap();
+    let document = score.with_file_name("a.md");
+    std::fs::write(&document, "# A score\n\n![](s.ly)\n").unwrap();
+    let command = format!("exec '{BIN}' '{}' --pager", document.display());
+    let mut view = Session::start_command(terminal, &command, 120, 40);
+    // At 120 columns, the line cuts its middle.
+    view.wait_until("said", |t| t.contains("LilyPond not run: give --approve-tools l") && t.contains("set approve-tools in the config"));
+    let before = view.text().len();
+    view.press("A");
+    view.wait_until("nothing", |t| t.get(before..).is_some_and(|t| t.contains("nothing here asks to be approved")));
     view.press("q");
     assert!(view.finish().success());
 }

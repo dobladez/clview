@@ -911,6 +911,9 @@ pub(super) struct Converter {
     /// The name a preset is allowed by ([`ALLOW`]), in lowercase: its own, or its program's where
     /// presets share a program ([`presets`]). A reader's own table has its own, and never asks.
     approval: String,
+    /// What a file can make its program do, for a preset whose files can turn it against the
+    /// reader ([`WARNINGS`]): its card says it, and `A` allows it for that file alone.
+    warning: Option<&'static str>,
 }
 
 impl Converter {
@@ -945,9 +948,9 @@ impl Converter {
         format!("{} by {}", self.name.to_lowercase(), self.program)
     }
 
-    /// How ready a preset is to show a file ([`Ready`], [`chosen`]).
-    fn ready(&self) -> Ready {
-        (on_path_or_there(self.program), self.allowed())
+    /// How ready a preset is to show the file at `place` ([`Ready`], [`chosen`]).
+    fn ready(&self, place: Option<&str>) -> Ready {
+        (on_path_or_there(self.program), self.allowed(place))
     }
 
     /// The name [`ALLOW`] allows it by, in lowercase: its own, `graphviz`, or its program's where
@@ -962,22 +965,37 @@ impl Converter {
         if self.approval == self.name.to_lowercase() { self.name } else { self.short() }
     }
 
-    /// Whether it may run: the reader's own always, a preset once allowed.
-    fn allowed(&self) -> bool {
-        !self.preset || allowed(&self.key())
+    /// Whether it may run for the file at `place` ([`Input::place`]): the reader's own always, a
+    /// preset once allowed, and one with a warning once allowed for that file too.
+    fn allowed(&self, place: Option<&str>) -> bool {
+        let here = || self.warning.is_some() && place.is_some_and(|place| allowed_here(&self.key(), place));
+        !self.preset || allowed(&self.key()) || here()
     }
 
-    /// What the reader allows to run it ([`Consent`]), for a file that `again` opens again.
-    fn consent(&self, again: Option<Reopener>) -> Consent {
+    /// What the reader allows to run it ([`Consent`]), for a file that `again` opens again. One with
+    /// a warning is allowed for the file at `place` alone, where it has one.
+    fn consent(&self, again: Option<Reopener>, place: Option<&str>) -> Consent {
         let key = self.key();
-        let (allowing, given) = (key.clone(), key.clone());
+        let here = place.filter(|_| self.warning.is_some()).map(str::to_owned);
+        let allowing: Arc<dyn Fn() + Send + Sync> = {
+            let (key, here) = (key.clone(), here.clone());
+            match here {
+                Some(place) => Arc::new(move || allow_here(&key, &place)),
+                None => Arc::new(move || allow(&key)),
+            }
+        };
+        let given: Arc<dyn Fn() -> bool + Send + Sync> = {
+            let (key, here) = (key.clone(), here.clone());
+            Arc::new(move || allowed(&key) || here.as_deref().is_some_and(|place| allowed_here(&key, place)))
+        };
         Consent {
             name: self.approved().to_owned(),
             subject: self.quoted(),
             option: ALLOW,
             value: key,
-            allow: Arc::new(move || allow(&allowing)),
-            given: Arc::new(move || allowed(&given)),
+            allow: allowing,
+            once: here.is_some(),
+            given,
             again,
         }
     }
@@ -992,38 +1010,72 @@ impl Converter {
         format!("\"{}\"", self.short())
     }
 
+    /// The article before its name: "a" Graphviz file, "an" OPML file.
+    fn article(&self) -> &'static str {
+        if self.name.starts_with(['A', 'E', 'I', 'O', 'U', 'a', 'e', 'i', 'o', 'u']) { "an" } else { "a" }
+    }
+
     /// What it shows, as a card says it: "a Graphviz file", and the program that shows it.
     fn a_file(&self) -> Vec<Run> {
-        let article = if self.name.starts_with(['A', 'E', 'I', 'O', 'U', 'a', 'e', 'i', 'o', 'u']) { "an" } else { "a" };
         vec![
-            words(format!("This is {article} {} file. {} can show it by running the ", self.name, crate::NAME)),
+            words(format!("This is {} {} file. {} can show it by running the ", self.article(), self.name, crate::NAME)),
             code(self.quoted()),
             words(" command, an external program."),
         ]
     }
 
-    /// The card that asks for it ([`Notice`]). A program's name is quoted, and code on the card.
-    fn unapproved(&self) -> Notice {
+    /// The card that asks for it ([`Notice`]). A program's name is quoted, and code on the card. One
+    /// with a warning says it, and is allowed for the file alone; where `A` can't open the file
+    /// again (`asks` false: a pipe), it asks for nothing and names the option.
+    fn unapproved(&self, asks: bool) -> Notice {
         let program = self.short();
+        let (option, key) = (ALLOW.trim_start_matches('-'), self.key());
+        // The key bound by default: a backend can't see the keymap.
+        let press = |end: &str| vec![words(format!("Press \"A\" to allow {} to use the ", crate::NAME)), code(self.quoted()), words(end.to_owned())];
+        let a = self.article();
+        let paragraphs = match self.warning {
+            None => vec![
+                self.a_file(),
+                press(" command to show it."),
+                vec![words(format!("{} remembers it as ", crate::NAME)), code(format!("{option} = [\"{key}\"]")), words(".")],
+            ],
+            Some(effect) => {
+                let warns = vec![
+                    words(format!("{} {} file can make ", capitalized(a), self.name)),
+                    code(self.quoted()),
+                    words(format!(" {effect}. Approve it only for a file that you trust.")),
+                ];
+                let every = match asks {
+                    true => vec![
+                        words(format!("To allow it for every {} file, set ", self.name)),
+                        code(format!("{option} = [\"{key}\"]")),
+                        words(" in your config."),
+                    ],
+                    false => vec![words("To run it, give "), code(format!("{ALLOW} {key}")), words(".")],
+                };
+                let mut paragraphs = vec![self.a_file(), warns];
+                if asks {
+                    paragraphs.push(press(" command for this file alone."));
+                }
+                paragraphs.push(every);
+                paragraphs
+            }
+        };
+        let line = match self.warning {
+            None => format!("{} is not approved yet. It shows {} files: give {ALLOW} {key}, or press A in the pager.", self.quoted(), self.name),
+            Some(effect) => format!(
+                "{} is not approved yet. {} {} file can make {} {effect}: give {ALLOW} {key} to run it.",
+                self.quoted(),
+                capitalized(a),
+                self.name,
+                self.quoted()
+            ),
+        };
         Notice {
             title: vec![code(self.quoted()), words(" is not approved yet")],
-            paragraphs: vec![
-                self.a_file(),
-                // The key bound by default: a backend can't see the keymap.
-                vec![words(format!("Press \"A\" to allow {} to use the ", crate::NAME)), code(self.quoted()), words(" command to show it.")],
-                vec![
-                    words(format!("{} remembers it as ", crate::NAME)),
-                    code(format!("{} = [\"{}\"]", ALLOW.trim_start_matches('-'), self.key())),
-                    words("."),
-                ],
-            ],
+            paragraphs,
             tile: vec![code(program), words(" not approved")],
-            line: format!(
-                "{} is not approved yet. It shows {} files: give {ALLOW} {}, or press A in the pager.",
-                self.quoted(),
-                self.name,
-                self.key()
-            ),
+            line,
         }
     }
 
@@ -1061,6 +1113,12 @@ impl Converter {
     }
 }
 
+/// `word` with its first letter in upper case: "An", of "an".
+fn capitalized(word: &str) -> String {
+    let mut letters = word.chars();
+    letters.next().map(|first| first.to_uppercase().chain(letters).collect()).unwrap_or_default()
+}
+
 /// A card shown in place of a file: what its band says, its paragraphs, what a list's tile says,
 /// each in runs of words and code ([`card::Run`]), and the one line that says it where no card is
 /// drawn.
@@ -1083,6 +1141,15 @@ static REFUSED: Mutex<Vec<String>> = Mutex::new(Vec::new());
 /// by their own names in lowercase ([`Converter::id`]).
 static MISSING: Mutex<Vec<String>> = Mutex::new(Vec::new());
 
+/// The presets with a warning refused where no page could ask (a document's pictures), by their own
+/// names ([`Converter::id`]): `A` never allows them for a file that the reader didn't see, so the
+/// reader is told the option ([`Backend::not_run`]).
+static WARNED: Mutex<Vec<String>> = Mutex::new(Vec::new());
+
+/// The presets with a warning that the reader allowed for one file each ([`Converter::warning`]):
+/// the name that allows each, and the file's place ([`Input::place`]).
+static ALLOWED_HERE: Mutex<Vec<(String, String)>> = Mutex::new(Vec::new());
+
 /// `key` added to `list`, once.
 fn noted(list: &Mutex<Vec<String>>, key: String) {
     let mut list = list.lock().unwrap_or_else(PoisonError::into_inner);
@@ -1099,6 +1166,19 @@ fn allow(key: &str) {
     let mut allowed = ALLOWED.lock().unwrap_or_else(PoisonError::into_inner);
     if !allowed.iter().any(|name| name == key) {
         allowed.push(key.to_owned());
+    }
+}
+
+/// Whether `key` is allowed for the file at `place` alone.
+fn allowed_here(key: &str, place: &str) -> bool {
+    ALLOWED_HERE.lock().unwrap_or_else(PoisonError::into_inner).iter().any(|(name, at)| name == key && at == place)
+}
+
+/// `key` allowed for the file at `place` alone, for the rest of the run.
+fn allow_here(key: &str, place: &str) {
+    let mut allowed = ALLOWED_HERE.lock().unwrap_or_else(PoisonError::into_inner);
+    if !allowed.iter().any(|(name, at)| name == key && at == place) {
+        allowed.push((key.to_owned(), place.to_owned()));
     }
 }
 
@@ -1159,7 +1239,8 @@ impl Backend for Converters {
     /// claims by the name alone, whatever `starts-with` it has, so a backend that knows the file by
     /// its first bytes wins: a Word 97-2003 template named `.dot` is Word's, not Graphviz's.
     fn claim(&self, path: &str, head: &[u8]) -> Option<Claim> {
-        let (_, converter, extension) = chosen(converters(), |converter| converter.converts(path, head))?;
+        // The presets of a format make one claim, so the file's own approval doesn't matter here.
+        let (_, converter, extension) = chosen(converters(), None, |converter| converter.converts(path, head))?;
         Some(match converter.preset {
             true => Claim::by(Basis::Name, converter.name, "").named(extension),
             false => Claim::by(Basis::Config, converter.name, "a table of your config").named(extension),
@@ -1242,20 +1323,31 @@ impl Backend for Converters {
 
     fn refused(&self) -> Vec<Consent> {
         let refused = REFUSED.lock().unwrap_or_else(PoisonError::into_inner).clone();
-        let wanted = |converter: &&Converter| refused.contains(&converter.id()) && !converter.allowed();
+        let wanted = |converter: &&Converter| refused.contains(&converter.id()) && !converter.allowed(None);
         // One for each name to allow: the presets of one program ask for it once.
         let mut asked: Vec<Consent> = Vec::new();
         for converter in converters().iter().filter(wanted) {
             if !asked.iter().any(|consent| consent.value == converter.approval) {
-                asked.push(converter.consent(None));
+                asked.push(converter.consent(None, None));
             }
         }
         asked
     }
 
+    /// Then the presets with a warning that a document's pictures were refused for, once for each
+    /// name that allows them, with the option: `A` allows none of them.
     fn not_run(&self) -> Vec<String> {
         let missing = MISSING.lock().unwrap_or_else(PoisonError::into_inner).clone();
-        converters().iter().filter(|converter| missing.contains(&converter.id())).map(Converter::not_run).collect()
+        let mut said: Vec<String> = converters().iter().filter(|converter| missing.contains(&converter.id())).map(Converter::not_run).collect();
+        let warned = WARNED.lock().unwrap_or_else(PoisonError::into_inner).clone();
+        let option = ALLOW.trim_start_matches('-');
+        for converter in converters().iter().filter(|converter| warned.contains(&converter.id()) && !converter.allowed(None)) {
+            let line = format!("{} not run: give {ALLOW} {}, or set {option} in the config", converter.approved(), converter.key());
+            if !said.contains(&line) {
+                said.push(line);
+            }
+        }
+        said
     }
 }
 
@@ -1283,8 +1375,12 @@ type Ready = (bool, bool);
 /// the readiest of them ([`readiest`]): two presets may show one format through two programs, as
 /// Weavon and pandoc do, and the reader may have one of the programs alone
 /// ([ADR-0051](../../docs/adr/0051-of-two-presets-for-a-file-the-readiest-runs.md)). A program is
-/// looked for on disk only then.
-fn chosen(all: &[Converter], matched: impl Fn(&Converter) -> Option<&'static str>) -> Option<(usize, &Converter, &'static str)> {
+/// looked for on disk only then. A preset allowed for the file at `place` alone is as allowed.
+fn chosen<'a>(
+    all: &'a [Converter],
+    place: Option<&str>,
+    matched: impl Fn(&Converter) -> Option<&'static str>,
+) -> Option<(usize, &'a Converter, &'static str)> {
     let matches: Vec<(usize, &Converter, &'static str)> =
         all.iter().enumerate().filter_map(|(at, converter)| Some((at, converter, matched(converter)?))).collect();
     let longest = matches.iter().map(|(_, _, extension)| extension.len()).max()?;
@@ -1295,7 +1391,7 @@ fn chosen(all: &[Converter], matched: impl Fn(&Converter) -> Option<&'static str
         return Some(first);
     }
     presets.insert(0, first);
-    let at = readiest(presets.iter().map(|(_, converter, _)| converter.ready()))?;
+    let at = readiest(presets.iter().map(|(_, converter, _)| converter.ready(place)))?;
     presets.get(at).copied()
 }
 
@@ -1322,9 +1418,10 @@ fn converted(input: Input, options: &Parsed<'_>, how: Open) -> Result<Opened, St
         let (at, converter) = all.iter().enumerate().find(|(_, converter)| lists(converter, language))?;
         Some((at, converter, converter.named(&input.path).or_else(|| converter.format.extensions.first().copied())?))
     };
+    let place = input.place();
     let (at, converter, extension) = match input.fence() {
         Some(language) => by_fence(language),
-        None => chosen(all, |converter| converter.converts(&input.path, &input.head)),
+        None => chosen(all, place.as_deref(), |converter| converter.converts(&input.path, &input.head)),
     }
     .ok_or_else(|| format!("{}: no external tool shows it", input.path))?;
     let path = input.path.clone();
@@ -1333,8 +1430,8 @@ fn converted(input: Input, options: &Parsed<'_>, how: Open) -> Result<Opened, St
     if !converter.installed(&dir) {
         return missing(&path, converter, options, how);
     }
-    if !converter.allowed() {
-        return asked(&path, converter, reopener(input), options, how);
+    if !converter.allowed(place.as_deref()) {
+        return asked(&path, converter, place.as_deref(), reopener(input), options, how);
     }
     // What a document made of it reads its pictures from: what is beside the file, never what is
     // beside what the command wrote.
@@ -1354,16 +1451,29 @@ fn reopener(input: Input) -> Option<Reopener> {
     }))
 }
 
-/// A file of `converter`'s, a preset not yet allowed: a card that asks for it, shown as a file or a
-/// tile is ([`carded`]). A document's picture can't ask: it is refused, and the reader is told
-/// through [`Backend::refused`].
-fn asked(path: &str, converter: &Converter, reopen: Option<Reopener>, options: &Parsed<'_>, how: Open) -> Result<Opened, String> {
-    let notice = converter.unapproved();
+/// A file of `converter`'s, at `place`, a preset not yet allowed: a card that asks for it, shown as
+/// a file or a tile is ([`carded`]). A document's picture can't ask: it is refused, and the reader
+/// is told through [`Backend::refused`], or for a preset with a warning through
+/// [`Backend::not_run`]. A preset with a warning is allowed for a file alone, so a file with no
+/// place (a pipe) asks for nothing.
+fn asked(
+    path: &str,
+    converter: &Converter,
+    place: Option<&str>,
+    reopen: Option<Reopener>,
+    options: &Parsed<'_>,
+    how: Open,
+) -> Result<Opened, String> {
+    let asks = place.is_some() || converter.warning.is_none();
+    let notice = converter.unapproved(asks);
     if matches!(how, Open::Whole) {
-        noted(&REFUSED, converter.id());
+        match converter.warning {
+            Some(_) => noted(&WARNED, converter.id()),
+            None => noted(&REFUSED, converter.id()),
+        }
         return Err(format!("{path}: {}", notice.line));
     }
-    carded(path, notice, Some(converter.consent(reopen)), options, how)
+    carded(path, notice, asks.then(|| converter.consent(reopen, place)), options, how)
 }
 
 /// A file of `converter`'s, whose program isn't there: a card that says so, shown as a file or a
@@ -1658,7 +1768,19 @@ fn converter(name: &str, keys: &Table) -> Result<Converter, (Option<usize>, Stri
     }
     let format =
         Format { name: leaked(name), extensions: leaked_all(extensions), fences: leaked_all(fences), settings: &[], names: leaked_all(names) };
-    Ok(Converter { name: format.name, format, starts_with, run, program, time, env, output, preset: false, approval: name.to_lowercase() })
+    Ok(Converter {
+        name: format.name,
+        format,
+        starts_with,
+        run,
+        program,
+        time,
+        env,
+        output,
+        preset: false,
+        approval: name.to_lowercase(),
+        warning: None,
+    })
 }
 
 /// `value` as a list of extensions or fences (each `what`): an array of words, in lowercase here;
@@ -1855,6 +1977,17 @@ fn presets_written() -> Vec<(&'static str, Table)> {
                 item(TIME, seconds(20)),
             ]),
         ),
+        (
+            "LilyPond",
+            Table(vec![
+                item(EXTENSIONS, texts(&["ly"])),
+                // Without point and click, no note carries a link to its place in the score's text,
+                // which `f` would label and no viewer follows.
+                item(RUN, texts(&["lilypond", "--pdf", "-dno-point-and-click", "-o", "{out}", "{in}"])),
+                item(OUTPUT, Data::Text("{out}.pdf".into())),
+                item(TIME, seconds(120)),
+            ]),
+        ),
     ];
     presets.extend(read_by(&["pandoc"]));
     presets
@@ -1908,9 +2041,17 @@ fn presets() -> Vec<Converter> {
         if programs.iter().filter(|program| **program == preset.program).count() > 1 {
             preset.approval = preset.program.to_lowercase();
         }
+        preset.warning = WARNINGS.iter().find(|(program, _)| *program == preset.program).map(|(_, effect)| *effect);
     }
     presets
 }
+
+/// What a file can make a preset's program do, by the program, for those whose files can turn
+/// them against the reader: LilyPond runs a score's Scheme, which may run any program
+/// ([Spec-0025](../../docs/specs/0025-external-tools-without-a-shell.md)). Their cards say it, and
+/// `A` allows them for one file alone
+/// ([ADR-0058](../../docs/adr/0058-a-preset-that-a-file-can-turn-against-the-reader-is-approved-a-file-at-a-time.md)).
+const WARNINGS: [(&str, &str); 1] = [("lilypond", "run any program")];
 
 /// `text`, kept for the rest of the run: the converters are read once, and a format's names are
 /// `'static`.
@@ -2480,7 +2621,7 @@ mod tests {
         assert_eq!(man.converts("/m/.1", b"x"), None, "a dot at the start is no extension's");
         assert_eq!(made("pages", &["gz", "1.gz"]).converts("ls.1.gz", b"x"), Some("1.gz"), "its own longest");
         let all = [made("gzip", &["gz"]), made("man", &["1.gz"]), made("again", &["2.gz", "1.gz"])];
-        let picked = |path: &str| chosen(&all, |converter| converter.converts(path, b"x")).map(|(at, _, by)| (at, by));
+        let picked = |path: &str| chosen(&all, None, |converter| converter.converts(path, b"x")).map(|(at, _, by)| (at, by));
         assert_eq!(picked("ls.1.gz"), Some((1, "1.gz")), "longer, though later");
         assert_eq!(picked("ls.2.gz"), Some((2, "2.gz")));
         assert_eq!(picked("ls.gz"), Some((0, "gz")));
@@ -2618,7 +2759,7 @@ mod tests {
         let presets = presets();
         let Some(graphviz) = presets.first() else { panic!("Graphviz") };
         let svg = |notice: &Notice| String::from_utf8(card::page(&notice.title, &notice.paragraphs)).unwrap();
-        let asks = svg(&graphviz.unapproved());
+        let asks = svg(&graphviz.unapproved(true));
         for said in [
             "&quot;dot&quot;</tspan> is not approved yet",
             "running the <tspan",
@@ -2627,11 +2768,56 @@ mod tests {
         ] {
             assert!(asks.contains(said), "{said}: {asks}");
         }
-        assert!(graphviz.unapproved().line.starts_with("\"dot\" is not approved yet. It shows Graphviz files"));
+        assert!(graphviz.unapproved(true).line.starts_with("\"dot\" is not approved yet. It shows Graphviz files"));
         let missing = svg(&graphviz.uninstalled());
         assert!(missing.contains("Install it, then press &quot;r&quot; to open the file again."), "{missing}");
         assert_eq!(graphviz.not_run(), "Graphviz not run: \"dot\" is not installed");
-        assert_eq!(graphviz.consent(None).subject, "\"dot\"");
+        assert_eq!(graphviz.consent(None, None).subject, "\"dot\"");
+    }
+
+    /// A preset with a warning is approved for one file at a time: its consent allows that file's
+    /// place alone, and says so to the viewer, which keeps none of it. Its card says the warning.
+    /// A file with no place, from a pipe, gets a card that asks for nothing and names the option.
+    #[test]
+    fn a_preset_with_a_warning_is_approved_for_one_file() {
+        let presets = presets();
+        let Some(lilypond) = presets.iter().find(|preset| preset.name == "LilyPond") else { panic!("LilyPond") };
+        let (score, other) = ("/scores/approved-for-one-file.ly", "/scores/another.ly");
+        assert!(!lilypond.allowed(Some(score)) && !lilypond.allowed(None));
+        let consent = lilypond.consent(None, Some(score));
+        assert!(consent.once && !(consent.given)());
+        assert_eq!((consent.name.as_str(), consent.value.as_str(), consent.option), ("LilyPond", "lilypond", "--approve-tools"));
+        (consent.allow)();
+        assert!((consent.given)() && lilypond.allowed(Some(score)));
+        assert!(!lilypond.allowed(Some(other)) && !lilypond.allowed(None), "that file alone");
+        assert!(!allowed("lilypond"), "not the program");
+        assert!(lilypond.ready(Some(score)).1, "ready for that file");
+        // Without a place, its consent is the program's, as any preset's; and a preset without a
+        // warning is never approved for one file.
+        assert!(!lilypond.consent(None, None).once);
+        let Some(graphviz) = presets.first() else { panic!("Graphviz") };
+        assert!(!graphviz.consent(None, Some("/g.dot")).once);
+        let svg = |notice: &Notice| String::from_utf8(card::page(&notice.title, &notice.paragraphs)).unwrap();
+        let asks = svg(&lilypond.unapproved(true));
+        // Its lines, as the card wraps them.
+        for said in [
+            "A LilyPond file can make",
+            "run any program. Approve it",
+            "only for a file that you trust.",
+            "command for this",
+            "file alone.",
+            "every LilyPond file",
+            "[&quot;lilypond&quot;]</tspan> in your config.",
+        ] {
+            assert!(asks.contains(said), "{said}: {asks}");
+        }
+        assert!(!asks.contains("remembers"), "{asks}");
+        let piped = svg(&lilypond.unapproved(false));
+        assert!(piped.contains("To run it, give") && piped.contains("--approve-tools lilypond") && !piped.contains("Press"), "{piped}");
+        assert_eq!(
+            lilypond.unapproved(false).line,
+            "\"lilypond\" is not approved yet. A LilyPond file can make \"lilypond\" run any program: give --approve-tools lilypond to run it."
+        );
     }
 
     /// The presets that run pandoc are allowed together, by the program's name. A card names its
@@ -2653,26 +2839,26 @@ mod tests {
         let of = |program: &str| presets.iter().find(|preset| preset.name == "LaTeX" && preset.program == program);
         let (Some(latex), Some(weavon)) = (of("pandoc"), of("weavon")) else { panic!("LaTeX") };
         assert_eq!(
-            weavon.unapproved().line,
+            weavon.unapproved(true).line,
             "\"weavon\" is not approved yet. It shows LaTeX files: give --approve-tools weavon, or press A in the pager."
         );
         assert_eq!(weavon.not_run(), "LaTeX not run: \"weavon\" is not installed");
-        let asks = latex.unapproved();
+        let asks = latex.unapproved(true);
         assert_eq!(asks.line, "\"pandoc\" is not approved yet. It shows LaTeX files: give --approve-tools pandoc, or press A in the pager.");
         let svg = String::from_utf8(card::page(&asks.title, &asks.paragraphs)).unwrap();
         for said in ["This is a LaTeX file.", "approve-tools = [&quot;pandoc&quot;]", "&quot;pandoc&quot;</tspan> is not approved yet"] {
             assert!(svg.contains(said), "{said}: {svg}");
         }
-        let consent = latex.consent(None);
+        let consent = latex.consent(None, None);
         assert_eq!((consent.name.as_str(), consent.value.as_str(), consent.subject.as_str()), ("pandoc", "pandoc", "\"pandoc\""));
         assert_eq!(latex.not_run(), "LaTeX not run: \"pandoc\" is not installed");
         let Some(graphviz) = presets.first() else { panic!("Graphviz") };
-        let consent = graphviz.consent(None);
+        let consent = graphviz.consent(None, None);
         assert_eq!((consent.name.as_str(), consent.value.as_str()), ("Graphviz", "graphviz"));
         // A table of the reader's is itself, whatever it runs.
         let keys = table(&[(EXTENSIONS, 1, Data::Array(vec![Data::Text("tex".into())])), (RUN, 2, Data::Array(vec![Data::Text("pandoc".into())]))]);
         let Ok(own) = converter("LaTeX", &keys) else { panic!("a table of the reader's") };
-        assert_eq!((own.key().as_str(), own.preset, own.allowed()), ("latex", false, true));
+        assert_eq!((own.key().as_str(), own.preset, own.allowed(None)), ("latex", false, true));
     }
 
     /// Of the presets that match a file as much, the first whose program is there and allowed
@@ -2701,13 +2887,19 @@ mod tests {
     fn the_presets_read_and_a_commands_env_is_its_own() {
         let presets = presets();
         let names: Vec<_> = presets.iter().map(|preset| (preset.name, preset.program, preset.time.as_secs(), preset.preset)).collect();
-        let diagrams = [("Graphviz", "dot", 10, true), ("PlantUML", "plantuml", 30, true), ("D2", "d2", 10, true), ("Typst", "typst", 20, true)];
-        assert_eq!(names.get(..4), Some(&diagrams[..]));
+        let diagrams = [
+            ("Graphviz", "dot", 10, true),
+            ("PlantUML", "plantuml", 30, true),
+            ("D2", "d2", 10, true),
+            ("Typst", "typst", 20, true),
+            ("LilyPond", "lilypond", 120, true),
+        ];
+        assert_eq!(names.get(..5), Some(&diagrams[..]));
         // Weavon's presets come before pandoc's.
         let formats = ["reStructuredText", "LaTeX", "Textile", "MediaWiki", "Jupyter", "DocBook", "OPML", "AsciiDoc"];
-        assert_eq!(names.get(4..12), Some(&formats.map(|format| (format, "weavon", 30, true))[..]));
-        assert_eq!(names.get(12..), Some(&formats.map(|format| (format, "pandoc", 30, true))[..]));
-        let Some([plantuml, d2, typst]) = presets.get(1..4) else { panic!("four") };
+        assert_eq!(names.get(5..13), Some(&formats.map(|format| (format, "weavon", 30, true))[..]));
+        assert_eq!(names.get(13..), Some(&formats.map(|format| (format, "pandoc", 30, true))[..]));
+        let Some([plantuml, d2, typst, lilypond]) = presets.get(1..5) else { panic!("five") };
         // D2 is given its file by path, so that a diagram's imports are found beside it, and writes
         // to stdout: off the network, and the root board alone.
         let texts = |run: &[Vec<Piece>]| {
@@ -2716,6 +2908,16 @@ mod tests {
                 .collect::<Vec<_>>()
         };
         assert_eq!(texts(&d2.run), ["d2", "--bundle=false", "--target=", "IN", "-"]);
+        // LilyPond adds `.pdf` to the path that it gets, and puts no link to the score's text on
+        // its notes. Its warning says what a score can make it do.
+        assert_eq!(texts(&lilypond.run), ["lilypond", "--pdf", "-dno-point-and-click", "-o", "OUT", "IN"]);
+        let output = lilypond
+            .output
+            .as_ref()
+            .map(|(text, pieces)| (text.as_str(), filled(pieces, &Places { input: "IN", dir: "DIR", out: "OUT", outdir: "OUTDIR", stem: "STEM" })));
+        assert_eq!(output, Some(("{out}.pdf", "OUT.pdf".to_owned())));
+        assert_eq!((lilypond.format.extensions, lilypond.key().as_str(), lilypond.warning), (&["ly"][..], "lilypond", Some("run any program")));
+        assert!(presets.iter().filter(|preset| preset.warning.is_some()).all(|preset| preset.program == "lilypond"));
         assert_eq!((d2.format.extensions, d2.format.fences, d2.key().as_str()), (&["d2"][..], &["d2"][..], "d2"));
         // Each of pandoc's and of Weavon's names its format, and reads nothing but its input. A
         // notebook's plots are written into the HTML. Weavon is told to behave as pandoc does.

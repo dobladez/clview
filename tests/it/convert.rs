@@ -360,7 +360,7 @@ fn convert_help_tables_the_external_tools_in_80_columns() {
     let config = format!("approve-tools = [\"graphviz\"]\n[tool.man]\nextensions = [{}]\nrun = [\"/bin/cat\"]\n", extensions.join(", "));
     let (out, err) = help(&home("convert-help-table", &config), Some(&bin));
     assert!(err.is_empty(), "{err}");
-    let listed = "  External tools: man, Graphviz, PlantUML, D2, Typst, reStructuredText, LaTeX, Textile, MediaWiki,\n                  Jupyter, DocBook, OPML, AsciiDoc (see below)\n";
+    let listed = "  External tools: man, Graphviz, PlantUML, D2, Typst, LilyPond, reStructuredText, LaTeX, Textile,\n                  MediaWiki, Jupyter, DocBook, OPML, AsciiDoc (see below)\n";
     assert!(out.contains(listed), "{out}");
     let table = out.get(out.find("External tools (").unwrap()..).unwrap();
     let table = table.get(..table.find("\n\n").unwrap()).unwrap();
@@ -378,6 +378,7 @@ External tools (press A in the pager, or give
                                                       ```plantuml ```puml
   D2                d2        no         not yet      .d2 ```d2
   Typst             typst     no         not yet      .typ
+  LilyPond          lilypond  no         not yet      .ly
   reStructuredText  weavon    no         not yet      .rst
   LaTeX             weavon    no         not yet      .tex .latex
   Textile           weavon    no         not yet      .textile
@@ -979,6 +980,9 @@ fn approve_tool_help_and_the_template_say_the_presets() {
     assert_eq!(row(&help("approve-tools = [\"graphviz\"]\n"), "Graphviz").get(..4), Some(&["Graphviz", "dot", "yes", "yes"][..]));
     assert_eq!(row(&said, "D2"), ["D2", "d2", "yes", "not", "yet", ".d2", "```d2"], "{said}");
     assert_eq!(row(&help("approve-tools = [\"d2\"]\n"), "D2").get(..4), Some(&["D2", "d2", "yes", "yes"][..]));
+    // LilyPond's program is in no fake directory of these: approved, it is still missing.
+    assert_eq!(row(&said, "LilyPond"), ["LilyPond", "lilypond", "no", "not", "yet", ".ly"], "{said}");
+    assert_eq!(row(&help("approve-tools = [\"lilypond\"]\n"), "LilyPond").get(..4), Some(&["LilyPond", "lilypond", "no", "yes"][..]));
     // Each of the eight formats has a row for Weavon, which the fake directory doesn't hold, then
     // one for pandoc. One approval holds for each of pandoc's formats, and for nothing else.
     let formats = ["reStructuredText", "LaTeX", "Textile", "MediaWiki", "Jupyter", "DocBook", "OPML", "AsciiDoc"];
@@ -1000,6 +1004,7 @@ fn approve_tool_help_and_the_template_say_the_presets() {
     assert!(out.status.success(), "{}", text(&out.stderr));
     let template = std::fs::read_to_string(&config).unwrap();
     let d2 = "# run = [\"d2\", \"--bundle=false\", \"--target=\", \"{in}\", \"-\"]";
+    let lilypond = "# run = [\"lilypond\", \"--pdf\", \"-dno-point-and-click\", \"-o\", \"{out}\", \"{in}\"]";
     let notebook =
         "# run = [\"pandoc\", \"--sandbox\", \"--standalone\", \"--embed-resources\", \"--from\", \"ipynb\", \"--to\", \"html\", \"{in}\"]";
     for line in [
@@ -1010,6 +1015,10 @@ fn approve_tool_help_and_the_template_say_the_presets() {
         "# [tool.Typst]",
         "# [tool.D2]",
         d2,
+        "# [tool.LilyPond]",
+        lilypond,
+        "# output = \"{out}.pdf\"",
+        "# time = 120",
         notebook,
     ] {
         assert!(template.lines().any(|l| l == line), "{line} in:\n{template}");
@@ -1036,6 +1045,39 @@ fn approve_tool_a_d2_file_is_refused_then_drawn_by_the_presets_command() {
     let out = view_with(&diagram, &["--protocol", "kitty"], &[("XDG_CONFIG_HOME", none.to_str().unwrap()), ("PATH", &path)]);
     let line = "g.d2: \"d2\" is not installed. clv shows D2 files by running \"d2\", and can't find it on your PATH.";
     assert!(refused(&out).contains(line), "{}", text(&out.stderr));
+}
+
+/// LilyPond is a preset with a warning. Through a pipe, a `.ly` file is refused in a line that says
+/// what a score can make `lilypond` do, and the option; approved by it, the file is shown as what
+/// `lilypond` writes for the preset's command, at `{out}.pdf`, from a FIFO too. As a document's
+/// picture, it is said once, with the option.
+#[test]
+fn approve_tool_a_lilypond_file_warns_and_shows_with_the_option() {
+    let path = crate::view_pager::fake_lilypond("convert");
+    let score = written("allow-lilypond", "score.ly", crate::view_pager::ly_text("red"));
+    let none = home("allow-lilypond", "");
+    let refusal = "\"lilypond\" is not approved yet. A LilyPond file can make \"lilypond\" run any program: give --approve-tools lilypond to run it.";
+    assert_eq!(refused(&shown_on(&none, path, &score, &[])), format!("clv: score.ly: {refusal}\n"));
+    assert_eq!(colours(&shown_on(&none, path, &score, &["--approve-tools", "lilypond"])), [RED]);
+    let config = home("allow-lilypond-config", "approve-tools = [\"lilypond\"]\n");
+    assert_eq!(colours(&shown_on(&config, path, &score, &[])), [RED]);
+    let fifo = tmp("allow-lilypond", "piped.ly");
+    let _ = std::fs::remove_file(&fifo);
+    assert!(std::process::Command::new("mkfifo").arg(&fifo).status().unwrap().success());
+    let (to, contents) = (fifo.clone(), crate::view_pager::ly_text("red"));
+    let writer = std::thread::spawn(move || std::fs::write(to, contents).unwrap());
+    let piped = shown_on(&none, path, &fifo, &["--approve-tools", "lilypond"]);
+    writer.join().unwrap();
+    assert_eq!(colours(&piped), [RED], "through a pipe");
+    #[cfg(feature = "word")]
+    {
+        let document = written("allow-lilypond", "doc.md", "# A score\n\n![](score.ly)\n\n![](score.ly)\n");
+        let out = shown_on(&none, path, &document, &[]);
+        assert!(out.status.success(), "{}", text(&out.stderr));
+        let said = text(&out.stderr);
+        let warning = "warning: LilyPond not run: give --approve-tools lilypond, or set approve-tools in the config\n";
+        assert_eq!((said.matches(warning).count(), said.matches("not run").count()), (1, 1), "{said}");
+    }
 }
 
 /// The files of pandoc's eight formats, by each extension that a preset takes: a file's name, the

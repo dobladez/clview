@@ -15,6 +15,9 @@ works today. A version's section becomes the notes of its
 - An external tool's table can name the file that its command writes, with `output` and the
   placeholders `{outdir}` and `{stem}`. So a table runs a program that names its output itself,
   such as LilyPond or Tectonic, without a shell.
+- clv shows LilyPond scores through `lilypond`, as PDF. A score can make LilyPond run any program,
+  so the card warns, and `A` approves `lilypond` for that score alone, until clv quits. To approve
+  every score, set `approve-tools = ["lilypond"]`.
 
 ### Changed
 
