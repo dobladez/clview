@@ -112,6 +112,14 @@ No measurement: a choice of where a file goes. The tests check what it rests on:
   - clv reads the config's mode by its path, apart from its text. The two differ only where the
     reader's editor replaces the config within milliseconds, and then the file gets the mode that
     the reader just chose.
+- **Accepted, a limit of the refusal of a file that the config imports:** clv compares the name of
+  an import that is not there with the new file's in any case, for APFS (`config::names`). It does
+  not compare two Unicode spellings of one name. With `café.toml` as the config,
+  `import = ["cafe\u0301.new.toml"]` (an `é` written as `e` and an accent) names the new file on
+  APFS, and clv writes it. A review on 2026-12-19 raised it, and the lead kept clv as it is. Only a
+  config that imports a file that it does not have, under another spelling of the new file's own
+  name, meets it. The check would need Unicode normalization, a new dependency, for a refusal that
+  is a cheap extra.
 - **Follow-ups:**
   - A release that renames an option of the config can have the merge write the new name, where
     today it refuses the old one.

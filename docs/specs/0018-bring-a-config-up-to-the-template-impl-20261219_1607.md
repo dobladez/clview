@@ -235,3 +235,19 @@ fix reverted in a copy of `src/view/config.rs` (each restore checked with `cmp`)
 **Gates:** `cargo fmt --check` and `cargo clippy --all-targets -j 2 -- -D warnings` are clean.
 `cargo test -j 2 -- --test-threads=4` passed in one run: 820 unit (1 ignored), 13 docs and 509
 integration tests.
+
+## Codex review, round 3
+
+Codex's last round checked the order of the tables, the examples commented out, `--print-config`
+read back the same, and two runs at once: all passed. It found one more, which the lead dismissed,
+so no code changed.
+
+- **A Unicode spelling of the new file's name, on APFS.** With `café.toml` as the config,
+  `import = ["cafe\u0301.new.toml"]` (an `é` written as `e` and an accent), and no such file, the
+  refusal of `config::names` does not hold: lowercase letters don't make the two spellings, NFC and
+  NFD, the same. Dismissed: only a config that imports a file that it does not have, under another
+  spelling of the new file's own name, meets it. The check would need Unicode normalization, a new
+  dependency, for a refusal that was a cheap extra already. ADR-0054 has it among its Accepted
+  limits.
+
+**Gates:** docs only: `cargo fmt --check`, and `cargo test -j 2 --test docs`.
