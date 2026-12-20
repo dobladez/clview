@@ -719,8 +719,11 @@ fn generate(options: &Parsed<'_>, catalog: &Catalog, settings: &[&'static Settin
         config::Merged::Written(new) => {
             let new_named = config::named(&new);
             note(&format!("{name}: {old} is there already: its settings are in this release's template in {new_named}"));
-            let (typed_old, typed_new) = (config::for_a_shell(&path), config::for_a_shell(&new));
-            note(&format!("{name}: compare the two, then move the new file over the config: diff {typed_old} {typed_new}"));
+            // A command for the two files only where it names them as they are.
+            match (config::for_a_shell(&path), config::for_a_shell(&new)) {
+                (Some(old), Some(new)) => note(&format!("{name}: compare the two, then move the new file over the config: diff {old} {new}")),
+                _ => note(&format!("{name}: compare the two, then move the new file over the config")),
+            }
             print(&new)
         }
     }

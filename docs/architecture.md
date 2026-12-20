@@ -215,12 +215,12 @@ no config.
   each command every key bound to it without a number (`Keymap::all`, the keys that `?` doesn't
   list too). `ctrl-c` and the bindings with a number are left out, and two lines of help say so.
 - Each table that a backend declares, after the options and before the keys
-  (`config::tables_written`, each part through `config::table_written`). First come the config's
-  tables that take the place of no example of the backend's template. Then each example comes in
-  the template's order: the config's table of its name in its place, or the example commented out
-  (`# [tool.Graphviz]`). The names compare in any case, since a table of the reader's takes a
-  preset's place in any case. No blank line comes between the examples, so a template whose
-  example lost its `# ` is the text that clv writes.
+  (`config::tables_written`, each part through `config::table_written`). The config's tables keep
+  their order, since `convert::chosen` runs the first of two tools that claim a file alike. A table
+  with the name of an example of the backend's template, in any case, goes in that example's place
+  where that order allows it. Each other example goes before the config's tables that come after
+  it in the template, commented out (`# [tool.Graphviz]`). No blank line comes between them, so a
+  template whose example lost its `# ` is the text that clv writes.
 
 With an `import` line, the options are in two groups (`config::option_written` says which): below
 the line what the command line typed (`Parsed::by_config`) and what the config sets below it, above
@@ -259,19 +259,28 @@ already. It refuses:
 
 - a file beside it with other text;
 - a file beside it that the config imports or saves to (`Config::imported`, `Config::autosave`,
-  compared through `config::same_file`), since a run would refuse a config there or write over it;
+  compared through `config::names`), since a run would refuse a config there or write over it.
+  `config::names` takes a path that is not there as the new file in any case, for APFS;
 - a text past `config::MAX_SIZE`, which `config::load` would refuse to read.
 
 `config::published` writes the text to a file of its own first (`config::staged`): beside the new
-file, `.config.new.toml.<pid>`, made with `create_new` at `0o600`. A run killed as it wrote leaves
-that file, so a later run of the same process id takes the next count (`.1`). Written and synced,
-the file gets its access, then a hard link (`std::fs::hard_link`) gives it the new file's name. The
-link fails where something is there, a link that leads nowhere too, and the staging file is
-removed in every case. So a write cut short, by an error or by `SIGXFSZ` past `ulimit -f`, leaves no
-part of the text at the new file's name. `config::given_access` gives the file the config's mode,
+file, `.clv-<pid>`, a name as short whatever the config's, made with `create_new` at `0o600`. A run
+killed as it wrote leaves that file, so a later run of the same process id takes the next count
+(`.clv-<pid>.1`). Written and synced, the file gets its access, then a hard link
+(`std::fs::hard_link`) gives it the new file's name. The link fails where something is there, a
+link that leads nowhere too, and the staging file is removed in every case. So a write cut short,
+by an error or by `SIGXFSZ` past `ulimit -f`, leaves no part of the text at the new file's name.
+Where the link fails because a file is there, `config::held` reads it again: another run's file
+with the same text is `Merged::There`. A link that fails otherwise (`config::Unpublished`) says
+that the file system refused a hard link. `config::given_access` gives the file the config's mode,
 with `0o600` added, and the config's group through `fchown`. Where the reader is not in that group,
 the group and others get nothing: a new file takes its directory's group on macOS. The umask plays
-no part. The message's `diff` command names each path as one word to a shell (`config::for_a_shell`).
+no part.
+
+The message's `diff` command names each path as one word to a shell (`config::for_a_shell`,
+through `config::typed`), built from the path, not from how a message shows it. A path under
+`HOME` starts with `~/`, and any other `~` is quoted. A path that `printable` would change, with a
+control character or bytes that are not UTF-8, gives no command.
 
 ### The autosave file (`autosave.rs`)
 

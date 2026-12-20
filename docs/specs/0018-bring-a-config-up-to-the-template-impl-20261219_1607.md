@@ -167,3 +167,71 @@ config, so it is left to the owner.
 **Gates:** `cargo fmt --check` and `cargo clippy --all-targets -j 2 -- -D warnings` are clean.
 `cargo test -j 2 -- --test-threads=4` passed in one run: 820 unit (1 ignored), 13 docs and 507
 integration tests.
+
+## Codex review, round 2
+
+Codex found nine. The lead kept five and dismissed four. Each fix has a test, seen failing with the
+fix reverted in a copy of `src/view/config.rs` (each restore checked with `cmp`).
+
+**Kept and fixed:**
+
+1. **Round 1's sixth fix changed which tool runs.** `convert::chosen` runs the first of two tools
+   that claim a file alike, and the tables went in the template's order. With `[tool.Graphviz]`
+   then `[tool.Mine]`, both of `sketch`, the merged file ran Mine. `config::tables_written` now
+   keeps the config's order. A table with an example's name goes in the example's place where that
+   order allows it, and each other example goes before the config's tables that come after it in
+   the template. Both hold: the order always, and the fixed point where the config's tables come in
+   the template's order, as an example uncommented leaves them. No case needed one over the other.
+   The unit test is renamed
+   `a_configs_tables_are_written_in_their_order_among_the_examples_that_it_has_none_of`, with three
+   orders more. `convert_print_config_keeps_which_of_two_tools_runs` shows a file through the config,
+   through what `--print-config` writes, and through what `--generate-config` writes, for
+   Graphviz then Mine, Mine then Graphviz, and PlantUML then Graphviz. Reverted to round 1's
+   tables: the unit test failed at `config.rs:1712`, and the convert test drew blue for red. Where
+   the config's tables follow an example, no blank line comes between them now, and two tests'
+   strings changed with it.
+2. **A name in another case.** `config::names` takes an import or an autosave file that is not
+   there as the new file when the two paths are the same in any case. APFS opens them as one; a
+   file system that tells case refuses another file, which costs nothing. No probe of the file
+   system. Two configs more in `generate_config_writes_no_config_that_a_run_would_not_read`:
+   `import = ["CONFIG.NEW.TOML"]`, and `autosave-to = "Config.New.Toml"` with `import = []`.
+   Reverted to `same_file` alone: it failed at `view.rs:734`.
+3. **The loser of two runs at once.** Where the link fails because a file is there, `config::held`
+   reads it again, as before the write: the same text is `Merged::There`. The check before the write
+   is that function too. `generate_config_runs_at_once_all_end_with_the_file_beside_the_config` runs
+   12 at once, five times. All must succeed, one must write, and no staging file may be left.
+   Reverted, it failed in its first round in each of three runs.
+4. **A short staging name**: `.clv-<pid>`, and `.clv-<pid>.1` and on, whatever the config's name.
+   The permissions test now writes beside a config named by 245 letters and `.toml`, and checks that
+   no staging file is left. Reverted to the long name: it failed at `view.rs:876`, and the unit test
+   wanted `.clv-<pid>.1`.
+5. **The `diff` command from the paths.** `config::for_a_shell` now goes through `config::typed`,
+   which builds the word from the path and the home: `~/` only where the path is under `HOME`, a
+   `~` of the path's own quoted. It gives none for a path that is not UTF-8 or holds a control
+   character. `view::generate` then says "compare the two, then move the new file over the config"
+   with no command. The diff test adds `--config '~/literal.toml'`, under a directory named `~`,
+   run through `sh`, and a name with a tab, which gets no command. Reverted to the word from the
+   message's spelling: the unit test failed on `'~/clv.toml'`, and the diff test on
+   `diff ~/literal.toml ~/literal.new.toml`.
+
+**Dismissed by the lead, no code** (ADR-0054 records each where it states the premise):
+
+- **An inherited ACL on macOS** reaches a new file at `0600`. It is the directory owner's own
+  policy, and every program that writes there gets it. To take it away would override the reader's
+  choice, and would need a new dependency or calls to the platform.
+- **Another writer that swaps the staging file or the directory's links** while clv writes. A
+  writer who can rename entries in the reader's config directory can already rewrite the config:
+  outside clv's threat model.
+- **The mode read from the config's path, not its handle.** The race needs the reader's own editor
+  to replace the config within milliseconds, and its effect is the mode that the reader just chose.
+- **A Linux FAT volume, where hard links fail.** Rare, and it fails with a message. The message was
+  not clear: a refused link said only "can't write it (permission denied)". `config::Unpublished`
+  now tells a link that failed from a write that failed, and the message says "clv writes it
+  through a hard link, which the file system refused (…)". No test: a volume without hard links
+  can't be made in a test. ADR-0054 had said that a rename that refuses a file there needs
+  `unsafe`. Through `libc` it does, but `rustix` offers one without it, as a new direct
+  dependency: the ADR says so now, with the dependency as a follow-up for the owner.
+
+**Gates:** `cargo fmt --check` and `cargo clippy --all-targets -j 2 -- -D warnings` are clean.
+`cargo test -j 2 -- --test-threads=4` passed in one run: 820 unit (1 ignored), 13 docs and 509
+integration tests.

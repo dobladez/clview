@@ -561,7 +561,7 @@ fn generate_config_over_a_config_writes_its_settings_beside_it_and_never_over_it
         assert!(at(line) < import, "{line}:\n{merged}");
     }
     assert!(at("at-file-end = \"stay\"") > import, "below the import, as the config has it:\n{merged}");
-    assert!(merged.contains("\n[tool.Sketch]\nextensions = [\"sketch\"]\nrun = [\"cat\"]\n\n# [tool.Graphviz]\n"), "{merged}");
+    assert!(merged.contains("\n\n[tool.Sketch]\nextensions = [\"sketch\"]\nrun = [\"cat\"]\n# [tool.Graphviz]\n"), "{merged}");
     assert!(at("x = \"quit\"") < at("q = \"none\"") && at("# auto-reload = false") < import, "{merged}");
     assert!(!merged.contains("My notes") && !merged.contains("theme = \"dark\"") && !merged.contains("per-row = 5"), "{merged}");
     // Read back beside the same files, it is the config in effect that the config is.
@@ -699,7 +699,7 @@ fn generate_config_refuses_what_a_run_refuses_and_writes_nothing() {
 /// `--generate-config` writes no config where a run would not read it as one, though the config
 /// reads. Not at a file that the config imports, which may hold options only, by its name, its
 /// whole path or as the default import of the autosave file. Not at the file that the config saves
-/// the pager's settings to. And not a config larger than clv reads, from a config close to that
+/// the pager's settings to. Either by its name in another case too. And not a config larger than clv reads, from a config close to that
 /// size, with the template's help. Said, and nothing written.
 #[test]
 fn generate_config_writes_no_config_that_a_run_would_not_read() {
@@ -714,8 +714,11 @@ fn generate_config_writes_no_config_that_a_run_would_not_read() {
     let mut configs = vec![
         ("per-row = 3\nimport = [\"config.new.toml\"]\n".to_owned(), imports.clone()),
         (format!("per-row = 3\nimport = [\"other.toml\", \"{}\"]\n", new.display()), imports.clone()),
-        ("per-row = 3\nautosave-to = \"config.new.toml\"\n".to_owned(), imports),
-        ("per-row = 3\nautosave-to = \"./config.new.toml\"\nimport = []\n".to_owned(), saves),
+        ("per-row = 3\nautosave-to = \"config.new.toml\"\n".to_owned(), imports.clone()),
+        ("per-row = 3\nautosave-to = \"./config.new.toml\"\nimport = []\n".to_owned(), saves.clone()),
+        // In another case, which a file system that ignores case opens as the same file.
+        ("per-row = 3\nimport = [\"CONFIG.NEW.TOML\"]\n".to_owned(), imports.clone()),
+        ("per-row = 3\nautosave-to = \"Config.New.Toml\"\nimport = []\n".to_owned(), saves),
     ];
     if cfg!(feature = "convert") {
         // An external tool's arguments, each at the most that a table takes.
@@ -732,6 +735,36 @@ fn generate_config_writes_no_config_that_a_run_would_not_read() {
         assert_eq!(text(&out.stderr), said, "{config:.80}");
         assert_eq!(std::fs::read_to_string(&file).unwrap(), config);
         assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1, "{config:.80}: nothing beside the config");
+    }
+}
+
+/// Runs of `--generate-config` at once over one config: one writes the file beside it, and each of
+/// the others finds it there with the text that it would write, and says so. None refuses it as
+/// the reader's merge, and no staging file is left.
+#[test]
+fn generate_config_runs_at_once_all_end_with_the_file_beside_the_config() {
+    let home = tmp("generate-at-once", "xdg");
+    let _ = std::fs::remove_dir_all(&home);
+    let dir = home.join("clv");
+    std::fs::create_dir_all(&dir).unwrap();
+    let (file, new) = (dir.join("config.toml"), dir.join("config.new.toml"));
+    std::fs::write(&file, "# Mine.\nper-row = 3\n").unwrap();
+    for round in 0..5 {
+        let _ = std::fs::remove_file(&new);
+        let run = || {
+            let mut command = crate::bin::clv();
+            command.arg("--generate-config").env("XDG_CONFIG_HOME", &home).env("HOME", "/nonexistent");
+            command.stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::piped()).spawn().unwrap()
+        };
+        let runs: Vec<std::process::Child> = (0..12).map(|_| run()).collect();
+        let outs: Vec<Output> = runs.into_iter().map(|run| run.wait_with_output().unwrap()).collect();
+        for out in &outs {
+            assert!(out.status.success() && text(&out.stdout) == format!("{}\n", new.display()), "round {round}: {}", text(&out.stderr));
+        }
+        let wrote = outs.iter().filter(|out| text(&out.stderr).contains("its settings are in this release's template in")).count();
+        assert_eq!(wrote, 1, "round {round}");
+        assert!(std::fs::read_to_string(&new).unwrap().lines().any(|line| line == "per-row = 3"));
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 2, "round {round}: no staging file left");
     }
 }
 
@@ -758,26 +791,34 @@ fn generate_config_cut_short_leaves_nothing_at_the_new_files_name() {
 }
 
 /// The command that `--generate-config` gives to compare the two files runs in a shell as it is
-/// said, each path one word: a path from the home with a space and a quote in it, and one that
-/// starts with `-`.
+/// said, each path one word and built from the path: a path from the home with a space and a quote
+/// in it, one that starts with `-`, and one under a directory named `~`, which is no home. A path
+/// that the message can't show as it is, with a tab in it, gets no command.
 #[test]
 fn generate_config_says_a_diff_that_a_shell_runs() {
     let root = tmp("generate-diff", "home");
     let _ = std::fs::remove_dir_all(&root);
     let dir = root.join("My Config");
-    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::create_dir_all(dir.join("~")).unwrap();
     let whole = dir.join("it's.toml");
+    let compare = "then move the new file over the config";
     for (config, said) in [
-        (whole.to_str().unwrap(), "diff ~/'My Config/it'\\''s.toml' ~/'My Config/it'\\''s.new.toml'"),
-        ("-mine.toml", "diff ./-mine.toml ./-mine.new.toml"),
+        (whole.to_str().unwrap(), Some("diff ~/'My Config/it'\\''s.toml' ~/'My Config/it'\\''s.new.toml'")),
+        ("-mine.toml", Some("diff ./-mine.toml ./-mine.new.toml")),
+        ("~/literal.toml", Some("diff '~/literal.toml' '~/literal.new.toml'")),
+        ("a\tb.toml", None),
     ] {
         std::fs::write(dir.join(config), "# Mine.\nper-row = 3\n").unwrap();
         let mut command = crate::bin::clv();
         let out = command.args(["--config", config, "--generate-config"]).current_dir(&dir).env("HOME", &root).output().unwrap();
         assert!(out.status.success(), "{config}: {}", text(&out.stderr));
         let stderr = text(&out.stderr);
-        let typed = stderr.lines().find_map(|line| line.split_once("then move the new file over the config: ")).map(|(_, typed)| typed);
-        assert_eq!(typed, Some(said), "{stderr}");
+        let line = stderr.lines().find(|line| line.contains(compare));
+        let Some(said) = said else {
+            assert_eq!(line, Some(format!("clv: compare the two, {compare}").as_str()), "{stderr}");
+            continue;
+        };
+        assert_eq!(line.and_then(|line| line.split_once(&format!("{compare}: "))).map(|(_, typed)| typed), Some(said), "{stderr}");
         let ran = std::process::Command::new("sh").args(["-c", said]).current_dir(&dir).env("HOME", &root).output().unwrap();
         // diff's 1: the two files read, and not the same.
         assert_eq!(ran.status.code(), Some(1), "{said}: {}", text(&ran.stderr));
@@ -788,7 +829,8 @@ fn generate_config_says_a_diff_that_a_shell_runs() {
 /// `--generate-config` writes beside the config that it reads: one that `--config` names, and the
 /// reader's own with `--no-config` too. Beside a link, in the link's directory, and never through
 /// it: the file that the link leads to stays as it was. The new file has the config's permissions
-/// and its group, and its owner can write it, a config in the Nix store at `0444` too.
+/// and its group, and its owner can write it, a config in the Nix store at `0444` too. A config
+/// whose name is as long as a file system takes, but for `.new`, has the file beside it too.
 #[test]
 fn generate_config_writes_beside_the_config_a_link_too_with_its_permissions() {
     use std::os::unix::fs::PermissionsExt as _;
@@ -826,6 +868,13 @@ fn generate_config_writes_beside_the_config_a_link_too_with_its_permissions() {
     assert!(std::fs::read_to_string(&beside).unwrap().lines().any(|line| line == "recurse = true"));
     assert!(mode(&beside) & 0o600 == 0o600 && mode(&beside) & 0o022 == 0, "{:o}", mode(&beside));
     std::fs::set_permissions(&named, std::fs::Permissions::from_mode(0o644)).unwrap();
+    // A config whose name is as long as a file system takes, but for `.new`: written beside it too.
+    let long = root.join(format!("store/{}.toml", "a".repeat(245)));
+    std::fs::write(&long, "recurse = true\n").unwrap();
+    let out = clv_with_config_home(&home, &["--config", long.to_str().unwrap(), "--generate-config"]);
+    let long_beside = root.join(format!("store/{}.new.toml", "a".repeat(245)));
+    assert!(out.status.success() && text(&out.stdout) == format!("{}\n", long_beside.display()), "{}", text(&out.stderr));
+    assert_eq!(std::fs::read_dir(root.join("store")).unwrap().count(), 4, "no staging file left");
     // A config in a group of the reader's that a new file there would not take (the directory's
     // on macOS, the reader's own on Linux): the new file in the config's group, at its permissions.
     use std::os::unix::fs::MetadataExt as _;

@@ -84,10 +84,11 @@ No measurement: a choice of where a file goes. The tests check what it rests on:
 - **The new file written in place, with `create_new`**, the first build. A write cut short by a
   signal leaves part of the file at its name (Evidence).
 - **A rename to give the hidden file its name.** `rename` writes over a file that is there. A rename
-  that refuses one (`renameat2` with `RENAME_NOREPLACE` on Linux, `renamex_np` on macOS) needs
-  `libc` and `unsafe`, which clv forbids. A hard link fails where something is there, in
-  `std::fs::hard_link`. It does fail on a file system without hard links, where clv then writes
-  nothing.
+  that refuses one (`renameat2` with `RENAME_NOREPLACE` on Linux, `renamex_np` on macOS) is not in
+  `std`. Through `libc` it needs `unsafe`, which clv forbids. `rustix` offers it without `unsafe`,
+  but as a new direct dependency, which is the owner's decision. A hard link fails where something
+  is there, in `std::fs::hard_link`. It does fail on a file system without hard links, such as FAT
+  on Linux: clv then writes nothing, and says that the file system refused a hard link.
 - **The umask, as for any new file.** The config's own mode says who may read the reader's settings.
   The new file is to take the config's place, so it takes that mode, and no more.
 - **A notice when clv runs** that the config is older than this release's options. clv would need
@@ -100,7 +101,21 @@ No measurement: a choice of where a file goes. The tests check what it rests on:
   reader sees each new line in a diff, and keeps their comments.
 - **Accepted:** the reader moves the new file with one more command. The merged config has none of
   the reader's comments, blank lines or order.
-- **Follow-ups:** a release that renames an option of the config can have the merge write the new
-  name, where today it refuses the old one.
+- **Accepted, the limits of "opens to no one that the config does not":** a review on 2026-12-19
+  raised three, and the lead kept clv as it is.
+  - An inheritable ACL of the directory reaches the new file, on macOS. That ACL is the policy of
+    the directory's owner, and every program that writes there gets it. To take it away would undo
+    the reader's choice, and would need a new dependency or calls to the platform.
+  - Another writer who swaps the staging file or the links in the config's directory while clv
+    writes. Such a writer can already write over the config itself: that is outside what clv
+    defends against.
+  - clv reads the config's mode by its path, apart from its text. The two differ only where the
+    reader's editor replaces the config within milliseconds, and then the file gets the mode that
+    the reader just chose.
+- **Follow-ups:**
+  - A release that renames an option of the config can have the merge write the new name, where
+    today it refuses the old one.
+  - A file system without hard links: a rename that refuses a file there, through `rustix`, would
+    write the new file there too, if the owner takes the dependency.
 - **Revisit when:** a version number comes into the config, or readers ask for the merge to keep
   their comments.

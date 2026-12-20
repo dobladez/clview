@@ -300,9 +300,10 @@ CodeQL's default setup scans the Rust and the workflows.
   written over, and the same as `--no-config --print-config`. Over a config, its settings in the
   template beside it, read back the same; nothing written over the template, an external tool's
   example uncommented too; a file beside it of the reader's refused; what a run refuses refused; a
-  file that the config imports or saves to, and a config past 1 MiB, refused; a write cut short by
-  `ulimit -f` leaving nothing; a link, and the config's permissions and group; a `diff` that a
-  shell runs.
+  file that the config imports or saves to, in any case, and a config past 1 MiB, refused; a write
+  cut short by `ulimit -f` leaving nothing; runs at once that all end with the file; a link, the
+  config's permissions and group, and a name as long as a file system takes; a `diff` that a
+  shell runs, and none for a path that a message can't show as it is.
   `--print-config`
   (`print_config_…`): what the file and the command line set, printed as a config that reads
   back the same. `--which` (`which_…`): each claim on a file and the one chosen, one step
@@ -491,8 +492,9 @@ CodeQL's default setup scans the Rust and the workflows.
   drawing, `sh` that fails, a script that asks `ps` and `/dev/tty`): a file shown as what its
   command writes, a converter of the config winning over a backend, a failure said with its
   stderr, the command without a terminal, a list's files converted once each, a table in an
-  imported file refused with its line, `--help` and `--print-config` with the converters, and
-  output never opened by the input's name. A ` ```sketch ` block and a picture by path drawn,
+  imported file refused with its line, `--help` and `--print-config` with the converters (of two
+  that claim a file alike, the first still the first in what it writes), and output never opened
+  by the input's name. A ` ```sketch ` block and a picture by path drawn,
   through a pipe and in a zip, and a block that fails left as code (`convert_fence_…`). A preset,
   with a fake `dot` on `PATH`, refused through a pipe until `--allow-converters` names it, and in
   `--help` and the template (`allow_converter_…`). A preset's claim by its name

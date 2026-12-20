@@ -412,13 +412,41 @@ fn convert_print_config_writes_the_converters() {
         text(&printed.stdout)
     };
     let printed = print(&home);
-    assert!(printed.contains(&format!("{sketch}\n# [tool.Graphviz]\n# extensions = [\"dot\", \"gv\"]\n")), "{printed}");
+    assert!(printed.contains(&format!("\n{sketch}# [tool.Graphviz]\n# extensions = [\"dot\", \"gv\"]\n")), "{printed}");
     assert!(printed.contains(&format!("\n# time = 10\n{plantuml}# [tool.D2]\n")), "{printed}");
     assert!(printed.contains("\n# [tool.D2]\n") && !printed.contains("[tool.PlantUML]"), "{printed}");
     let again = crate::bin::config_home("convert-print-again", &printed);
     assert_eq!(print(&again), printed, "read back, it prints the same");
     let file = written("convert-print", "a.sketch", drawing("red"));
     assert_eq!(colours(&shown(&again, &file, &[])), [RED]);
+}
+
+/// Of two tools that claim a file alike, the first in the config runs: the config that
+/// `--print-config` writes, and the one that `--generate-config` writes beside the config, keep
+/// their order, a tool with a preset's name first too.
+#[test]
+fn convert_print_config_keeps_which_of_two_tools_runs() {
+    let cat = |fill: &str| format!(r#"["cat", "{}"]"#, written("convert-print-order", &format!("{fill}.out"), drawing(fill)).display());
+    let file = written("convert-print-order", "a.sketch", drawing("green"));
+    for (first, second, colour) in [("Graphviz", "Mine", RED), ("Mine", "Graphviz", RED), ("PlantUML", "Graphviz", RED)] {
+        let config = format!(
+            "[tool.{first}]\nextensions = [\"sketch\"]\nrun = {}\n[tool.{second}]\nextensions = [\"sketch\"]\nrun = {}\n",
+            cat("red"),
+            cat("blue")
+        );
+        let home = home("convert-print-order", &config);
+        assert_eq!(colours(&shown(&home, &file, &[])), [colour], "{first}, {second}");
+        let printed = crate::bin::clv().arg("--print-config").env("XDG_CONFIG_HOME", &home).output().unwrap();
+        assert!(printed.status.success(), "{}", text(&printed.stderr));
+        let again = crate::bin::config_home("convert-print-order-again", &text(&printed.stdout));
+        assert_eq!(colours(&shown(&again, &file, &[])), [colour], "{first}, {second}: {}", text(&printed.stdout));
+        let merged = crate::bin::clv().arg("--generate-config").env("XDG_CONFIG_HOME", &home).env("HOME", "/nonexistent").output().unwrap();
+        assert!(merged.status.success(), "{}", text(&merged.stderr));
+        let new = std::fs::read_to_string(home.join("clv/config.new.toml")).unwrap();
+        std::fs::remove_file(home.join("clv/config.new.toml")).unwrap();
+        let again = crate::bin::config_home("convert-print-order-again", &new);
+        assert_eq!(colours(&shown(&again, &file, &[])), [colour], "{first}, {second}: {new}");
+    }
 }
 
 /// What a converter writes is opened by its first bytes alone, never by the input's name: HTML

@@ -149,13 +149,15 @@ clv: compare the two, then move the new file over the config: diff ~/.config/clv
 - **When it writes nothing.** When your config is the template already, clv says so and prints the
   path of the config. Values that you set by taking `# ` away keep it the template, an external
   tool's example too. When the new file is there with the text that clv would write, clv prints its
-  path. When the new file is there with other text, clv refuses: it may be your merge in progress.
-  Move it or remove it, then run `--generate-config` again.
+  path, also when another `clv --generate-config` wrote it at the same time. When the new file is
+  there with other text, clv refuses: it may be your merge in progress. Move it or remove it, then
+  run `--generate-config` again.
 - **When clv can't write it.** clv refuses a new file that a run would not read as a config: a file
-  that the config imports or that the pager saves to, or a file larger than 1 MiB. clv writes the
-  text to a hidden file in the directory first, then gives it the new file's name. So when clv
-  stops in the middle, there is no part of a file at that name. A hidden file such as
-  `.config.new.toml.4321` can stay, and you can remove it.
+  that the config imports or that the pager saves to, by its name in any case, or a file larger
+  than 1 MiB. clv writes the text to a hidden file in the directory first, then gives it the new
+  file's name with a hard link. So when clv stops in the middle, there is no part of a file at that
+  name. A hidden file such as `.clv-4321` can stay, and you can remove it. On a file system without
+  hard links, such as FAT on Linux, clv can't write the new file, and says so.
 - **When the config is wrong.** clv reads the config as a run reads it, the files that it imports
   too. What a run refuses, clv refuses with the same message, and writes nothing. So a build
   without some backends refuses a config that names what it lacks: run `--generate-config` with
@@ -208,9 +210,10 @@ that yields to a count that you typed, where an imported file sets one, is print
 `width = "window"` below the line, which keeps that width out. Of `per-row` and `tile-width` in one
 group, the one that wins in a list is printed after the other.
 
-clv prints the tables of your own external tools first. Then it prints the external tools that
-clv ships, in their order, commented out. A table of yours with the name of one of them takes its
-place there. It prints the keys as the template has them: a key that both keymaps bind alike under `[keys]`, once,
+clv prints the tables of your external tools in the order of your config, since of two tools that
+claim a file alike, the first runs. Among them it prints the external tools that clv ships,
+commented out, in their order. A table of yours with the name of one takes its place, where your
+order allows it. It prints the keys as the template has them: a key that both keymaps bind alike under `[keys]`, once,
 and any other key under the table of its keymap. A key that you unbound is `"none"` under the
 command that had it.
 
