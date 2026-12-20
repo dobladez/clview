@@ -407,6 +407,15 @@ impl OwnedOptions {
         let given: Vec<_> = self.0.iter().map(|(name, value, on)| Given { name, value: value.as_deref(), on: *on }).collect();
         Parsed { operands: Vec::new(), typed: given.len(), given, aliased: Vec::new() }
     }
+
+    /// These, with option `name` given `value` and nothing else of it: whatever gave it before, the
+    /// command line or a config, is left out.
+    #[allow(dead_code, reason = "only a backend that opens a file at a relayout's values asks, and a build may have none")]
+    pub(crate) fn with(mut self, name: &'static str, value: String) -> Self {
+        self.0.retain(|(given, ..)| *given != name);
+        self.0.insert(0, (name, Some(value), true));
+        self
+    }
 }
 
 /// The most pages one `A-B` range, or a whole list, may name: a bound on what a typed list can

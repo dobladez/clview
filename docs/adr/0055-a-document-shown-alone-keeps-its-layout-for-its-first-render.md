@@ -117,3 +117,17 @@ gives one sum for both builds, and so does `long.docx`.
   ([backlog](../backlog.md)).
 - **Revisit when:** wordcraft can lay out a document's first pages alone, or a list is to keep
   its tiles' layouts.
+
+## Update
+
+**2026-12-19.** A review found one open that kept a layout nothing showed. The epub backend opens
+a tile's book whole when the reader goes into it (`Whole::opened`). It opened the book with the
+list's options, through `open_at`, and then laid it out again where the reader had changed the
+width, the font size or the margin. With this decision, the first open kept its layout while the
+second layout was made.
+
+`Whole::at` now opens the book with the options that give the values wanted then
+(`source::options_at`). The book is laid out once in that path, where it was laid out twice. The
+other backends that show a file as another's have no such open: an Org document's tile is the
+document itself, and the documents' backend lays it out again from its bytes.
+`a_tile_opened_whole_is_laid_out_once_at_the_values_wanted_then` in `src/source/epub.rs` holds it.

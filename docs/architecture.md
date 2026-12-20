@@ -993,8 +993,12 @@ through its command) and that a key means one setting
   to be unreadable, too large or past the bounds goes unsaid. The `Book` keeps a `Whole`: where the
   book is, its path, the options it was opened with, and its `Read`. `Book::tile` says so, so the
   pager's relayout always asks for a job on going in, and `Book::relayout` gives one that opens the
-  book whole for the window. That job lays it out again only if the values wanted differ from the
-  options.
+  book whole for the window. The reader may have changed the width, the font size or the margin
+  since the list opened. So `Whole::at` opens the book with the options that give the values
+  wanted then (`source::options_at`): each relayout setting's option, at its value alone. The
+  book is laid out once, at those values. Opened with the list's options and then laid out
+  again, it kept a layout that the pager never showed
+  ([ADR-0055](adr/0055-a-document-shown-alone-keeps-its-layout-for-its-first-render.md)).
 - **An Org document** is HTML written by clv, opened by the backend that opens HTML, never named,
   as a book is ([ADR-0040](adr/0040-org-mode-through-orgize-in-a-worker-process.md)).
   `org::opened` reads the file (64 MiB at most, never further: a pipe through `Input::at_most`, kept;

@@ -4548,6 +4548,38 @@ mod tests {
         std::fs::remove_file(&path).unwrap();
     }
 
+    /// A document opened with the options that give some values ([`crate::source::options_at`]) is
+    /// laid out at those values: asked to lay out again at them, it has nothing to do. A backend
+    /// that shows its file as a document goes by that, to have the file laid out once. Opened with
+    /// the options as typed, the document is at other values.
+    #[test]
+    fn a_document_opened_with_the_options_of_some_values_is_laid_out_at_them() {
+        let path = std::env::temp_dir().join(format!("clview-word-options-at-{}.md", std::process::id()));
+        std::fs::write(&path, "# One\n\nTwo.\n\n```sketch\nthree\n```\n").unwrap();
+        let input = || crate::source::Input::open(path.to_str().unwrap()).unwrap();
+        let open = |options: &Parsed<'_>, room: Room| {
+            let Ok(Opened::Pages(source)) = Wordcraft.open_at(input(), options, room) else { panic!("not pages") };
+            source
+        };
+        let room = room(80, 23, 10.0, 20.0);
+        let mut typed = Parsed::default();
+        typed.type_in(WIDTH.option.name, Some("60"));
+        typed.type_in(FONT.option.name, Some("150"));
+        typed.type_in(FENCES.option.name, Some(CODE));
+        typed.configure(MARGIN.option.name, Some("3"), true);
+        for (width, font, margin, fences) in
+            [(Value::Number(84), 110, 8, DRAWN), (Value::Named(WINDOW), FONT_DEFAULT, MARGIN_DEFAULT, CODE), (Value::Number(20), 150, 3, CODE)]
+        {
+            let mut values = Values::default();
+            assert!(values.set(WIDTH.name, width) && values.set(FONT.name, Value::Number(font)));
+            assert!(values.set(MARGIN.name, Value::Number(margin)) && values.set(FENCES.name, Value::Named(fences)));
+            let options = crate::source::options_at(&[&Wordcraft], &typed, values);
+            assert!(open(&options.parsed(), room).relayout(values, room).is_none(), "{values:?}");
+            assert!(open(&typed, room).relayout(values, room).is_some(), "as typed, at {values:?}");
+        }
+        std::fs::remove_file(&path).unwrap();
+    }
+
     proptest! {
         /// Whatever a file starts with, and whatever its name, choosing never panics.
         #[test]

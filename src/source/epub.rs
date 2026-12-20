@@ -31,7 +31,7 @@ use super::zipped::Zipped;
 use super::{
     Again, Anchor, Ask, Auto, BACKENDS, Backend, Basis, Bounded, Bounds, Claim, Deferred, Effect, Format, Frame, HEAD, Input, Job, Keys, Landmark,
     Links, MAX_NAME, Named, Near, Numbers, Opened, Pool, Render, Reopenable, Request, Room, Setting, Source, Start, Target, Texts, Told, Value,
-    Values, opened_through, opener,
+    Values, opened_through, opener, options_at,
 };
 use crate::args::{OptionSpec, OwnedOptions, Parsed, Settable, Shape};
 
@@ -397,14 +397,25 @@ struct Whole {
 }
 
 impl Whole {
-    /// The book, whole, laid out for `room` at `values`: opened with the options it was opened with,
-    /// then laid out again at `values` where they differ from them.
+    /// The book, whole, laid out for `room` at `values`.
     fn opened(&self, values: Values, room: Room) -> Result<Box<dyn Source + Send>, String> {
-        let book = shown(&self.kept, &self.path, &self.options.parsed(), Some(room), self.read, None, self.made)?;
+        let book = self.at(values, room)?;
+        // It is at them already ([`Whole::at`]), unless the backend that shows it reads its options
+        // otherwise than its settings' values are written: then it is laid out again.
         match book.relayout(values, room) {
             Some(job) => job(),
             None => Ok(Box::new(book)),
         }
+    }
+
+    /// The book, whole, opened for `room` with the options it was opened with, but for the settings
+    /// it is laid out by, which are as `values` have them ([`options_at`]): the reader may have
+    /// changed them since the list opened. So it is laid out once, at `values`. Opened as the list
+    /// was and then laid out again, it kept a first layout that nothing showed while the second
+    /// was made.
+    fn at(&self, values: Values, room: Room) -> Result<Book, String> {
+        let options = options_at(BACKENDS, &self.options.parsed(), values);
+        shown(&self.kept, &self.path, &options.parsed(), Some(room), self.read, None, self.made)
     }
 }
 
@@ -2536,6 +2547,38 @@ mod tests {
         let plan = planned(&book(&files), no_contents, true).unwrap();
         assert_eq!((plan.toc.as_deref(), plan.contents, plan.own), (Some("OEBPS/nav.xhtml"), Contents::None, None));
         assert!(matches!(planned(&book(&files), in_a_thread, false).unwrap().contents, Contents::Listed { .. }), "the whole book's is");
+    }
+
+    /// A tile's book opened whole is laid out once, at the values wanted then: opened, it has
+    /// nothing to lay out again at them, whatever the options the list was opened with. The reader
+    /// may have changed the width since the list opened.
+    #[cfg(feature = "word")]
+    #[test]
+    fn a_tile_opened_whole_is_laid_out_once_at_the_values_wanted_then() {
+        let package = package("3.0", "", CHAPTER_ITEM, r#"<itemref idref="one"/>"#);
+        let (container, one) = (container("OEBPS/content.opf"), chapter("<p>one</p>"));
+        let files =
+            [("META-INF/container.xml", container.as_bytes()), ("OEBPS/content.opf", package.as_bytes()), ("OEBPS/text/one.xhtml", one.as_bytes())];
+        let whole = |options: &Parsed<'_>| Whole {
+            kept: Kept::Open(Arc::new(book(&files))),
+            path: "book.epub".into(),
+            options: Arc::new(options.owned()),
+            read: in_a_thread,
+            made: false,
+        };
+        let room = Room { cols: 80, rows: 40, cell_w: 10.0, cell_h: 20.0, gap: 2, per_row: None };
+        let mut values = Values::default();
+        assert!(values.set(WIDTH.name, Value::Number(40)) && values.set(FONT.name, Value::Number(120)));
+        let mut typed = Parsed::default();
+        typed.type_in(WIDTH.option.name, Some("60"));
+        typed.configure(FONT.option.name, Some("150"), true);
+        for options in [Parsed::default(), typed] {
+            let book = whole(&options).at(values, room).unwrap();
+            assert_eq!((book.laid_at().0.get(WIDTH.name), book.laid_at().0.get(FONT.name)), (Some(Value::Number(40)), Some(Value::Number(120))));
+            assert!(!book.tile() && book.relayout(values, room).is_none(), "the book opened whole is laid out again");
+            let opened = whole(&options).opened(values, room).unwrap();
+            assert!(!opened.tile() && opened.pages() == book.pages() && opened.relayout(values, room).is_none());
+        }
     }
 
     /// A drawing that only wraps a picture is that picture, as a cover's page writes it; a drawing

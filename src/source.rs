@@ -54,7 +54,7 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::Arc;
 
-use crate::args::{OptionSpec, Parsed};
+use crate::args::{OptionSpec, OwnedOptions, Parsed};
 pub(crate) use dir::Directory;
 pub(crate) use folder::{Badge, Folder};
 pub(crate) use joined::{Joined, Part};
@@ -1100,12 +1100,28 @@ pub(crate) fn shown_by<'b>(input: Input, backends: &[&'b dyn Backend]) -> Option
 /// the HTML that it is written as): for `room` if the viewer gave one, and as a list's tile if `tile`.
 /// A tile goes on as a tile, so that the other backend keeps of it only what it keeps of a tile:
 /// the documents' backend keeps no layout of one.
+#[cfg_attr(not(any(feature = "org", feature = "epub", test)), expect(dead_code, reason = "only Org documents and books are shown as another's file"))]
 pub(crate) fn opened_through(backend: &dyn Backend, input: Input, options: &Parsed<'_>, room: Option<Room>, tile: bool) -> Result<Opened, String> {
     match room {
         Some(room) if tile => backend.open_tile(input, options, room),
         Some(room) => backend.open_at(input, options, room),
         None => backend.open(input, options),
     }
+}
+
+/// `options`, with each relayout setting that `backends` declare given as `values` have it: its
+/// option, at that value alone, as the reader would type it. A backend that shows its file as
+/// another's opens the file with these to have it laid out at `values` at once: opened with
+/// `options` and then laid out again ([`Source::relayout`]), it is laid out twice, and the first
+/// layout is never shown. A setting that `values` say nothing of stays as `options` give it.
+#[cfg_attr(not(any(feature = "epub", test)), expect(dead_code, reason = "only a book opened whole from its tile is opened at values"))]
+pub(crate) fn options_at(backends: &[&dyn Backend], options: &Parsed<'_>, values: Values) -> OwnedOptions {
+    let settings = backends.iter().flat_map(|backend| backend.settings()).filter(|setting| setting.effect == Effect::Relayout);
+    settings.fold(options.owned(), |options, setting| match values.get(setting.name) {
+        Some(Value::Named(named)) => options.with(setting.option.name, named.to_owned()),
+        Some(Value::Number(number)) => options.with(setting.option.name, number.to_string()),
+        None => options,
+    })
 }
 
 /// The one of `backends` that opens the file at `path`, which starts with `head`: the one whose
@@ -1795,6 +1811,42 @@ pub(crate) mod tests {
         assert_eq!(asked(Some(room), false).as_deref(), Some("at 100 columns"));
         assert_eq!(asked(None, false).as_deref(), Some("with no room"));
         assert_eq!(asked(None, true).as_deref(), Some("with no room"), "a tile is shown in a room");
+    }
+
+    /// The options that give a relayout's values have each relayout setting's option at its value
+    /// alone, whatever the command line and a config gave it. A setting that is drawn again, one
+    /// that the values say nothing of, and every other option stay as they were.
+    #[test]
+    fn options_at_some_values_give_each_relayout_setting_its_value() {
+        static SETTINGS: [Setting; 4] = [
+            Setting {
+                effect: Effect::Relayout,
+                numbers: Some(Numbers { least: 20, most: 200, step: 4, unit: "" }),
+                ..cycled("width", '[', "--width")
+            },
+            Setting { effect: Effect::Relayout, ..cycled("paper", 'p', "--paper") },
+            Setting { effect: Effect::Relayout, ..cycled("margin", '}', "--margin") },
+            cycled("theme", 'D', "--theme"),
+        ];
+        static HAVING: Having = Having(&SETTINGS, &[]);
+        let mut options = Parsed::default();
+        options.type_in("--width", Some("60"));
+        options.type_in("--margin", Some("3"));
+        options.type_in("--theme", Some("light"));
+        options.type_in("--password", Some("84"));
+        options.configure("--width", Some("72"), true);
+        options.configure("--paper", Some("light"), true);
+        let mut values = Values::default();
+        assert!(values.set("width", Value::Number(84)) && values.set("paper", Value::Named("dark")) && values.set("theme", Value::Named("dark")));
+        let at = options_at(&[&HAVING, &HAVING], &options, values);
+        let at = at.parsed();
+        assert_eq!((at.value("--width"), at.value("--paper")), (Some("84"), Some("dark")));
+        assert_eq!(at.names().filter(|name| *name == "--width").count(), 1, "what gave it before is left out");
+        assert_eq!((at.value("--margin"), at.value("--theme"), at.value("--password")), (Some("3"), Some("light"), Some("84")));
+        // Nothing to give: the options as they were.
+        let same = options_at(&[&HAVING], &options, Values::default());
+        assert_eq!(same.parsed().names().collect::<Vec<_>>(), options.names().collect::<Vec<_>>());
+        assert_eq!(same.parsed().value("--width"), Some("60"));
     }
 
     #[test]
