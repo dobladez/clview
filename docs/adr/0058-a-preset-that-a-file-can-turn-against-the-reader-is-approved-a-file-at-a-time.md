@@ -13,16 +13,19 @@ file in an archive. Every preset before LilyPond's at most reads files: PlantUML
 D2's imports, Typst's root, pandoc's input.
 
 LilyPond does what a score tells it. Its Scheme runs any program, and it has no safe mode
-(Evidence). So one `A` on one score would run every later score that the reader opens, from any
-source. [Spec-0025](../specs/0025-external-tools-without-a-shell.md) ships LilyPond as a preset.
+(Evidence). Tectonic, with `--untrusted`, runs no program for a document, but TeX's `\openout`
+writes at any path that the reader can write (Evidence). So one `A` on one file would run every
+later file that the reader opens, from any source.
+[Spec-0025](../specs/0025-external-tools-without-a-shell.md) ships LilyPond, and LaTeX through
+Tectonic, as presets.
 The owner chose the preset with a warning on its card, and asked whether such a format should be
 approved once, for one document (2026-12-19).
 
 ## Decision
 
 - **A preset may carry a warning**: what a file can make its program do. LilyPond's says `run any
-  program`. No other preset has one, and nothing changes for them. `presets` gives the warning by
-  program (`WARNINGS`).
+  program`, and Tectonic's `write over any file that you can write`. No other preset has one, and
+  nothing changes for them. `presets` gives the warning by program (`WARNINGS`).
 - **Its card says the warning**, after the line on what the file is: `A LilyPond file can make
   "lilypond" run any program. Approve it only for a file that you trust.`
 - **`A` approves it for the file at hand alone, until clv quits.** The file is its real path on
@@ -45,6 +48,9 @@ Measured on 2026-12-18, on macOS (arm64), with Homebrew's LilyPond 2.26.0:
   `lilypond --pdf -o <dir>/out score.ly` exited with 0.
 - On 2026-12-19, `\bookOutputName "../escaped"` in a `\book` wrote `escaped.pdf` in the directory
   above `-o`'s.
+- With Tectonic 0.17.0 and `--untrusted`, `\immediate\openout` to an absolute path wrote that file,
+  outside `-o`'s directory, and `tectonic -Zhelp` lists no option that limits where a document
+  writes. The spec's Evidence has the commands.
 
 ## Alternatives considered
 
@@ -54,8 +60,8 @@ Measured on 2026-12-18, on macOS (arm64), with Homebrew's LilyPond 2.26.0:
   for files that can change. A score approved today runs tomorrow, whatever it then says.
 - **Offer a choice on the card: this file, or every file.** clv has one key to approve, and a
   second key or a question would be new to the pager. The config already says "every file".
-- **No preset, only the manual's table.** The reader who writes a table has chosen the program, as
-  ADR-0049 says. The owner chose the preset, with a warning.
+- **No preset, only the manual's tables.** The reader who writes a table has chosen the program, as
+  ADR-0049 says. The owner chose the presets, with a warning.
 - **A sandbox for the command** (Seatbelt on macOS, Landlock on Linux). It could hold LilyPond to
   its files. It needs a design of its own, for both systems, and maybe a dependency.
 
@@ -63,7 +69,7 @@ Measured on 2026-12-18, on macOS (arm64), with Homebrew's LilyPond 2.26.0:
 
 - **Positive:** one `A` runs one file that the reader saw, and nothing that the reader didn't. The
   other presets ask as before.
-- **Accepted:** a reader with many scores presses `A` on each, in each run, or sets
+- **Accepted:** a reader with many scores or LaTeX files presses `A` on each, in each run, or sets
   `approve-tools`. A file approved stays approved when it changes on disk: `r` and auto-reload ask
   nothing. In a list, the status line doesn't say what `A` approved, since the list is made again
   (as for any preset).

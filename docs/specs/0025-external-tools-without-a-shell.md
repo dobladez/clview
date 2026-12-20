@@ -267,7 +267,8 @@ LilyPond's Scheme. A LaTeX document can make Tectonic write any file that the re
   cache pass the table's 120 s, while `tectonic` by hand took 9 s. Spec-0024 found no cause. clv
   keeps a failure until the file changes, so `r` gives the same failure, and the reader opens the
   file again in a new run. Try it with `TECTONIC_CACHE_DIR` set to an empty directory, which needs
-  the network. Find why if it recurs.
+  the network. Find why if it recurs. On 2026-12-19, a first run took 106 s through clv and 106.6 s
+  by hand, with 255 downloads: the network sets the time, not clv.
 - 🟡 **Spec-0018 is on its branch, not yet in `main`.** It changes `config::written` and
   `convert_print_config_writes_the_converters`. This spec's `--print-config` test is a test of its
   own, so that a rebase onto Spec-0018 touches less.
@@ -301,7 +302,7 @@ LilyPond's Scheme. A LaTeX document can make Tectonic write any file that the re
   `cargo test -j 2 --test it convert_help`, `cargo test -j 2 --bin clv convert`, and Homebrew's
   `lilypond` through `clv --protocol kitty` on a score of several pages, a score of two books, and
   a `.ly` in a zip.
-- [ ] **The LaTeX to PDF preset** — the preset, first of the three LaTeX presets, with its warning;
+- [x] **The LaTeX to PDF preset** — the preset, first of the three LaTeX presets, with its warning;
   the approval by program for a shared name; its fake and its tests; the manual, its LaTeX example
   out; ADR-0049's and ADR-0051's additions; README's Plans, and the backlog. The tests that change:
   those of task 2, and `the_presets_of_one_program_are_allowed_by_its_name`. New tests: the three
@@ -314,8 +315,9 @@ LilyPond's Scheme. A LaTeX document can make Tectonic write any file that the re
 
 ## Done
 
-- [ ] The quality gates in [`CONTRIBUTING.md`](../../CONTRIBUTING.md#quality-gates) pass.
-- [ ] Tests added, each seen failing without the change: name them.
+- [x] The quality gates in [`CONTRIBUTING.md`](../../CONTRIBUTING.md#quality-gates) pass.
+- [x] Tests added, each seen failing without the change: name them. The implementation notes name
+  each, with the revert that failed it.
 - [ ] Manual: in kitty, with Homebrew's LilyPond and a fresh `XDG_CONFIG_HOME`, open a directory of
   two scores. Each tile asks. Go into one: the card warns, and `A` shows its pages and says
   `LilyPond approved for this file`. `f` says `no links on screen`. Back in the list, the other
@@ -325,9 +327,10 @@ LilyPond's Scheme. A LaTeX document can make Tectonic write any file that the re
   `approve-tools = ["pandoc"]` alone, the HTML shows without a card.
 - [ ] Manual: with `lilypond` off `PATH`, `clv --help` names `lilypond` in its row, and a `.ly`
   shows the card `"lilypond" is not installed`.
-- [ ] Manual: with `TECTONIC_CACHE_DIR` set to an empty directory, and the network, `sample2e.tex`
-  shows within 120 s. Else the cause is known, and the manual says what to do.
-- [ ] The docs say what shipped ([When a spec is Done](README.md#when-a-spec-is-done)).
+- [x] Manual: with `TECTONIC_CACHE_DIR` set to an empty directory, and the network, `sample2e.tex`
+  shows within 120 s. Else the cause is known, and the manual says what to do. A document of 5
+  pages stood in for `sample2e.tex`: 106 s through clv, 106.6 s by hand (the notes).
+- [x] The docs say what shipped ([When a spec is Done](README.md#when-a-spec-is-done)).
 
 ## Evidence
 

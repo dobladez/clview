@@ -107,3 +107,21 @@ A converter's id is its name with its program (`Converter::id`), since two prese
   reader writes a table that runs `pandoc` for that format.
 - **Revisit when:** a third program reads these formats, or readers who have neither program ask
   which to install.
+
+## Update 2026-12-19: a third program for LaTeX, Tectonic's, first
+
+"Revisit when" names a third program. [Spec-0025](../specs/0025-external-tools-without-a-shell.md)
+adds one for LaTeX alone: Tectonic, which writes TeX's own PDF. The rule stays, and chooses among
+three presets.
+
+- **Tectonic's preset comes first, before Weavon's and pandoc's.** TeX's PDF is the document as its
+  author set it, and a reader installs Tectonic for that. A reader who wants HTML approves `pandoc`
+  or `weavon` alone, and the rule shows it: installed and approved wins over installed.
+- **So a reader who has neither of the three and approved none is told to install `tectonic`** for
+  a LaTeX file, and `weavon` for the seven other formats. The Accepted line above, on `weavon`,
+  holds for those seven.
+- **A reader who approved `pandoc` before sees no change.** With `tectonic` installed and not
+  approved, pandoc's preset is installed and approved, so it shows the file without a question. To
+  get the PDF, the reader adds `tectonic` to `approve-tools`.
+- `approve_tool_tectonic_comes_before_weavon_and_pandoc_for_latex` (`tests/it/convert.rs`) checks
+  the three with fake programs.

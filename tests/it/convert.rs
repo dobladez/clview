@@ -56,6 +56,9 @@ const RED: [u8; 4] = [255, 0, 0, 255];
 /// The color of a notice card's band.
 const NOTICE: [u8; 4] = [221, 230, 240, 255];
 const BLUE: [u8; 4] = [0, 0, 255, 255];
+/// The fake `tectonic`'s drawing ([`crate::view_pager::fake_tectonic`]).
+#[cfg(feature = "word")]
+const GREEN: [u8; 4] = [0, 255, 0, 255];
 
 /// A file of a converter's is shown as what its command writes, by the backend that opens that by
 /// its first bytes: fed on stdin, given by `{in}`, written to `{out}`; and its extension matched in
@@ -360,7 +363,7 @@ fn convert_help_tables_the_external_tools_in_80_columns() {
     let config = format!("approve-tools = [\"graphviz\"]\n[tool.man]\nextensions = [{}]\nrun = [\"/bin/cat\"]\n", extensions.join(", "));
     let (out, err) = help(&home("convert-help-table", &config), Some(&bin));
     assert!(err.is_empty(), "{err}");
-    let listed = "  External tools: man, Graphviz, PlantUML, D2, Typst, LilyPond, reStructuredText, LaTeX, Textile,\n                  MediaWiki, Jupyter, DocBook, OPML, AsciiDoc (see below)\n";
+    let listed = "  External tools: man, Graphviz, PlantUML, D2, Typst, LilyPond, LaTeX, reStructuredText, Textile,\n                  MediaWiki, Jupyter, DocBook, OPML, AsciiDoc (see below)\n";
     assert!(out.contains(listed), "{out}");
     let table = out.get(out.find("External tools (").unwrap()..).unwrap();
     let table = table.get(..table.find("\n\n").unwrap()).unwrap();
@@ -379,6 +382,7 @@ External tools (press A in the pager, or give
   D2                d2        no         not yet      .d2 ```d2
   Typst             typst     no         not yet      .typ
   LilyPond          lilypond  no         not yet      .ly
+  LaTeX             tectonic  no         not yet      .tex .latex
   reStructuredText  weavon    no         not yet      .rst
   LaTeX             weavon    no         not yet      .tex .latex
   Textile           weavon    no         not yet      .textile
@@ -983,20 +987,24 @@ fn approve_tool_help_and_the_template_say_the_presets() {
     // LilyPond's program is in no fake directory of these: approved, it is still missing.
     assert_eq!(row(&said, "LilyPond"), ["LilyPond", "lilypond", "no", "not", "yet", ".ly"], "{said}");
     assert_eq!(row(&help("approve-tools = [\"lilypond\"]\n"), "LilyPond").get(..4), Some(&["LilyPond", "lilypond", "no", "yes"][..]));
+    // LaTeX's first row is Tectonic's, approved by its program's name.
+    assert_eq!(row(&said, "LaTeX"), ["LaTeX", "tectonic", "no", "not", "yet", ".tex", ".latex"], "{said}");
+    assert_eq!(row(&help("approve-tools = [\"tectonic\"]\n"), "LaTeX").get(..4), Some(&["LaTeX", "tectonic", "no", "yes"][..]));
+    assert_eq!(row(&help("approve-tools = [\"latex\"]\n"), "LaTeX").get(..4), Some(&["LaTeX", "tectonic", "no", "not"][..]));
     // Each of the eight formats has a row for Weavon, which the fake directory doesn't hold, then
     // one for pandoc. One approval holds for each of pandoc's formats, and for nothing else.
     let formats = ["reStructuredText", "LaTeX", "Textile", "MediaWiki", "Jupyter", "DocBook", "OPML", "AsciiDoc"];
     let with_pandoc = help("approve-tools = [\"pandoc\"]\n");
     for format in formats {
-        assert_eq!(row(&said, format).get(..4), Some(&[format, "weavon", "no", "not"][..]), "the first row: {said}");
+        assert_eq!(row_of(&said, format, "weavon").get(..4), Some(&[format, "weavon", "no", "not"][..]), "{said}");
         assert_eq!(row_of(&said, format, "pandoc").get(..4), Some(&[format, "pandoc", "yes", "not"][..]), "{said}");
         assert_eq!(row_of(&with_pandoc, format, "pandoc").get(..4), Some(&[format, "pandoc", "yes", "yes"][..]), "{with_pandoc}");
         assert_eq!(row_of(&with_pandoc, format, "weavon").get(..4), Some(&[format, "weavon", "no", "not"][..]), "{with_pandoc}");
     }
     assert_eq!(row_of(&help("approve-tools = [\"weavon\"]\n"), "OPML", "weavon").get(..4), Some(&["OPML", "weavon", "no", "yes"][..]));
     assert_eq!(row_of(&said, "Jupyter", "pandoc").get(5..), Some(&[".ipynb"][..]), "{said}");
-    // `--help` lists each format once, though each has two presets.
-    assert_eq!(said.matches("reStructuredText, LaTeX,").count(), 1, "{said}");
+    // `--help` lists each format once, though LaTeX has three presets and the others two.
+    assert_eq!(said.matches("LilyPond, LaTeX, reStructuredText, Textile,").count(), 1, "{said}");
     assert_eq!(row(&with_pandoc, "Graphviz").get(..4), Some(&["Graphviz", "dot", "yes", "not"][..]), "{with_pandoc}");
     let config = crate::view::tmp("allow-template", "config.toml");
     let _ = std::fs::remove_file(&config);
@@ -1027,7 +1035,7 @@ fn approve_tool_help_and_the_template_say_the_presets() {
     for format in formats {
         assert_eq!(template.lines().filter(|l| *l == format!("# [tool.{format}]")).count(), 1, "{format} in:\n{template}");
     }
-    assert!(!template.contains("weavon"), "{template}");
+    assert!(!template.contains("weavon") && !template.contains("tectonic"), "{template}");
 }
 
 /// D2 is a preset as Graphviz is. Through a pipe, a `.d2` file is refused until D2 is approved, on
@@ -1225,6 +1233,59 @@ fn approve_tool_weavon_comes_before_pandoc_and_the_readiest_of_the_two_shows_a_f
         let said = refused(&on(&nowhere, "a.opml", &["--approve-tools", approved]));
         assert!(
             said.contains(&format!("a.opml: \"{program}\" is not installed. clv shows OPML files by running \"{program}\"")),
+            "{approved}: {said}"
+        );
+    }
+}
+
+/// Tectonic's LaTeX preset comes before Weavon's and pandoc's, and ADR-0051's rule chooses among the
+/// three: installed and approved, else installed, else approved, else the first. With all three
+/// installed, the one that the reader approved shows a `.tex` or a `.latex` file: Tectonic's is
+/// green, by the name of its stem; Weavon's is blue, and pandoc's red. Approved, Tectonic wins over
+/// both. With none approved, Tectonic asks, with its warning. Tectonic alone installed asks, pandoc
+/// approved or not. With none installed, the one approved says that it is missing, and with none
+/// approved too, Tectonic does. `latex`, the format's name, approves nothing.
+#[cfg(feature = "word")]
+#[test]
+fn approve_tool_tectonic_comes_before_weavon_and_pandoc_for_latex() {
+    let dir = pandoc_files("allow-tectonic");
+    std::fs::write(dir.join("weavon.svg"), drawing("blue")).unwrap();
+    std::fs::copy(dir.join("a.tex"), dir.join("a.b.tex")).unwrap();
+    let none = home("allow-tectonic", "");
+    let three = crate::view_pager::fake_tectonic("convert-three", crate::view_pager::fake_weavon("convert-three", true));
+    let on = |path: &str, name: &str, args: &[&str]| shown_on(&none, path, &dir.join(name), args);
+    // How much of the one page shown is each of the three colours.
+    let drawn = |out: &Output, what: &str| {
+        assert!(out.status.success() && out.stderr.is_empty(), "{what}: {}", text(&out.stderr));
+        let pages: Vec<image::RgbaImage> = images(&out.stdout).iter().map(|page| image::load_from_memory(&page.png).unwrap().into_rgba8()).collect();
+        let [page] = pages.as_slice() else { panic!("{what}: {} pages", pages.len()) };
+        [GREEN, BLUE, RED].map(|colour| (colour, count(page, colour)))
+    };
+    let warned = "\"tectonic\" is not approved yet. A LaTeX file can make \"tectonic\" write over any file that you can write: give --approve-tools tectonic to run it.";
+    for name in ["a.tex", "a.latex", "a.b.tex"] {
+        assert_eq!(refused(&on(three, name, &[])), format!("clv: {name}: {warned}\n"), "none approved: Tectonic asks");
+        assert_eq!(refused(&on(three, name, &["--approve-tools", "latex"])), format!("clv: {name}: {warned}\n"), "latex approves nothing");
+        for (approved, colour) in
+            [("tectonic", GREEN), ("pandoc,tectonic", GREEN), ("weavon,tectonic", GREEN), ("weavon", BLUE), ("pandoc", RED), ("pandoc,weavon", BLUE)]
+        {
+            let shown = drawn(&on(three, name, &["--approve-tools", approved]), &format!("{name}, {approved}"));
+            assert!(shown.into_iter().all(|(each, many)| (each == colour) == (many > 100) && (each == colour || many == 0)), "{name}, {approved}");
+        }
+    }
+    // Tectonic alone installed: it asks, pandoc approved or not, and shows the file once approved.
+    let tectonic = crate::view_pager::fake_tectonic("convert-tectonic", "/bin:/usr/bin");
+    for args in [&[][..], &["--approve-tools", "pandoc"][..]] {
+        assert_eq!(refused(&on(tectonic, "a.tex", args)), format!("clv: a.tex: {warned}\n"), "{args:?}");
+    }
+    assert_eq!(colours(&on(tectonic, "a.tex", &["--approve-tools", "tectonic"])), [GREEN], "Tectonic alone");
+    assert_eq!(colours(&on(tectonic, "a.latex", &["--approve-tools", "tectonic"])), [GREEN], "a.latex, by its stem");
+    // None installed: the one approved, else Tectonic, says that it is missing.
+    let nowhere = nothing_installed("allow-tectonic");
+    for (approved, program) in [("", "tectonic"), ("pandoc", "pandoc"), ("weavon", "weavon"), ("pandoc,tectonic", "tectonic")] {
+        let args: &[&str] = if approved.is_empty() { &[] } else { &["--approve-tools", approved] };
+        let said = refused(&on(&nowhere, "a.tex", args));
+        assert!(
+            said.contains(&format!("a.tex: \"{program}\" is not installed. clv shows LaTeX files by running \"{program}\"")),
             "{approved}: {said}"
         );
     }

@@ -2025,20 +2025,26 @@ const READ: [Readable; 8] = [
     ("AsciiDoc", &["adoc", "asciidoc"], "asciidoc", &[]),
 ];
 
-/// The presets, read from their tables: each that reads, which is each ([`tests`]). Weavon's
-/// presets come before pandoc's, which are the last written: with both programs there and
-/// allowed, Weavon shows the file ([`chosen`]). Those that run one program are allowed together,
-/// by that program's name: the reader allows a program, and pandoc is one program for eight
-/// formats, as Weavon is. Any other is allowed by its own name.
+/// The presets, read from their tables: each that reads, which is each ([`tests`]). Tectonic's
+/// LaTeX, then Weavon's presets, come before pandoc's, which are the last written: with the
+/// programs there and allowed, Tectonic shows a LaTeX file, and Weavon the others ([`chosen`]).
+/// Those that run one program are allowed together, by that program's name: the reader allows a
+/// program, and pandoc is one program for eight formats, as Weavon is. A preset that shares its
+/// format's name with another is allowed by its program's name too: `latex` would be one program
+/// of three. Any other is allowed by its own name.
 fn presets() -> Vec<Converter> {
     let mut written = presets_written();
     let pandocs = written.len().saturating_sub(READ.len());
-    written.splice(pandocs..pandocs, read_by(&["weavon", "--compat=pandoc"]));
+    let before_pandoc: Vec<(&'static str, Table)> = std::iter::once(tectonic()).chain(read_by(&["weavon", "--compat=pandoc"])).collect();
+    written.splice(pandocs..pandocs, before_pandoc);
     let mut presets: Vec<Converter> =
         written.into_iter().filter_map(|(name, keys)| converter(name, &keys).ok()).map(|converter| Converter { preset: true, ..converter }).collect();
     let programs: Vec<&'static str> = presets.iter().map(|preset| preset.program).collect();
+    let names: Vec<&'static str> = presets.iter().map(|preset| preset.name).collect();
     for preset in &mut presets {
-        if programs.iter().filter(|program| **program == preset.program).count() > 1 {
+        let shared = programs.iter().filter(|program| **program == preset.program).count() > 1
+            || names.iter().filter(|name| name.eq_ignore_ascii_case(preset.name)).count() > 1;
+        if shared {
             preset.approval = preset.program.to_lowercase();
         }
         preset.warning = WARNINGS.iter().find(|(program, _)| *program == preset.program).map(|(_, effect)| *effect);
@@ -2047,11 +2053,29 @@ fn presets() -> Vec<Converter> {
 }
 
 /// What a file can make a preset's program do, by the program, for those whose files can turn
-/// them against the reader: LilyPond runs a score's Scheme, which may run any program
+/// them against the reader: LilyPond runs a score's Scheme, which may run any program, and TeX's
+/// `\openout` writes at any path, `--untrusted` or not
 /// ([Spec-0025](../../docs/specs/0025-external-tools-without-a-shell.md)). Their cards say it, and
 /// `A` allows them for one file alone
 /// ([ADR-0058](../../docs/adr/0058-a-preset-that-a-file-can-turn-against-the-reader-is-approved-a-file-at-a-time.md)).
-const WARNINGS: [(&str, &str); 1] = [("lilypond", "run any program")];
+const WARNINGS: [(&str, &str); 2] = [("lilypond", "run any program"), ("tectonic", "write over any file that you can write")];
+
+/// The LaTeX preset that runs Tectonic, which writes the document as a PDF into `{outdir}`, named
+/// by its stem. It isn't among [`presets_written`]: a config has one `[tool.LaTeX]`, pandoc's, so
+/// the template writes that one alone. `--untrusted` keeps the document from running a program;
+/// Tectonic fetches the files it needs from its own bundle's address, and a document names no
+/// other.
+fn tectonic() -> (&'static str, Table) {
+    let item = |key: &str, value: Data| Item { key: key.to_owned(), line: 0, value };
+    let texts = |texts: &[&str]| Data::Array(texts.iter().map(|text| Data::Text((*text).to_owned())).collect());
+    let keys = vec![
+        item(EXTENSIONS, texts(&["tex", "latex"])),
+        item(RUN, texts(&["tectonic", "--untrusted", "-o", "{outdir}", "{in}"])),
+        item(OUTPUT, Data::Text("{outdir}/{stem}.pdf".into())),
+        item(TIME, Data::Integer(120)),
+    ];
+    ("LaTeX", Table(keys))
+}
 
 /// `text`, kept for the rest of the run: the converters are read once, and a format's names are
 /// `'static`.
@@ -2821,12 +2845,14 @@ mod tests {
     }
 
     /// The presets that run pandoc are allowed together, by the program's name. A card names its
-    /// own format, and the one name that allows all eight. Every other preset keeps its own name.
+    /// own format, and the one name that allows all eight. Tectonic's shares a format's name with
+    /// two others, so it is allowed by its program's name too. Every other preset keeps its own.
     #[test]
     fn the_presets_of_one_program_are_allowed_by_its_name() {
         let presets = presets();
         for preset in &presets {
-            let wanted = if ["pandoc", "weavon"].contains(&preset.program) { preset.program.to_owned() } else { preset.name.to_lowercase() };
+            let by_program = ["pandoc", "weavon", "tectonic"].contains(&preset.program);
+            let wanted = if by_program { preset.program.to_owned() } else { preset.name.to_lowercase() };
             assert_eq!(preset.key(), wanted, "{}", preset.name);
             assert_eq!(preset.id(), format!("{} by {}", preset.name.to_lowercase(), preset.program));
         }
@@ -2851,6 +2877,13 @@ mod tests {
         }
         let consent = latex.consent(None, None);
         assert_eq!((consent.name.as_str(), consent.value.as_str(), consent.subject.as_str()), ("pandoc", "pandoc", "\"pandoc\""));
+        let Some(tectonic) = of("tectonic") else { panic!("Tectonic's LaTeX") };
+        let consent = tectonic.consent(None, Some("/a.tex"));
+        assert_eq!((consent.name.as_str(), consent.value.as_str(), consent.once), ("tectonic", "tectonic", true));
+        assert_eq!(
+            tectonic.unapproved(true).line,
+            "\"tectonic\" is not approved yet. A LaTeX file can make \"tectonic\" write over any file that you can write: give --approve-tools tectonic to run it."
+        );
         assert_eq!(latex.not_run(), "LaTeX not run: \"pandoc\" is not installed");
         let Some(graphviz) = presets.first() else { panic!("Graphviz") };
         let consent = graphviz.consent(None, None);
@@ -2895,10 +2928,11 @@ mod tests {
             ("LilyPond", "lilypond", 120, true),
         ];
         assert_eq!(names.get(..5), Some(&diagrams[..]));
-        // Weavon's presets come before pandoc's.
+        // Tectonic's LaTeX, then Weavon's presets, come before pandoc's.
+        assert_eq!(names.get(5), Some(&("LaTeX", "tectonic", 120, true)));
         let formats = ["reStructuredText", "LaTeX", "Textile", "MediaWiki", "Jupyter", "DocBook", "OPML", "AsciiDoc"];
-        assert_eq!(names.get(5..13), Some(&formats.map(|format| (format, "weavon", 30, true))[..]));
-        assert_eq!(names.get(13..), Some(&formats.map(|format| (format, "pandoc", 30, true))[..]));
+        assert_eq!(names.get(6..14), Some(&formats.map(|format| (format, "weavon", 30, true))[..]));
+        assert_eq!(names.get(14..), Some(&formats.map(|format| (format, "pandoc", 30, true))[..]));
         let Some([plantuml, d2, typst, lilypond]) = presets.get(1..5) else { panic!("five") };
         // D2 is given its file by path, so that a diagram's imports are found beside it, and writes
         // to stdout: off the network, and the root board alone.
@@ -2917,7 +2951,18 @@ mod tests {
             .map(|(text, pieces)| (text.as_str(), filled(pieces, &Places { input: "IN", dir: "DIR", out: "OUT", outdir: "OUTDIR", stem: "STEM" })));
         assert_eq!(output, Some(("{out}.pdf", "OUT.pdf".to_owned())));
         assert_eq!((lilypond.format.extensions, lilypond.key().as_str(), lilypond.warning), (&["ly"][..], "lilypond", Some("run any program")));
-        assert!(presets.iter().filter(|preset| preset.warning.is_some()).all(|preset| preset.program == "lilypond"));
+        // Tectonic writes the PDF into `{outdir}`, by the stem; a document can make it write any
+        // file, which its warning says.
+        let Some(tectonic) = presets.get(5) else { panic!("Tectonic") };
+        assert_eq!(texts(&tectonic.run), ["tectonic", "--untrusted", "-o", "OUTDIR", "IN"]);
+        let output = tectonic
+            .output
+            .as_ref()
+            .map(|(text, pieces)| (text.as_str(), filled(pieces, &Places { input: "IN", dir: "DIR", out: "OUT", outdir: "OUTDIR", stem: "STEM" })));
+        assert_eq!(output, Some(("{outdir}/{stem}.pdf", "OUTDIR/STEM.pdf".to_owned())));
+        assert_eq!((tectonic.format.extensions, tectonic.warning), (&["tex", "latex"][..], Some("write over any file that you can write")));
+        let warned: Vec<&str> = presets.iter().filter(|preset| preset.warning.is_some()).map(|preset| preset.program).collect();
+        assert_eq!(warned, ["lilypond", "tectonic"]);
         assert_eq!((d2.format.extensions, d2.format.fences, d2.key().as_str()), (&["d2"][..], &["d2"][..], "d2"));
         // Each of pandoc's and of Weavon's names its format, and reads nothing but its input. A
         // notebook's plots are written into the HTML. Weavon is told to behave as pandoc does.

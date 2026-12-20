@@ -60,9 +60,9 @@ Use [`template.md`](template.md) as the starting point.
 | 0046 | [The place of `import` sets which wins, and clv never edits the config](0046-the-place-of-import-sets-which-wins-and-clv-never-edits-the-config.md) | Accepted |
 | 0047 | [Presentations drawn by deckcraft in a worker process, capped at 2 GiB and 5 s a request](0047-presentations-drawn-by-deckcraft-in-a-worker-process.md) | Accepted; the steps of animations and their cap, updated 2026-12-04 |
 | 0048 | [Page keys go on into a list's next file, past a stop and a pause](0048-page-keys-go-on-into-the-next-file-past-a-stop.md) | Accepted |
-| 0049 | [External tools run the reader's programs, and the presets ask first](0049-converters-run-the-readers-programs-and-presets-ask-first.md) | Accepted; `output`, a file that the program names itself, updated 2026-12-19 |
+| 0049 | [External tools run the reader's programs, and the presets ask first](0049-converters-run-the-readers-programs-and-presets-ask-first.md) | Accepted; `output`, a file that the program names itself, and a shared format's name approved by its program, updated 2026-12-19 |
 | 0050 | [The strongest claim on a file wins, by what it rests on](0050-the-strongest-claim-on-a-file-wins-by-what-it-rests-on.md) | Accepted |
-| 0051 | [Of two presets for a file, the readiest runs, and Weavon's comes before pandoc's](0051-of-two-presets-for-a-file-the-readiest-runs.md) | Accepted |
+| 0051 | [Of two presets for a file, the readiest runs, and Weavon's comes before pandoc's](0051-of-two-presets-for-a-file-the-readiest-runs.md) | Accepted; Tectonic's LaTeX first of three, updated 2026-12-19 |
 | 0052 | [CI keeps its dependencies in a cache of its own, pruned to what the run's builds used](0052-ci-keeps-its-dependencies-in-a-cache-of-its-own.md) | Accepted |
 | 0053 | [CI runs the tests on a thread a core](0053-ci-runs-the-tests-on-a-thread-a-core.md) | Accepted |
 | 0054 | [A config brought up to the template is written beside it, never over it](0054-a-config-brought-up-to-the-template-is-written-beside-it.md) | Accepted |

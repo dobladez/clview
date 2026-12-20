@@ -1294,7 +1294,10 @@ a `/` and `{stem}` alone. `ran` fills it, and refuses a name that `{stem}` made 
   `--approve-tools` and `Consent::allow` adds to. `Converter::key` is the preset's own name in
   lowercase (`graphviz`). Where presets run one program, `presets` gives them the program's name
   as their key: the eight pandoc presets share `pandoc`, and one approval allows them all, as
-  Weavon's eight share `weavon`.
+  Weavon's eight share `weavon`. A preset whose format's name another preset has too gets its
+  program's name as well: Tectonic's LaTeX preset is `tectonic`, since `latex` would name one of
+  three. `presets` makes Tectonic's table (`tectonic`), as it makes Weavon's, and puts it before
+  them: the template writes one `[tool.LaTeX]`, pandoc's.
   `Converter::id` stays a converter's own: its name with its program, since Weavon's preset and
   pandoc's share a format's name. `REFUSED` and `MISSING` hold ids, so a warning
   names the format that did not run, and `Backend::refused` gives one consent for each key.
@@ -1335,7 +1338,8 @@ a `/` and `{stem}` alone. `ran` fills it, and refuses a name that `{stem}` made 
   document whose block was refused. In a list, `asked_again` makes the list
   again, with the tiles that asked left out of the old ones, so that they open anew. Through a
   pipe, `view` refuses a source that has a consent, and names the option.
-- **A preset with a warning** (`Converter::warning`, from `WARNINGS` by program: LilyPond's)
+- **A preset with a warning** (`Converter::warning`, from `WARNINGS` by program: LilyPond's and
+  Tectonic's)
   is approved for one file at a time
   ([ADR-0058](adr/0058-a-preset-that-a-file-can-turn-against-the-reader-is-approved-a-file-at-a-time.md)).
   `converted` asks the input for its place (`Input::place`: its real path, or its path in its

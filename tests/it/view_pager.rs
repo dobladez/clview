@@ -6916,6 +6916,31 @@ pub(crate) fn fake_lilypond(test: &str) -> &'static str {
     Box::leak(format!("{}:/bin:/usr/bin", dir.display()).into_boxed_str())
 }
 
+/// A `PATH` for a [`Terminal`] that finds a fake `tectonic` first, in a directory of `test`'s own,
+/// then `rest`. The fake takes the command of clv's LaTeX preset alone, `tectonic --untrusted -o
+/// <a directory> <a file named .tex or .latex>`, and fails on any other, saying which. Into that
+/// directory it writes a green drawing, named as Tectonic names its PDF: the file's name without
+/// its last extension, then `.pdf`. So a page drawn green says that Tectonic's preset ran.
+#[cfg(feature = "convert")]
+pub(crate) fn fake_tectonic(test: &str, rest: &str) -> &'static str {
+    use std::os::unix::fs::PermissionsExt as _;
+    let dir = std::env::temp_dir().join(format!("clview-fake-tectonic-{test}-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let green = dir.join("green.svg");
+    std::fs::write(&green, filled("#00ff00")).unwrap();
+    let cat = ["/bin/cat", "/usr/bin/cat"].into_iter().find(|cat| Path::new(cat).is_file()).unwrap();
+    let preset = r#"[ "$#" = 4 ] && [ "$1" = --untrusted ] && [ "$2" = -o ] && [ -d "$3" ]"#;
+    let named = r#"name=${4##*/}; case "$name" in *.tex|*.latex) ;; *) echo "fake tectonic: not a LaTeX file: $4" >&2; exit 2 ;; esac"#;
+    let script = format!(
+        "#!/bin/sh\n{preset} || {{ echo \"fake tectonic: not the preset's command: $*\" >&2; exit 2; }}\n{named}\nexec {cat} '{}' > \"$3/${{name%.*}}.pdf\"\n",
+        green.display()
+    );
+    let program = dir.join("tectonic");
+    std::fs::write(&program, script).unwrap();
+    std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+    Box::leak(format!("{}:{rest}", dir.display()).into_boxed_str())
+}
+
 /// A LilyPond score for the fake `lilypond`, which draws [`filled`] with `fill`: a `\version` line,
 /// which the fake leaves out, before the drawing.
 #[cfg(feature = "convert")]
@@ -7435,6 +7460,32 @@ fn approve_tool_a_lilypond_file_is_approved_for_this_file_alone() {
     assert_eq!(corners(&view.text()), [NOTICE, NOTICE], "the next run asks again");
     view.press("q");
     assert!(view.finish().success());
+}
+
+/// Tectonic's LaTeX preset carries a warning too. With `tectonic` and `pandoc` installed and
+/// neither approved, a `.tex` file's card warns and asks for `tectonic`, for this file. `A` shows
+/// TeX's PDF, green, and says so; the autosave file keeps no `tectonic`.
+#[cfg(all(feature = "convert", feature = "svg", feature = "word"))]
+#[test]
+fn approve_tool_a_tex_file_asks_for_tectonic_for_this_file_alone() {
+    if !pty_works() {
+        return;
+    }
+    let terminal = Terminal { path: Some(fake_tectonic("allow-tex", fake_dot("allow-tex"))), ..KITTY };
+    let (config, auto) = autosave_config("approve-tool-tex", "", "");
+    let tex = crate::view::tmp("approve-tool-tex", "a.b.tex");
+    std::fs::write(&tex, "\\documentclass{article}\n\\begin{document}\nWords.\n\\end{document}\n").unwrap();
+    let command = format!("exec '{BIN}' '{}' --config '{config}'", tex.display());
+    let mut view = Session::start_command(terminal, &command, 100, 40);
+    view.wait_until("its card", |t| t.contains("page 1/1") && t.contains("\"tectonic\" for this file"));
+    assert_eq!(corners(&view.text()), [NOTICE], "the card");
+    let before = view.text().len();
+    view.press("A");
+    view.wait_until("approved", |t| t.get(before..).is_some_and(|t| t.contains("tectonic approved for this file")));
+    view.wait_until("drawn", |t| t.get(before..).is_some_and(|t| corners(t).last() == Some(&[0, 255, 0])));
+    view.press("q");
+    assert!(view.finish().success());
+    assert!(autosaved(&auto).is_none_or(|lines| !lines.iter().any(|line| line.contains("tectonic"))), "{:?}", autosaved(&auto));
 }
 
 /// A score as a Markdown document's picture is not drawn, and the status line says once the option

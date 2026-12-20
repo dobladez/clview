@@ -2000,6 +2000,7 @@ not:
 | D2 | `d2` | `d2` | `d2 --bundle=false --target= {in} -` | 10 s |
 | Typst | `typ` | none | `typst compile --root {dir} --format pdf {in} {out}` | 20 s |
 | LilyPond | `ly` | none | `lilypond --pdf -dno-point-and-click -o {out} {in}`, with `output = "{out}.pdf"` | 120 s |
+| LaTeX | `tex`, `latex` | none | `tectonic --untrusted -o {outdir} {in}`, with `output = "{outdir}/{stem}.pdf"` | 120 s |
 
 Eight more run `pandoc`, which writes the file as HTML. Each has no fences, may take 30 s, and
 runs `pandoc --sandbox --standalone --from <format> --to html {in}`:
@@ -2019,20 +2020,27 @@ runs `pandoc --sandbox --standalone --from <format> --to html {in}`:
 [Weavon](https://github.com/weavon/weavon), a pandoc written in Rust. Its command is pandoc's
 after `weavon --compat=pandoc`, which makes Weavon behave as pandoc does:
 `weavon --compat=pandoc --sandbox --standalone --from <format> --to html {in}`. You can have
-either program, or both. For a file of these formats, clv chooses between the two presets:
+either program, or both. LaTeX has a third preset, Tectonic's (above), which comes before the two.
+For a file of these formats, clv chooses among its presets:
 
 1. The preset whose program is installed and approved shows the file.
 2. Else the preset whose program is installed asks for your approval.
 3. Else the preset that you approved says that its program is not installed.
 
-Where the two are equal, clv takes Weavon's preset. So with both programs installed and both
-approved, Weavon shows the file, and `approve-tools = ["pandoc"]` alone keeps pandoc. With
-neither program installed and neither approved, the card names `weavon`
-([ADR-0051](adr/0051-of-two-presets-for-a-file-the-readiest-runs.md)).
+Where they are equal, clv takes the first: Tectonic's, then Weavon's. So with both programs
+installed and both approved, Weavon shows the file, and `approve-tools = ["pandoc"]` alone keeps
+pandoc. With neither program installed and neither approved, the card names `weavon`, or
+`tectonic` for a LaTeX file ([ADR-0051](adr/0051-of-two-presets-for-a-file-the-readiest-runs.md)).
+For a LaTeX file:
+
+- With `tectonic` installed and approved, the file shows as TeX's PDF.
+- With `pandoc` approved and `tectonic` not, it shows as pandoc's HTML, without a question. If you
+  approved `pandoc` and want the PDF, add `tectonic` to `approve-tools`.
+- With `tectonic` and `pandoc` installed and neither approved, the card asks for `tectonic`.
 
 clv runs one only once you approve it, because its program can read more than the file: PlantUML's
-`!include`, D2's imports and icons, and Typst's files under its root. `lilypond` can run any
-program, so you approve it for one score at a time (below). You approve `pandoc` once for its
+`!include`, D2's imports and icons, and Typst's files under its root. A file can turn `lilypond`
+and `tectonic` against you, so you approve each for one file at a time (below). You approve `pandoc` once for its
 eight formats, and `weavon` once for its eight. Until you approve it:
 
 - A file shows a notice card in place of the file, whether you open it alone or from a list's
@@ -2067,35 +2075,43 @@ again approves it. The [autosave file](#the-config-file) keeps the choice, as `a
 saved. `approve-tools = ["graphviz", "pandoc"]` in the config, or `--approve-tools graphviz,pandoc`,
 approves them too. clv takes either with any file, since any document's blocks may need a tool.
 
-**A tool that a file can turn against you.** A LilyPond score can run any program, through
-LilyPond's Scheme: LilyPond has no safe mode. So LilyPond's preset warns, and `A` approves it for
-one file at a time:
+**A tool that a file can turn against you.** Two presets run a program that a file can turn
+against you:
+
+- A LilyPond score can run any program, through LilyPond's Scheme. LilyPond has no safe mode.
+- A LaTeX document can make Tectonic write over any file that you can write, with TeX's
+  `\openout`. `--untrusted` keeps it from running a program, but not from writing a file.
+
+So these two presets warn, and `A` approves each for one file at a time:
 
 - The card says the warning after the line on what the file is: `A LilyPond file can make
   "lilypond" run any program. Approve it only for a file that you trust.` Then it says `Press "A"
   to allow clv to use the "lilypond" command for this file alone.`, and how to approve every score.
-- `A` lets clv use `lilypond` for that file alone, until clv quits. The status line says `LilyPond
-  approved for this file`. The autosave file keeps nothing, and the next run asks again.
+  Tectonic's says `A LaTeX file can make "tectonic" write over any file that you can write.`
+- `A` lets clv use the program for that file alone, until clv quits. The status line says
+  `LilyPond approved for this file`, or `tectonic approved for this file`. The autosave file keeps
+  nothing, and the next run asks again.
 - A file is its real path on disk, or its path in an archive. `r` and auto-reload show it again
-  without a question, though it changed. `L` and `H` go to another score, which asks.
-- In a list, each score's tile asks on its own. `A` on one tile shows that score, and the others
+  without a question, though it changed. `L` and `H` go to another file, which asks.
+- In a list, each file's tile asks on its own. `A` on one tile shows that file, and the others
   keep their cards.
-- A score from a pipe, or from `/dev/stdin`, can't be opened again. Its card asks for nothing, and
-  says to give `--approve-tools lilypond`.
+- A file from a pipe, or from `/dev/stdin`, can't be opened again. Its card asks for nothing, and
+  says to give `--approve-tools lilypond` or `--approve-tools tectonic`.
 - A score as a document's picture (`![](score.ly)`) stays out. The status line says once
   `LilyPond not run: give --approve-tools lilypond, or set approve-tools in the config`. `A`
   doesn't approve it, because you never saw the score.
 - `approve-tools = ["lilypond"]` in the config, or `--approve-tools lilypond`, approves `lilypond`
-  for every score, as for any preset.
+  for every score, as for any preset. `tectonic` does the same for every LaTeX file.
 
 Why one file at a time is in
 [ADR-0058](adr/0058-a-preset-that-a-file-can-turn-against-the-reader-is-approved-a-file-at-a-time.md).
 
 **The name that approves a tool.** Graphviz, PlantUML, D2, Typst and LilyPond are each approved by
-the format's name: `graphviz`, `plantuml`, `d2`, `typst`, `lilypond`. The eight formats that pandoc reads are
-approved together, by the program's name: `approve-tools = ["pandoc"]`, `--approve-tools pandoc`,
-or `A` on the card of any of them. Weavon's eight presets are approved the same way, by `weavon`.
-An approval of one program is not an approval of the other. The card names the file's format and
+the format's name: `graphviz`, `plantuml`, `d2`, `typst`, `lilypond`. The eight formats that pandoc
+reads are approved together, by the program's name: `approve-tools = ["pandoc"]`, `--approve-tools
+pandoc`, or `A` on the card of any of them. Weavon's eight presets are approved the same way, by
+`weavon`. Tectonic's LaTeX preset is approved by `tectonic`, since three presets have the name
+LaTeX: `latex` approves none of them. An approval of one program is not an approval of another. The card names the file's format and
 the program:
 
 ```
@@ -2108,12 +2124,13 @@ After `A`, the status line says `pandoc approved`, and a file of another of the 
 shows without a question.
 
 A table of yours with a preset's name, in any case, takes its place and runs without a question.
-For one of the eight formats, it takes the place of both presets of that name, Weavon's and
-pandoc's. `--generate-config` writes the presets as tables, commented out, for you to copy. For
-each of the eight formats it writes pandoc's table alone, because a config can't have two tables
-of one name. `clv --help` lists
-the external tools last, in a table, where each of the eight formats has a row for Weavon and a
-row for pandoc: for each, its format, its program, whether clv found the
+For one of the eight formats, it takes the place of every preset of that name: Weavon's and
+pandoc's, and Tectonic's for LaTeX. So a `[tool.LaTeX]` or `[tool.LilyPond]` table that you wrote
+before clv shipped these presets still wins. `--generate-config` writes the presets as tables,
+commented out, for you to copy. For each of the eight formats it writes pandoc's table alone,
+because a config can't have two tables of one name. `clv --help` lists the external tools last,
+in a table, where each of the eight formats has a row for Weavon and a row for pandoc, and LaTeX a
+row for Tectonic before them: for each, its format, its program, whether clv found the
 program on `PATH` (`Installed`), whether you approved it (`yes`, `not yet`, or `your config` for a
 table of yours), and its files, the extensions then the fences. A long program's path is cut, its
 end kept after a `…`, and the heading is wrapped, so that the table fits 80 columns. `--help` reads the config as a
@@ -2185,28 +2202,18 @@ A LilyPond score has these known differences:
 - `-dno-point-and-click` leaves out the link that LilyPond puts on each note to its place in the
   score's text, so `f` labels no note.
 
-**LaTeX to PDF.** clv ships no preset for it, but a table of yours shows it. Tectonic names its PDF
-after its input, so the table names that PDF with `output`:
+Tectonic's LaTeX preset has these known differences:
 
-```toml
-[tool.LaTeX]
-extensions = ["tex", "latex"]
-run = ["tectonic", "--untrusted", "-o", "{outdir}", "{in}"]
-output = "{outdir}/{stem}.pdf"
-time = 120
-```
-
-- `--help` names `tectonic`. When it is missing, the file's card says so.
-- The `[tool.LaTeX]` table takes the place of the two LaTeX presets. So clv shows a `.tex` file as
-  Tectonic's PDF, not as HTML.
 - `--untrusted` keeps Tectonic from running a program for the document (`\write18`). It doesn't
   keep a document from writing a file: TeX's `\openout` writes a file at any path that you can
-  write to, outside `{out}`'s directory too. Open only the LaTeX files that you trust.
+  write to, outside `{outdir}` too. So the preset warns (above).
 - Tectonic reads the files that a document includes, and its pictures, from beside the file. It
-  reads a file by an absolute path too.
-- Tectonic downloads the TeX files that a document needs into its cache, once. So a first run
-  needs the network, and takes longer than the runs after it. If the first run passes the table's
-  `time`, clv stops it: run `tectonic` on the file once yourself, then open it again.
+  reads a file by an absolute path too. A document from a pipe or in an archive has nothing beside
+  it, so an `\input` of a file beside it fails.
+- Tectonic downloads the TeX files that a document needs into its cache, once, from its bundle's
+  address. A document can't name another address. So a first run needs the network, and takes
+  longer than the runs after it. If the first run passes the preset's 120 s, clv stops it: run
+  `tectonic` on the file once yourself, then open it again.
 
 Why external tools work this way is in
 [ADR-0049](adr/0049-converters-run-the-readers-programs-and-presets-ask-first.md).

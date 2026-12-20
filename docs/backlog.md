@@ -50,32 +50,6 @@ into. Other ebook formats: MOBI, AZW, FB2.
 As in a file's pages: `n` and `N` among the names that match, the list not narrowed, and the filter
 by name on a key of its own, so `/` means one thing everywhere.
 
-### External tools without a shell
-
-LilyPond and Tectonic write their PDF under a name of their own. `lilypond -o x` writes `x.pdf`,
-and `tectonic -o <dir>` names the PDF after its input. So the manual's tables for them run `sh` to
-move the PDF to `{out}` ([External tools](usage.md#external-tools)). `--help` then names `sh` as
-the program. A missing `lilypond` fails with the shell's message, not with the card that says that
-it is not installed. [Spec-0024](specs/0024-ship-more-external-tools-pandoc-and-d2.md) found this.
-It is also why the two are examples and not presets.
-
-Two keys of a table could fix it:
-
-- `output` would name the file that clv reads after the command. Two new placeholders would help:
-  `{outdir}` for clv's private directory, and `{stem}` for the input's name without its extension.
-  LilyPond's table would run `lilypond --pdf -o {out} {in}` with `output = "{out}.pdf"`.
-  Tectonic's would run `tectonic --untrusted -o {outdir} {in}` with `output = "{outdir}/{stem}.pdf"`.
-  `run` then names the real program, so `--help`, the card and the messages name it too. clv would
-  read the file as it reads `{out}`: a regular file in its private directory, never a link. With
-  `output`, LilyPond and LaTeX to PDF could become presets.
-- `needs` would name the programs that a command runs through `sh`, for a true pipeline such as
-  `gunzip -c "$1" | dot -Tsvg`. clv would look for each before it runs the command. The card
-  would then name the program that is missing.
-
-A wrapper script would not do as much. It would need an install of its own beside clv, which is
-Rust only. `--help` and the card would name the wrapper, not the program that is missing. clv can
-do what the wrapper would do, with `output`.
-
 ### A config file
 
 clv has a config file ([The config file](usage.md#the-config-file),
@@ -437,6 +411,17 @@ pressed again, so a key goes on only after a pause of 400 ms. The kitty keyboard
 report each key's event: a press, a repeat, or a release. With it, a new press could go on at once,
 and a repeat could stay at the stop. Not every terminal speaks the protocol, so the pause would stay
 for the others. Inside tmux, whether the events reach clv needs a check.
+
+### External tools without a shell
+
+A table's `output` names a file that the program names itself
+([Spec-0025](specs/0025-external-tools-without-a-shell.md)), so LilyPond and Tectonic run without
+`sh`, as presets. A true pipeline still needs `sh`, such as `gunzip -c "$1" | dot -Tsvg`. Then
+`--help` names `sh` as the program, and a missing program fails with the shell's message, not with
+the card that says that it is not installed.
+
+`needs` would name the programs that a command runs through `sh`. clv would look for each before
+it runs the command. The card would then name the program that is missing.
 
 ### An external tool's output that follows the window and the theme
 

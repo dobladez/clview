@@ -80,3 +80,55 @@ changes from its plan, surprises, and what a later reader would want.
 - Gates: `cargo fmt --check`, clippy with `-D warnings` (an `assert_eq!` of a bool became
   `assert!`), and `cargo test -j 2 -- --test-threads=4`: 818 unit tests passed (one ignored), 13
   of the docs, 506 integration tests.
+
+## Task 3: the LaTeX to PDF preset
+
+- `tectonic()` makes the table in code, as `read_by` makes Weavon's, and `presets` splices it with
+  Weavon's at `len - READ.len()`. `presets_written` doesn't hold it, so the template writes one
+  `[tool.LaTeX]`, pandoc's, and `the_template_uncommented_is_no_config` still holds.
+- The approval by program for a shared format's name is one more condition in `presets`, beside
+  the program that runs several presets. Only Tectonic's preset changes: pandoc's and Weavon's had
+  their programs' names already.
+- `WARNINGS` gains Tectonic's line. Everything else of Task 2 holds for it unchanged: the card, the
+  approval of one file, the pager's `once`.
+- `--help`'s first listing ("External tools: …") now reads `LilyPond, LaTeX, reStructuredText`:
+  a format is listed where its first preset is. Two tests changed for it.
+- The manual: Tectonic's row in the presets' table; the rule among three for LaTeX, with what a
+  reader who approved `pandoc` does to get the PDF; the warning section for both programs; the
+  approval by `tectonic`; a former table that still wins; Tectonic's known differences (it writes
+  any file, it reads beside the file, a first run needs the network). The example table came out.
+- The backlog's entry keeps `needs` alone, under its heading, now among the ideas not yet planned,
+  since README's Plans bullet came out.
+- Verify with Homebrew's Tectonic 0.17.0, a warm cache, through `clv --protocol kitty
+  --approve-tools tectonic`: a document of 15 sections printed 5 pages in 0.4 s; a `.tex` that
+  `\input`s `part.tex` beside it printed 1 page in 0.2 s; a zip with a `.tex` printed its page.
+  A zip of `main.tex` and `part.tex` failed `main.tex`'s tile with `tectonic failed (exit status
+  1): error: in.tex:5: ! LaTeX Error: File 'part.tex' not found.`, as the manual says. Nothing was
+  left beside the inputs. Without the option, the file was refused with the warning. `sample2e.tex`
+  isn't on this machine outside Tectonic's bundle, so the long document stood in for it. A link to
+  a `.tex` (`f`) is left for the manual check in kitty.
+- Seen failing, each by a revert copied aside and back (`cmp`):
+  - No Tectonic preset: `the_presets_of_one_program_are_allowed_by_its_name`,
+    `the_presets_read_and_a_commands_env_is_its_own`,
+    `convert_help_tables_the_external_tools_in_80_columns`,
+    `approve_tool_tectonic_comes_before_weavon_and_pandoc_for_latex`,
+    `approve_tool_help_and_the_template_say_the_presets`, and
+    `approve_tool_a_tex_file_asks_for_tectonic_for_this_file_alone`.
+  - Tectonic's after Weavon's: the same four integration tests, and
+    `the_presets_read_and_a_commands_env_is_its_own`.
+  - The approval by the format's name (`latex`):
+    `the_presets_of_one_program_are_allowed_by_its_name`, the readiness test, the help test, and
+    the pager test.
+  - No warning for Tectonic: the two unit tests, the readiness test (its line), and the pager test
+    (the card asked for every LaTeX file, and the autosave file kept `tectonic`).
+- Tectonic's first run, the 🟡: with `TECTONIC_CACHE_DIR` set to an empty directory, the document
+  of 5 pages took 106 s through `clv --protocol kitty --approve-tools tectonic`, and 106.6 s by
+  hand (`tectonic --untrusted -o <dir> long.tex`, another empty cache). Each run downloaded 255
+  files, 41 MB. So clv adds nothing, and the network sets the time: 120 s is close to it here, and a
+  slower network passes it. The manual says to run `tectonic` once by hand then. The next run took
+  0.33 s. Spec-0024's 9 s by hand had a cache that held most of the bundle already.
+- With `lilypond` off `PATH` (`PATH=/bin:/usr/bin`), `--help` lists `LilyPond  lilypond  no`, and
+  through a pipe a `.ly` is refused with `"lilypond" is not installed`. The card in the pager is
+  left for the manual check, with the two in kitty.
+- Gates: `cargo fmt --check`, clippy with `-D warnings`, and `cargo test -j 2 --
+  --test-threads=4`: 818 unit tests passed (one ignored), 13 of the docs, 508 integration tests.

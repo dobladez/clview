@@ -204,3 +204,15 @@ and `{stem}`, the input's name without its last extension.
   would read it as an option.
 - **A wrapper script was the alternative**, which the backlog weighed. It needs an install of its
   own beside clv, and `--help` and the cards would name the wrapper.
+
+## Update 2026-12-19: a preset that shares its format's name is approved by its program
+
+Spec-0025 adds a third preset named LaTeX, which runs Tectonic. A preset's approval was its
+format's name in lowercase, unless its program ran several presets. Tectonic runs one, so its
+approval would be `latex`. The card would then say `approve-tools = ["latex"]` for one program of
+three, and `--approve-tools latex` would approve Tectonic alone.
+
+- **A preset gets its program's name as its approval where another preset has its format's name
+  too.** Tectonic's LaTeX preset is approved by `tectonic`. No other preset's approval changes:
+  pandoc's and Weavon's were their programs' already.
+- **`latex` approves nothing**, as before. The reader approves a program, never a format.

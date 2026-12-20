@@ -18,6 +18,9 @@ works today. A version's section becomes the notes of its
 - clv shows LilyPond scores through `lilypond`, as PDF. A score can make LilyPond run any program,
   so the card warns, and `A` approves `lilypond` for that score alone, until clv quits. To approve
   every score, set `approve-tools = ["lilypond"]`.
+- clv shows LaTeX files as TeX's PDF through `tectonic`, before Weavon's and pandoc's HTML. A
+  document can make Tectonic write over your files, so `A` approves `tectonic` for that file alone,
+  as for LilyPond. With `pandoc` approved and `tectonic` not, a LaTeX file shows as before.
 
 ### Changed
 
