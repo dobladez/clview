@@ -31,7 +31,7 @@ use super::zipped::Zipped;
 use super::{
     Again, Anchor, Ask, Auto, BACKENDS, Backend, Basis, Bounded, Bounds, Claim, Deferred, Effect, Format, Frame, HEAD, Input, Job, Keys, Landmark,
     Links, MAX_NAME, Named, Near, Numbers, Opened, Pool, Render, Reopenable, Request, Room, Setting, Source, Start, Target, Texts, Told, Value,
-    Values, opener,
+    Values, opened_through, opener,
 };
 use crate::args::{OptionSpec, OwnedOptions, Parsed, Settable, Shape};
 
@@ -373,11 +373,8 @@ fn shown(kept: &Kept, path: &str, options: &Parsed<'_>, room: Option<Room>, read
     let Some(backend) = opener(&others, &document.path, &document.head) else {
         return Err(error("a book is shown as the HTML its chapters make, and no backend opens that".into()));
     };
-    let shown = match room {
-        Some(room) => backend.open_at(document, options, room)?,
-        None => backend.open(document, options)?,
-    };
-    match shown {
+    // A list's tile is the other backend's too: it keeps nothing a tile doesn't.
+    match opened_through(backend, document, options, room, tile)? {
         Opened::Pages(pages) => {
             // A tile's are the whole book's, not yet known.
             let contents = left.contents.place().filter(|_| !tile).map(|name| Landmark { called: "Contents", name });

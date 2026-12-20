@@ -16,7 +16,7 @@ Use [`template.md`](template.md) as the starting point.
 | 0002 | [Render SVG with resvg](0002-render-svg-with-resvg.md) | Accepted |
 | 0003 | [Bound what a drawing costs before usvg and resvg spend it](0003-bound-what-a-drawing-costs-before-usvg-and-resvg-spend-it.md) | Accepted |
 | 0004 | [Read a compressed tar through once, into a file nothing names](0004-read-a-compressed-tar-through-once-into-a-file-nothing-names.md) | Accepted |
-| 0005 | [Word documents through wordcraft's readers, layout and renderer](0005-word-documents-through-wordcrafts-readers-layout-and-renderer.md) | Accepted |
+| 0005 | [Word documents through wordcraft's readers, layout and renderer](0005-word-documents-through-wordcrafts-readers-layout-and-renderer.md) | Accepted; its second layout for a document shown alone superseded by ADR-0055 |
 | 0006 | [Spreadsheets printed by gridcraft to a PDF the PDF backend shows](0006-spreadsheets-printed-by-gridcraft-to-a-pdf-the-pdf-backend-shows.md) | Accepted |
 | 0007 | [vectorcraft drawings through its format and renderer](0007-vectorcraft-drawings-through-its-format-and-renderer.md) | Superseded by ADR-0008 |
 | 0008 | [No vectorcraft backend for its own format alone](0008-no-vectorcraft-backend-for-its-own-format-alone.md) | Accepted |
@@ -66,6 +66,7 @@ Use [`template.md`](template.md) as the starting point.
 | 0052 | [CI keeps its dependencies in a cache of its own, pruned to what the run's builds used](0052-ci-keeps-its-dependencies-in-a-cache-of-its-own.md) | Accepted |
 | 0053 | [CI runs the tests on a thread a core](0053-ci-runs-the-tests-on-a-thread-a-core.md) | Accepted |
 | 0054 | [A config brought up to the template is written beside it, never over it](0054-a-config-brought-up-to-the-template-is-written-beside-it.md) | Accepted |
+| 0055 | [A document shown alone keeps its layout for its first render](0055-a-document-shown-alone-keeps-its-layout-for-its-first-render.md) | Accepted |
 
 ## When to write one
 

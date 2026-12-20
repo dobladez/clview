@@ -133,12 +133,16 @@ AVIF, colour profiles, and an animation's frames as its pages. zstd and 7z; a co
   not, which the drawing's limits don't count. A cap on a `<style>`'s size before it is parsed, or
   usvg and resvg in a worker process as the labels' Blitz is
   ([ADR-0026](adr/0026-an-svgs-html-labels-in-a-worker-process-capped-on-cpu-time-and-heap.md)).
-- Quicker to open a document. clv lays a Markdown, HTML, Word, Org or epub document out twice to
-  show it: to open it, and again for its first render
-  ([ADR-0005](adr/0005-word-documents-through-wordcrafts-readers-layout-and-renderer.md)). The first
-  render could take the open's layout, which halves the wait. The layout must not stay with a
-  list's file that is opened but never rendered. A book's pictures are measured by opening the
-  `.epub` again for each picture: a book of 10,061 pictures opens it 20,000 times.
+- Quicker to open a list's document. clv lays a list's Markdown, HTML, Word, Org or epub file out
+  twice to show its tile: to open it, and again for its first render. A file shown alone is laid
+  out once
+  ([ADR-0055](adr/0055-a-document-shown-alone-keeps-its-layout-for-its-first-render.md)). A
+  document compressed alone (`report.rtf.gz`) is still laid out twice, since the tar backend opens
+  it with `Backend::open`, which gives no room.
+- A book's pictures are measured by opening the `.epub` twice for each picture: 1 KiB for the
+  book's backend, then 64 KiB for the image backend. A document measures 1,024 pictures at most,
+  so a book of 10,061 pictures opens its file 2,266 times for a layout. That took 21 ms of an
+  open of 330 ms. One read for each picture would halve it.
 - A list's Markdown, HTML and Org documents could have a tile of their first page alone, as books
   do ([ADR-0041](adr/0041-a-books-tile-is-its-first-page-alone.md)).
 

@@ -1,0 +1,17 @@
+[package]
+name = "measure"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+# Standalone, its own workspace: not part of clv's build. Writes the synthetic documents that
+# ADR-0055's numbers were measured on: `cargo run --release -- samples <directory>`. `bench.sh`
+# then times a `clv` on them. zip at the version clv builds.
+[workspace]
+
+[dependencies]
+zip = { version = "=9.5.1", default-features = false, features = ["deflate-flate2-zlib-rs"] }
+png = "0.18"
+
+[profile.release]
+debug = false

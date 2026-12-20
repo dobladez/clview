@@ -1096,6 +1096,18 @@ pub(crate) fn shown_by<'b>(input: Input, backends: &[&'b dyn Backend]) -> Option
     opener(backends, &input.path, &input.head).map(|backend| (backend, input))
 }
 
+/// `input` opened by `backend`, for a backend that shows its file as another's (an Org document as
+/// the HTML that it is written as): for `room` if the viewer gave one, and as a list's tile if `tile`.
+/// A tile goes on as a tile, so that the other backend keeps of it only what it keeps of a tile:
+/// the documents' backend keeps no layout of one.
+pub(crate) fn opened_through(backend: &dyn Backend, input: Input, options: &Parsed<'_>, room: Option<Room>, tile: bool) -> Result<Opened, String> {
+    match room {
+        Some(room) if tile => backend.open_tile(input, options, room),
+        Some(room) => backend.open_at(input, options, room),
+        None => backend.open(input, options),
+    }
+}
+
 /// The one of `backends` that opens the file at `path`, which starts with `head`: the one whose
 /// claim on it is the strongest ([`claims`], [`chosen`]).
 pub(crate) fn opener<'b>(backends: &[&'b dyn Backend], path: &str, head: &[u8]) -> Option<&'b dyn Backend> {
@@ -1736,6 +1748,54 @@ pub(crate) mod tests {
     const DIR: Fake = Fake { name: "dir", shows: "directories", magic: b"\0dir", options: &[], holds: false };
     /// Files that hold files.
     pub(crate) const ARCHIVE: Fake = Fake { name: "archive", shows: "archives", magic: b"\0arc", options: &[], holds: true };
+
+    /// A backend that opens nothing, and says which way it was asked to.
+    struct Asked;
+
+    impl Backend for Asked {
+        fn name(&self) -> &'static str {
+            "asked"
+        }
+        fn shows(&self) -> &'static str {
+            "nothing"
+        }
+        fn formats(&self) -> Vec<Format> {
+            Vec::new()
+        }
+        fn credits(&self) -> &[&'static str] {
+            &[]
+        }
+        fn options(&self) -> &'static [OptionSpec] {
+            &[]
+        }
+        fn claim(&self, _path: &str, _head: &[u8]) -> Option<Claim> {
+            None
+        }
+        fn open(&self, _input: Input, _options: &Parsed<'_>) -> Result<Opened, String> {
+            Err("with no room".into())
+        }
+        fn open_at(&self, _input: Input, _options: &Parsed<'_>, room: Room) -> Result<Opened, String> {
+            Err(format!("at {} columns", room.cols))
+        }
+        fn open_tile(&self, _input: Input, _options: &Parsed<'_>, room: Room) -> Result<Opened, String> {
+            Err(format!("a tile at {} columns", room.cols))
+        }
+    }
+
+    /// A backend that shows its file as another's passes on how it was asked to open it: a list's
+    /// tile as a tile, which the other backend may keep less of.
+    #[test]
+    fn a_file_shown_as_anothers_is_opened_the_way_it_was_asked_for() {
+        let room = Room { cols: 100, rows: 40, cell_w: 10.0, cell_h: 20.0, gap: 2, per_row: None };
+        let asked = |room: Option<Room>, tile: bool| {
+            let input = Input::held("a.html".into(), Vec::new(), Arc::new(|| Ok(Vec::new())));
+            opened_through(&Asked, input, &Parsed::default(), room, tile).err()
+        };
+        assert_eq!(asked(Some(room), true).as_deref(), Some("a tile at 100 columns"));
+        assert_eq!(asked(Some(room), false).as_deref(), Some("at 100 columns"));
+        assert_eq!(asked(None, false).as_deref(), Some("with no room"));
+        assert_eq!(asked(None, true).as_deref(), Some("with no room"), "a tile is shown in a room");
+    }
 
     #[test]
     fn the_first_backend_that_opens_a_file_opens_it() {

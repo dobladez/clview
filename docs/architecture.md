@@ -539,7 +539,12 @@ for its tile through `Backend::open_tile`, which calls `open_at` by default. A b
 what the tile's page needs there. The source it gives then says so (`Source::tile`), and the pager
 lays it out again, whole, when the reader goes into it. The epub backend does this
 ([ADR-0041](adr/0041-a-books-tile-is-its-first-page-alone.md)), and so does the PDF backend
-([ADR-0042](adr/0042-a-pdfs-tile-is-the-file-itself-measured-by-hayro.md)).
+([ADR-0042](adr/0042-a-pdfs-tile-is-the-file-itself-measured-by-hayro.md)). The documents' backend
+keeps no layout of a file that it opens so
+([ADR-0055](adr/0055-a-document-shown-alone-keeps-its-layout-for-its-first-render.md)). A backend
+that shows its file as another's passes a tile on as a tile, so that the other backend keeps of
+it only what it keeps of a tile: the Org and epub backends through `source::opened_through`, and
+the external tools through `convert::Open`.
 
 A backend says what it shows in a word or two (`Backend::shows`: "PDFs", "documents"), which
 messages and `--help` give, and which formats (`Backend::formats`): each a `Format`, its name, the
@@ -748,11 +753,16 @@ through its command) and that a key means one setting
   4 KiB and reading only the tag's `viewBox`, since merman's SVG has no background and an SVG is shown
   on the terminal's ([ADR-0031](adr/0031-mermaid-diagrams-through-merman-in-a-worker-process.md)).
 - **A document** goes through wordcraft's readers, layout and renderer, not its engine, whose PDF
-  export needs patches. It is read and laid out to open, and keeps only where its bytes are, its
-  pages' sizes and which body paragraphs each page has; its renderer or pool reads and lays it out
-  again on its first render, and keeps that
+  export needs patches. It is read and laid out to open, and keeps where its bytes are, its
+  pages' sizes and which body paragraphs each page has. A document shown alone
+  (`Backend::open_at`) keeps that layout too (`Document::opened`). Its first render, search or
+  links take the layout (`Document::laid`), so clv lays the document out once to show it
+  ([ADR-0055](adr/0055-a-document-shown-alone-keeps-its-layout-for-its-first-render.md)). A document
+  laid out again for other values or another room (`Document::at`) keeps its layout the same way.
+  A list's file (`Backend::open_tile`) and a file opened with no room (`Backend::open`) keep no
+  layout. Their renderer or pool reads the file and lays it out on its first render, and keeps that
   ([ADR-0005](adr/0005-word-documents-through-wordcrafts-readers-layout-and-renderer.md)). A pool
-  and a search share that layout ([A document's text](#a-documents-text-wordcraftrs)).
+  and a search share one layout ([A document's text](#a-documents-text-wordcraftrs)).
   HTML comes through wordcraft's importer as a fragment (`html::import_with`), whose text takes the
   document's styles, not as a web page (`import_on`), which sets Times New Roman over them
   ([ADR-0017](adr/0017-htmls-style-rules-apply-as-far-as-wordcraft-reads-them.md)), on a page the
@@ -961,7 +971,7 @@ through its command) and that a key means one setting
   apart for each, 800,000 `href="#x"` in a chapter 2,000 directories deep took 23 s.
   `a_path_from_the_top_is_the_one_found_name_by_name` holds it to the plain way, name by name. The
   document is handed on as a held `Input`: its `Again` assembles it again from the `Plan` kept,
-  for the first render and each relayout, asking the worker nothing; its `Near` (`epub::near`)
+  for the first render of a list's tile and each relayout, asking the worker nothing; its `Near` (`epub::near`)
   reads a picture from the book by its very name in the zip, with its first bytes alone for its
   size, and refuses one the book protects. What the backend gives is wrapped in a `Book`, which hands every `Source` method on, the
   source a relayout's job makes too; puts the chapters left out or protected among the first page's
@@ -2415,7 +2425,7 @@ A match's rectangles say which page it is on, for its tint and where the view go
 `--pages`, a match in such a row's part on a page not given is still counted (usage says so). Its `texts::Answer` (`wordcraft::Reader`) reads from the layout the
 pool renders with: `Document::shared` hands the pool and the search one `Cache` while either holds
 it, through a `Weak`, so a search after the first render costs no second layout (some 200 MB for
-500 pages), a `/` before it lays the document out for the pool, and a fresh pool (`Pager::enter`)
+500 pages), a `/` before it takes the layout the document opened with, or lays the document out, for the pool, and a fresh pool (`Pager::enter`)
 still lets go of what the old one held once no search holds it either. A list's tile renders
 through its own (`renderer()`) and never searches. No worker process: what a document costs to lay
 out is bounded before it is ([ADR-0012](adr/0012-bound-what-markdown-and-html-cost-by-their-marks-and-text.md)),

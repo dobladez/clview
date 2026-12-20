@@ -1,6 +1,6 @@
 # ADR-0005: Word documents through wordcraft's readers, layout and renderer
 
-- **Status:** Accepted
+- **Status:** Accepted; its second layout for a document shown alone superseded by ADR-0055
 - **Date:** 2026-10-30
 
 ## Context

@@ -31,7 +31,7 @@ use super::slug::slugged;
 use super::worker::{self, Died, FAILED, Session, WALL, Worker};
 use super::{
     Again, Anchor, Ask, Auto, BACKENDS, Backend, Basis, Bounded, Bounds, Claim, Deferred, Effect, Format, HEAD, Input, Job, Keys, Landmark, Links,
-    Named, Numbers, Opened, Pool, Render, Room, Setting, Source, Target, Texts, Told, Value, Values, opener,
+    Named, Numbers, Opened, Pool, Render, Room, Setting, Source, Target, Texts, Told, Value, Values, opened_through, opener,
 };
 use crate::args::{OptionSpec, Parsed, Settable, Shape};
 
@@ -215,11 +215,16 @@ impl Backend for Org {
     /// Laid out for a room of the documents' backend's own: the viewer gives one
     /// ([`Backend::open_at`]).
     fn open(&self, input: Input, options: &Parsed<'_>) -> Result<Opened, String> {
-        opened(input, options, None, convert)
+        opened(input, options, None, convert, false)
     }
 
     fn open_at(&self, input: Input, options: &Parsed<'_>, room: Room) -> Result<Opened, String> {
-        opened(input, options, Some(room), convert)
+        opened(input, options, Some(room), convert, false)
+    }
+
+    /// A list's tile is the other backend's too: it keeps nothing a tile doesn't.
+    fn open_tile(&self, input: Input, options: &Parsed<'_>, room: Room) -> Result<Opened, String> {
+        opened(input, options, Some(room), convert, true)
     }
 }
 
@@ -381,7 +386,7 @@ impl Kept {
 /// The Org document `input` is, given `options`, laid out for `room` if one is given: its text
 /// written as HTML through `convert`, and that HTML opened by the backend that shows it, found as
 /// any file's backend is, by how it starts, never by name.
-fn opened(input: Input, options: &Parsed<'_>, room: Option<Room>, convert: Convert) -> Result<Opened, String> {
+fn opened(input: Input, options: &Parsed<'_>, room: Option<Room>, convert: Convert, tile: bool) -> Result<Opened, String> {
     let path = input.path.clone();
     let made = input.made();
     let error = |e: String| format!("{path}: {e}");
@@ -409,10 +414,7 @@ fn opened(input: Input, options: &Parsed<'_>, room: Option<Room>, convert: Conve
     let Some(backend) = opener(&others, &document.path, &document.head) else {
         return Err(error("an Org document is shown as the HTML it is written as, and no backend opens that".into()));
     };
-    let shown = match room {
-        Some(room) => backend.open_at(document, options, room),
-        None => backend.open(document, options),
-    };
+    let shown = opened_through(backend, document, options, room, tile);
     match shown.map_err(|e| as_html(&path, &e))? {
         Opened::Pages(pages) => Ok(Opened::Pages(Box::new(Shown(pages)))),
         Opened::Files(_) => Err(error("its HTML holds files".into())),

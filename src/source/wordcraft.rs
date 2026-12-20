@@ -472,20 +472,28 @@ impl Backend for Wordcraft {
     }
 
     /// Laid out for a room of this backend's own ([`ROOMLESS`]): the viewer gives one
-    /// ([`Backend::open_at`]).
+    /// ([`Backend::open_at`]). It keeps no layout, since a backend that opens its file through this
+    /// one without a room (a file compressed alone) does so for a list's file too.
     fn open(&self, input: Input, options: &Parsed<'_>) -> Result<Opened, String> {
-        self.open_at(input, options, ROOMLESS)
+        opened(input, options, ROOMLESS, false).map(|paged| Opened::Pages(Box::new(paged)))
+    }
+
+    /// A list's file keeps no layout until it renders: a list may open hundreds, and render few.
+    fn open_tile(&self, input: Input, options: &Parsed<'_>, room: Room) -> Result<Opened, String> {
+        opened(input, options, room, false).map(|paged| Opened::Pages(Box::new(paged)))
     }
 
     /// Markdown and HTML are laid out for `room`, the window's pages area; the rest have pages of their
     /// own.
     fn open_at(&self, input: Input, options: &Parsed<'_>, room: Room) -> Result<Opened, String> {
-        opened(input, options, room).map(|paged| Opened::Pages(Box::new(paged)))
+        opened(input, options, room, true).map(|paged| Opened::Pages(Box::new(paged)))
     }
 }
 
-/// The document `input` is, given `options`, laid out for `room` ([`Backend::open_at`]).
-fn opened(input: Input, options: &Parsed<'_>, room: Room) -> Result<Paged, String> {
+/// The document `input` is, given `options`, laid out for `room` ([`Backend::open_at`]). With `keep`,
+/// it keeps that layout for its first render ([`Document::opened`]): a file shown alone renders at
+/// once, and a list's file may never render.
+fn opened(input: Input, options: &Parsed<'_>, room: Room, keep: bool) -> Result<Paged, String> {
     let path = input.path.clone();
     let error = |e: String| format!("{path}: {e}");
     let kind = Kind::of(&path, &input.head).ok_or_else(|| error("not a document this reads".into()))?;
@@ -519,12 +527,15 @@ fn opened(input: Input, options: &Parsed<'_>, room: Room) -> Result<Paged, Strin
             (Stored::Held(again, beside), laid)
         }
     };
-    // Only the pages' sizes are kept, and where their paragraphs are: the document goes, and a render
-    // reads it again.
+    // The pages' sizes are kept, and where their paragraphs are. The layout is kept for the first
+    // render where `keep`; otherwise the document goes, and a render reads it again.
     let (laid, fingerprint) = read.map_err(error)?;
     let (sizes, paras) = (sizes_of(&laid), paras_of(&laid, kind));
     let mut document = Document::new(stored, kind, password, path, sizes, (at, room), paras);
     document.fingerprint = fingerprint;
+    if keep {
+        document.opened = Mutex::new(Some(Arc::new(laid)));
+    }
     Ok(Paged(Arc::new(document)))
 }
 
@@ -694,6 +705,10 @@ struct Document {
     /// The layout a pool renders with and a search reads, while either holds it: laid out once for
     /// both, and let go of with the last ([`Document::shared`]).
     shared: Mutex<Weak<Cache>>,
+    /// The layout it was opened with, or laid out again with ([`Document::at`]), until the first
+    /// render, search or links take it ([`Document::laid`]): a document shown alone is laid out once
+    /// to be shown. None for a list's file ([`Backend::open_tile`]).
+    opened: Mutex<Option<Arc<Laid>>>,
     /// How many times it was laid out to render or to search.
     #[cfg(test)]
     layouts: std::sync::atomic::AtomicUsize,
@@ -1546,6 +1561,7 @@ impl Document {
             count,
             fingerprint: 0,
             shared: Mutex::new(Weak::new()),
+            opened: Mutex::new(None),
             #[cfg(test)]
             layouts: std::sync::atomic::AtomicUsize::new(0),
         }
@@ -1564,6 +1580,10 @@ impl Document {
     /// It laid out, once for `laid`: by whoever asks first, the others waiting for it.
     fn laid(&self, laid: &Cache) -> Result<Arc<Laid>, String> {
         laid.get_or_init(|| {
+            // The layout it was opened with, for the first to ask: then it is let go of with `laid`.
+            if let Some(opened) = self.opened.lock().unwrap_or_else(PoisonError::into_inner).take() {
+                return Ok(opened);
+            }
             #[cfg(test)]
             self.layouts.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
             let bytes = self.bytes()?;
@@ -1613,6 +1633,8 @@ impl Document {
         let (sizes, paras) = (sizes_of(&laid), paras_of(&laid, *kind));
         let mut document = Document::new(stored, *kind, password, path, sizes, (at, room), paras);
         document.fingerprint = fingerprint_of(&bytes, &laid);
+        // Laid out again to be shown: its first render takes this layout.
+        document.opened = Mutex::new(Some(Arc::new(laid)));
         Ok(Paged(Arc::new(document)))
     }
 
@@ -3948,7 +3970,7 @@ mod tests {
         let path = dir.join(name);
         std::fs::write(&path, contents).unwrap();
         let input = crate::source::Input::open(path.to_str().unwrap()).unwrap();
-        opened(input, &Parsed::default(), ROOMLESS).unwrap()
+        opened(input, &Parsed::default(), ROOMLESS, true).unwrap()
     }
 
     /// A docx of one 200 × 300 pt page whose body is `body`, with `settings`.
@@ -4427,10 +4449,10 @@ mod tests {
         assert_eq!(place_of(&paged, "TARGET"), Some(at), "in any case, as Word finds it");
     }
 
-    /// A search reads the layout the pool renders with: laid out once for both, whichever asks
-    /// first; with both gone, it is let go of, and laid out again for the next.
+    /// A search reads the layout the pool renders with: the one the document was opened with, for
+    /// both, whichever asks first; with both gone, it is let go of, and laid out again for the next.
     #[test]
-    fn the_pool_and_a_search_lay_a_document_out_once() {
+    fn the_pool_and_a_search_share_the_layout_a_document_opened_with() {
         let layouts = |paged: &Paged| paged.0.layouts.load(std::sync::atomic::Ordering::Relaxed);
         let rendered = |pool: &dyn Pool| {
             pool.set_queue(vec![Request { page: 0, scale: 1.0, ..Request::default() }]);
@@ -4445,12 +4467,14 @@ mod tests {
             }
         };
         let paged = paged("once.md", b"# One\n\nTwo.\n");
+        assert!(paged.0.opened.lock().unwrap().is_some(), "kept from the open");
         // The search first, then the pool.
         let texts = paged.texts().unwrap();
         gave(&*texts, vec![Want::Text(1)]);
         let pool = paged.pool(1);
         rendered(&*pool);
-        assert_eq!(layouts(&paged), 1);
+        assert_eq!(layouts(&paged), 0, "the layout it was opened with");
+        assert!(paged.0.opened.lock().unwrap().is_none(), "taken, not kept twice");
         // Both let go of, once their threads have stopped: the next pool lays it out again, and a
         // search started meanwhile shares it.
         drop((texts, pool));
@@ -4463,7 +4487,33 @@ mod tests {
         rendered(&*pool);
         let texts = paged.texts().unwrap();
         gave(&*texts, vec![Want::Text(0)]);
-        assert_eq!(layouts(&paged), 2);
+        assert_eq!(layouts(&paged), 1);
+    }
+
+    /// A list's file keeps no layout once it is opened, and is laid out when its tile renders; a
+    /// document laid out again to be shown keeps its layout for its first render.
+    #[test]
+    fn a_lists_file_keeps_no_layout_and_a_relayout_keeps_its_own() {
+        let layouts = |paged: &Paged| paged.0.layouts.load(std::sync::atomic::Ordering::Relaxed);
+        let path = std::env::temp_dir().join(format!("clview-word-tile-{}.md", std::process::id()));
+        std::fs::write(&path, "# One\n\nTwo.\n").unwrap();
+        let input = || crate::source::Input::open(path.to_str().unwrap()).unwrap();
+        let tiled = opened(input(), &Parsed::default(), ROOMLESS, false).unwrap();
+        assert!(tiled.0.opened.lock().unwrap().is_none());
+        let frame = tiled.renderer().unwrap().render(Request { page: 0, scale: 1.0, ..Request::default() });
+        assert_eq!((frame.error, layouts(&tiled)), (None, 1));
+        // The backend's tile is that document, and its file with no room is too.
+        for opened in [Wordcraft.open_tile(input(), &Parsed::default(), ROOMLESS), Wordcraft.open(input(), &Parsed::default())] {
+            let Ok(Opened::Pages(pages)) = opened else { panic!("not pages") };
+            assert_eq!(pages.pages(), tiled.pages());
+        }
+        // At another width: a new document, whose first render lays out nothing.
+        let mut values = tiled.laid_at().0;
+        assert!(values.set(WIDTH.name, Value::Number(40)));
+        let again = tiled.0.at(At::wanted(&values, false), ROOMLESS).unwrap();
+        let frame = again.renderer().unwrap().render(Request { page: 0, scale: 1.0, ..Request::default() });
+        assert_eq!((frame.error, layouts(&again)), (None, 0));
+        std::fs::remove_file(&path).unwrap();
     }
 
     proptest! {

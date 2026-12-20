@@ -13,6 +13,10 @@ works today. A version's section becomes the notes of its
   move the new file over your config. clv never writes over the config. Before this release,
   `--generate-config` refused when a config was there.
 
+### Changed
+
+- A Markdown, HTML, Word, Org or epub document opens in about half the time.
+
 ### Fixed
 
 - `clv --print-config` writes the external tools that clv ships, commented out, among the tables
