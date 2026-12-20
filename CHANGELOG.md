@@ -12,6 +12,9 @@ works today. A version's section becomes the notes of its
   the help of every option and key, beside your config as `config.new.toml`. Compare the two, then
   move the new file over your config. clv never writes over the config. Before this release,
   `--generate-config` refused when a config was there.
+- An external tool's table can name the file that its command writes, with `output` and the
+  placeholders `{outdir}` and `{stem}`. So a table runs a program that names its output itself,
+  such as LilyPond or Tectonic, without a shell.
 
 ### Changed
 

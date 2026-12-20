@@ -2,3 +2,41 @@
 
 Notes made while implementing [Spec-0025](0025-external-tools-without-a-shell.md): decisions,
 changes from its plan, surprises, and what a later reader would want.
+
+## Before the tasks
+
+- The manual's paragraph on Tectonic's `--untrusted` was wrong in 0.8.0: it said that Tectonic
+  turns off what it knows to be insecure, while a document still writes any file. It was fixed in
+  a commit of its own, `ceaad6a`, before the spec was lifted to `Ready`.
+- The owner chose the presets with a warning on their cards (2026-12-19), and asked whether such a
+  format should be approved once, for one document. The spec's answer, the approval of one file,
+  touches the two presets with a warning alone: one field of `Consent`, one branch of the pager's
+  `allow`, and a place for an `Input`. So it went on, and was not reported as large first.
+
+## Task 1: `output`, `{outdir}` and `{stem}`
+
+- `Job::out` is an `Out` now, a path and the name that messages give it, so that `read_out` says
+  `it wrote nothing to {out}.pdf` as the table writes it. The tests' jobs with no output kept
+  `out: None`.
+- `stem` is a function of its own, `Path::file_stem` of `{in}`'s path, so that its unit test reads
+  the names that `output` can't name a file by (`...`, `..x`).
+- `stemless` refuses `{stem}` in `run` and in `env`, after `pieces` has read it: `pieces` stays one
+  reader of placeholders for every key.
+- An `output` of `{out}` alone is accepted: it reads `{out}`, as a table without `output` does.
+- The manual's two example tables now run `lilypond` and `tectonic` through `output`, so that this
+  commit leaves the manual true. Tasks 2 and 3 turn them into presets.
+- Seen failing, each by a revert copied aside and back (`cmp`):
+  - `ran` ignoring `output`: `output_is_read_from_the_private_directory_by_the_stem` and the three
+    `convert_output_…` tests failed.
+  - `OUTPUT` unread: `a_converters_table_is_read_and_its_mistakes_said_with_their_lines` (the key
+    refused) and `convert_output_print_config_writes_it` (the config refused).
+  - `output` unchecked: the table test, at the first mistake, and
+    `convert_output_unwritten_or_elsewhere_is_said`, which saw `/tmp/a.svg` read.
+  - `stem` as the whole name: `stem_is_the_name_without_its_last_extension`.
+  - `read_out` saying `{out}` whatever the name: `out_is_read_only_as_a_regular_file` and
+    `convert_output_unwritten_or_elsewhere_is_said`.
+  - `stemless` accepting `{stem}`, and the check that the command is told a place: the table test,
+    at each.
+- Gates: `cargo fmt --check`, clippy with `-D warnings` (one `iter().cloned().collect()` in a test
+  became `to_vec()`), and `cargo test -j 2 -- --test-threads=4`: 817 unit tests passed (one
+  ignored), 13 of the docs, 503 integration tests.

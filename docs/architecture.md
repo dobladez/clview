@@ -1196,7 +1196,11 @@ a preset by the name, so a Word 97-2003 template named `.dot`, a compound file, 
 the desktop goes by ([`named_as`](#opening-in-another-app-launchrs)), keep the last part of each
 extension alone. Extensions and fences are ASCII alone, since every backend matches names in ASCII's
 case. A command is a list of arguments, each cut into `Piece`s at its placeholders (`pieces`), and
-`filled` puts the paths in.
+`filled` puts the paths in. `command` and `environment` refuse `Piece::Stem` (`stemless`): a name
+that starts with `-` would be an option. `output` keeps a table's `output` as written and in pieces,
+checked to name one file in the `Private` directory: `{out}` or `{outdir}/` first, then text without
+a `/` and `{stem}` alone. `ran` fills it, and refuses a name that `{stem}` made `.` or `..` (`stem`,
+`Path::file_stem`).
 
 - **The run.** `run` takes a slot first (`SLOTS`: at most `MAX_RUNNING`, 4, at once, the others
   waiting on a `Condvar`). `resolved` finds the program's file, in `{dir}` only where `run` gives a
@@ -1234,7 +1238,8 @@ case. A command is a list of arguments, each cut into `Piece`s at its placeholde
   When the supervisor exits, `Group::ended` sees it through `waitid` with `NOWAIT`, and `waited`
   closes its lifeline before the reap. The supervisor has killed the program's group by then, so a
   process the command left in the background ends with it. In the unit tests, `started` runs the
-  program with no supervisor (`SUPERVISED` is false), and clv kills its group. `read_out` opens `{out}` with
+  program with no supervisor (`SUPERVISED` is false), and clv kills its group. `read_out` opens `{out}`,
+  or the file that `output` names (`Job::out`, an `Out` with the name that messages give it), with
   `O_NOFOLLOW` and `O_NONBLOCK`, and reads it only if it is a regular file.
   `first_lines` makes stderr printable for the message. There is no CPU or heap limit:
   `RLIMIT_CPU` counts every thread, and a JVM would reach it before its time.

@@ -1897,6 +1897,7 @@ The man pages need two tables:
 | `fences` | The languages of a document's fenced blocks that it draws (` ```dot `), in any case. Each is ASCII letters, digits, `-`, `_` and `+` |
 | `time` | The seconds that the command may take, on the clock, 1 to 3600: 10 by default |
 | `env` | A table of variables that the command gets on top of clv's environment |
+| `output` | The file that the command writes its output to, for a program that names that file itself: `"{out}.pdf"`, `"{outdir}/{stem}.pdf"` |
 
 A placeholder stands anywhere in an argument of `run`, or in a value of `env`
 (`-Dinclude.path={dir}`). `{{` writes a `{`:
@@ -1905,11 +1906,23 @@ A placeholder stands anywhere in an argument of `run`, or in a value of `env`
 - `{dir}`: the directory of `{in}`.
 - `{out}`: a path in a private temporary directory. clv reads the output there after the command
   exits, but only from a regular file: never through a link, or from a FIFO.
+- `{outdir}`: that private directory.
+- `{stem}`: the name of `{in}`'s file without its last extension: `score` for `score.ly`, `a.b`
+  for `a.b.tex`. It stands in `output` alone. A file's name can start with `-`, and a program
+  would read it as an option.
 
 Without `{in}`, the command reads the file on its stdin. Otherwise stdin is empty. A file can have
 no path of its own: from a pipe, in an archive, or a fenced block. Then clv writes it to a
 temporary file, with the whole extension that matched (`in.1.gz`), and deletes it after the
-command exits. Without `{out}`, clv reads the command's stdout.
+command exits. Its `{stem}` is `in`, or `in.1` for `in.1.gz`. Without `output` or `{out}`, clv
+reads the command's stdout.
+
+`output` is for a program that names its output after its input, or adds an extension to the path
+that it gets. clv reads that file after the command exits, as it reads `{out}`. The file must be in
+the private directory, so `output` starts with `{out}`, or with `{outdir}/`. Text and `{stem}`
+follow, without a `/`. clv refuses a table, with its line, whose `output` names another place, or
+whose command names neither `{out}` nor `{outdir}`. When the command writes no file there, clv says
+so, and names `output` as you wrote it. The tables for LilyPond and LaTeX to PDF, below, use it.
 
 clv never runs a shell. A command that needs one names `sh` in `run`, with the script in one
 argument and the path after it, as `$1`:
@@ -2136,24 +2149,25 @@ A D2 drawing has these known differences:
 - The drawing stays on white, in the dark theme too.
 
 **LilyPond and LaTeX to PDF.** clv ships no preset for these, but a table of yours shows each.
-Each program names its PDF after its input, so each table runs `sh` to move the PDF to `{out}`:
+Each program names its PDF after its input, so each table names that PDF with `output`:
 
 ```toml
 [tool.LilyPond]
 extensions = ["ly"]
-run = ["sh", "-c", "lilypond --pdf -o \"$2\" \"$1\" && mv \"$2.pdf\" \"$2\"", "sh", "{in}", "{out}"]
+run = ["lilypond", "--pdf", "-o", "{out}", "{in}"]
+output = "{out}.pdf"
 time = 120
 
 [tool.LaTeX]
 extensions = ["tex", "latex"]
-run = ["sh", "-c", "d=$(dirname \"$2\"); tectonic --untrusted -o \"$d\" \"$1\" && mv \"$d\"/*.pdf \"$2\"", "sh", "{in}", "{out}"]
+run = ["tectonic", "--untrusted", "-o", "{outdir}", "{in}"]
+output = "{outdir}/{stem}.pdf"
 time = 120
 ```
 
 - `lilypond --pdf` writes every page of a score into one PDF. With `--svg` or `--png`, it writes a
   file for each page, and clv reads one output.
-- The program of each table is `sh`, and `--help` names it. When `lilypond` or `tectonic` is
-  missing, the command fails with the shell's message, such as `lilypond: not found`.
+- `--help` names `lilypond` and `tectonic`. When one is missing, the file's card says so.
 - LilyPond 2.24 has no safe mode, so a score can run any Scheme code. Open only the scores that
   you trust.
 - The `[tool.LaTeX]` table takes the place of the two LaTeX presets. So clv shows a `.tex` file as

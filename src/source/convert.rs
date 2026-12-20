@@ -207,6 +207,10 @@ pub(super) enum Piece {
     Dir,
     /// `{out}`: a path in a private temporary directory, read once the command has exited.
     Out,
+    /// `{outdir}`: that private directory.
+    OutDir,
+    /// `{stem}`: the name of `{in}`'s file without its last extension, in `output` alone.
+    Stem,
 }
 
 /// `arg` cut into its text and its placeholders, `{{` written as a `{`; or why not: a `{` that
@@ -222,8 +226,12 @@ pub(super) fn pieces(arg: &str) -> Result<Vec<Piece>, String> {
             _ if from.starts_with("{{") => (None, 2),
             _ if from.starts_with("{in}") => (Some(Piece::In), 4),
             _ if from.starts_with("{dir}") => (Some(Piece::Dir), 5),
+            _ if from.starts_with("{outdir}") => (Some(Piece::OutDir), 8),
             _ if from.starts_with("{out}") => (Some(Piece::Out), 5),
-            _ => return Err(format!("{arg:?} has a {{ that starts no placeholder: {{in}}, {{dir}}, {{out}}, or {{{{ for a {{")),
+            _ if from.starts_with("{stem}") => (Some(Piece::Stem), 6),
+            _ => {
+                return Err(format!("{arg:?} has a {{ that starts no placeholder: {{in}}, {{dir}}, {{out}}, {{outdir}}, {{stem}}, or {{{{ for a {{"));
+            }
         };
         match piece {
             None => text.push('{'),
@@ -243,11 +251,13 @@ pub(super) fn pieces(arg: &str) -> Result<Vec<Piece>, String> {
     Ok(pieces)
 }
 
-/// The paths a command's placeholders stand for.
+/// The paths a command's placeholders stand for, and the name `{stem}` does.
 pub(super) struct Places<'a> {
     pub(super) input: &'a str,
     pub(super) dir: &'a str,
     pub(super) out: &'a str,
+    pub(super) outdir: &'a str,
+    pub(super) stem: &'a str,
 }
 
 /// The argument `pieces` make with `places` put in.
@@ -259,6 +269,8 @@ pub(super) fn filled(pieces: &[Piece], places: &Places<'_>) -> String {
             Piece::In => places.input,
             Piece::Dir => places.dir,
             Piece::Out => places.out,
+            Piece::OutDir => places.outdir,
+            Piece::Stem => places.stem,
         })
         .collect()
 }
@@ -282,12 +294,20 @@ pub(super) struct Job<'a> {
     /// The environment it gets beside clv's.
     pub(super) env: &'a [(String, String)],
     pub(super) stdin: Feed,
-    /// Where it writes its output, `{out}`: `None` for its stdout.
-    pub(super) out: Option<&'a Path>,
+    /// Where it writes its output, `{out}` or the table's `output`: `None` for its stdout.
+    pub(super) out: Option<Out<'a>>,
     /// How long it may take, wall-clock.
     pub(super) time: Duration,
     /// The most output read: past it, its group is killed.
     pub(super) most: u64,
+}
+
+/// The file a command writes its output to, and how messages name it.
+#[derive(Clone, Copy)]
+pub(super) struct Out<'a> {
+    pub(super) path: &'a Path,
+    /// As the reader wrote it: `{out}`, or the table's `output`, `{out}.pdf`.
+    pub(super) named: &'a str,
 }
 
 /// Why a command gave no output.
@@ -384,7 +404,7 @@ fn run_now(job: Job<'_>) -> Result<Vec<u8>, Failure> {
     let stderr = child.stderr.take().map(read_stderr);
     let stdout = child.stdout.take().map(|stdout| read_stdout(stdout, job.most));
     let deadline = Instant::now().checked_add(job.time);
-    let (ended, read) = waited(&mut child, &group, stdout, job.out, job.most, deadline);
+    let (ended, read) = waited(&mut child, &group, stdout, job.out.map(|out| out.path), job.most, deadline);
     let said =
         |stderr: Option<Receiver<Vec<u8>>>| stderr.and_then(|r| r.recv_timeout(STDERR_GRACE).ok()).map_or_else(String::new, |s| first_lines(&s));
     match ended {
@@ -398,7 +418,7 @@ fn run_now(job: Job<'_>) -> Result<Vec<u8>, Failure> {
         (Some(Output::All(bytes)), _) => Ok(bytes),
         (Some(Output::TooMuch), _) => Err(Failure::TooMuch(job.most, said(stderr))),
         (Some(Output::Failed(why)), _) => Err(Failure::Broken(why)),
-        (None, Some(out)) => read_out(out, job.most).map_err(|failure| match failure {
+        (None, Some(out)) => read_out(out.path, out.named, job.most).map_err(|failure| match failure {
             Failure::TooMuch(most, _) => Failure::TooMuch(most, said(stderr)),
             failure => failure,
         }),
@@ -701,17 +721,17 @@ fn read_stderr(mut stderr: std::process::ChildStderr) -> Receiver<Vec<u8>> {
     take
 }
 
-/// The file `out`, which a command wrote, if it is a regular file of no more than `most` bytes.
-/// Opened without following a link and without waiting, then asked what it is: a FIFO left there
-/// would never end, and a link may lead anywhere.
-fn read_out(out: &Path, most: u64) -> Result<Vec<u8>, Failure> {
+/// The file `out`, which a command wrote, if it is a regular file of no more than `most` bytes; the
+/// messages name it as `named`. Opened without following a link and without waiting, then asked
+/// what it is: a FIFO left there would never end, and a link may lead anywhere.
+fn read_out(out: &Path, named: &str, most: u64) -> Result<Vec<u8>, Failure> {
     use rustix::fs::{Mode, OFlags};
     let how = OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::NONBLOCK | OFlags::CLOEXEC;
-    let not_a_file = || Failure::Broken("what it left at {out} is no regular file".into());
+    let not_a_file = || Failure::Broken(format!("what it left at {named} is no regular file"));
     let file = match rustix::fs::open(out, how, Mode::empty()) {
         Ok(fd) => std::fs::File::from(fd),
         Err(_) if std::fs::symlink_metadata(out).is_ok() => return Err(not_a_file()),
-        Err(_) => return Err(Failure::Broken("it wrote nothing to {out}".into())),
+        Err(_) => return Err(Failure::Broken(format!("it wrote nothing to {named}"))),
     };
     if !file.metadata().is_ok_and(|m| m.is_file()) {
         return Err(not_a_file());
@@ -846,7 +866,8 @@ const RUN: &str = "run";
 const FENCES: &str = "fences";
 const TIME: &str = "time";
 const ENV: &str = "env";
-const KEYS: &[&str] = &[EXTENSIONS, STARTS_WITH, RUN, FENCES, TIME, ENV];
+const OUTPUT: &str = "output";
+const KEYS: &[&str] = &[EXTENSIONS, STARTS_WITH, RUN, FENCES, TIME, ENV, OUTPUT];
 
 /// The option that approves the presets, which lets them run, by their names in lowercase.
 const ALLOW: &str = "--approve-tools";
@@ -882,6 +903,9 @@ pub(super) struct Converter {
     time: Duration,
     /// The environment its command gets beside clv's, each value cut into its placeholders.
     env: Vec<(String, Vec<Piece>)>,
+    /// The file its command writes its output to, as the table writes it and cut into its
+    /// placeholders ([`output`]). Without it, `{out}` where the command names it, else its stdout.
+    output: Option<(String, Vec<Piece>)>,
     /// Whether clv ships it, and runs it only once the reader allows it ([`ALLOW`]).
     preset: bool,
     /// The name a preset is allowed by ([`ALLOW`]), in lowercase: its own, or its program's where
@@ -1505,22 +1529,28 @@ fn ran(converter: &Converter, extension: &str, of: &Of) -> Result<Arc<Vec<u8>>, 
     };
     let text =
         |path: &Path| path.to_str().map(str::to_owned).ok_or_else(|| format!("its path isn't UTF-8, so {} can't be given it", converter.program));
-    let (input, dir_text, out_text) = (text(&input)?, text(&dir)?, text(&out)?);
-    let places = Places { input: &input, dir: &dir_text, out: &out_text };
+    let (input, dir_text, out_text, outdir) = (text(&input)?, text(&dir)?, text(&out)?, text(private.path())?);
+    let places = Places { input: &input, dir: &dir_text, out: &out_text, outdir: &outdir, stem: stem(&input) };
     let argv: Vec<String> = converter.run.iter().map(|pieces| filled(pieces, &places)).collect();
     let env: Vec<(String, String)> = converter.env.iter().map(|(key, pieces)| (key.clone(), filled(pieces, &places))).collect();
-    let wants_out = converter.takes(&Piece::Out);
-    let job = Job {
-        env: &env,
-        argv: &argv,
-        dir: &dir,
-        private: Some(private.path()),
-        stdin,
-        out: wants_out.then_some(out.as_path()),
-        time: converter.time,
-        most: MAX_OUTPUT,
+    let output = converter.output.as_ref().map(|(named, pieces)| (named, PathBuf::from(filled(pieces, &places))));
+    // `{stem}` may make `.` or `..` of a name after `{outdir}/`: a file named `...` or `..x`.
+    let no_file = |path: &PathBuf| path.to_str().and_then(|path| path.rsplit('/').next()).is_none_or(|name| matches!(name, "" | "." | ".."));
+    if let Some((named, _)) = output.as_ref().filter(|(_, path)| no_file(path)) {
+        return Err(format!("{OUTPUT} = {named:?} names no file for it"));
+    }
+    let out = match &output {
+        Some((named, path)) => Some(Out { path, named }),
+        None => converter.takes(&Piece::Out).then_some(Out { path: &out, named: "{out}" }),
     };
+    let job = Job { env: &env, argv: &argv, dir: &dir, private: Some(private.path()), stdin, out, time: converter.time, most: MAX_OUTPUT };
     run(job).map(Arc::new).map_err(|failure| failure.said(converter.program))
+}
+
+/// What `{stem}` stands for: the name of the file at `input` without its last extension, as LilyPond
+/// and Tectonic name what they write. A name with a leading dot and no other is its own stem.
+fn stem(input: &str) -> &str {
+    Path::new(input).file_stem().and_then(std::ffi::OsStr::to_str).unwrap_or_default()
 }
 
 /// What `converter` made of the file at `path`, opened by the backend that opens it by its first
@@ -1587,6 +1617,7 @@ fn converter(name: &str, keys: &Table) -> Result<Converter, (Option<usize>, Stri
     let mut fences = Vec::new();
     let mut time = Duration::from_secs(TIME_DEFAULT);
     let mut env = Vec::new();
+    let mut written = None;
     for item in &keys.0 {
         let wrong = |why: String| (Some(item.line), format!("{}: {why}", item.key));
         match item.key.as_str() {
@@ -1599,6 +1630,7 @@ fn converter(name: &str, keys: &Table) -> Result<Converter, (Option<usize>, Stri
                 other => return Err(wrong(format!("expected the seconds the command may take, 1 to {MAX_TIME}, got {}", other.got()))),
             },
             ENV => env = environment(&item.value).map_err(wrong)?,
+            OUTPUT => written = Some((item.line, output(&item.value).map_err(wrong)?)),
             other => return Err((Some(item.line), format!("{other} is no key of an external tool's (they are {})", KEYS.join(", ")))),
         }
     }
@@ -1608,6 +1640,15 @@ fn converter(name: &str, keys: &Table) -> Result<Converter, (Option<usize>, Stri
         Some([Piece::Text(program)]) => leaked(program),
         _ => return Err((None, format!("{RUN}: its first is the program, without a placeholder"))),
     };
+    // A command that is told no place to write can't write where `output` says.
+    let told = run.iter().flatten().chain(env.iter().flat_map(|(_, pieces)| pieces)).any(|piece| matches!(piece, Piece::Out | Piece::OutDir));
+    if let Some((line, _)) = written.as_ref().filter(|_| !told) {
+        return Err((
+            Some(*line),
+            format!("{OUTPUT}: neither {RUN} nor {ENV} names {{out}} or {{outdir}}, so the command can't know where to write it"),
+        ));
+    }
+    let output = written.map(|(_, output)| output);
     // The desktop goes by the last part of a name alone: `gz` for `ls.1.gz`.
     let mut names: Vec<String> = Vec::new();
     for last in extensions.iter().filter_map(|extension| extension.rsplit('.').next()) {
@@ -1617,7 +1658,7 @@ fn converter(name: &str, keys: &Table) -> Result<Converter, (Option<usize>, Stri
     }
     let format =
         Format { name: leaked(name), extensions: leaked_all(extensions), fences: leaked_all(fences), settings: &[], names: leaked_all(names) };
-    Ok(Converter { name: format.name, format, starts_with, run, program, time, env, preset: false, approval: name.to_lowercase() })
+    Ok(Converter { name: format.name, format, starts_with, run, program, time, env, output, preset: false, approval: name.to_lowercase() })
 }
 
 /// `value` as a list of extensions or fences (each `what`): an array of words, in lowercase here;
@@ -1682,7 +1723,7 @@ fn command(value: &Data) -> Result<Vec<Vec<Piece>>, String> {
         if arg.len() > MAX_ARG || arg.contains('\0') {
             return Err(format!("an argument is at most {MAX_ARG} bytes, none of them NUL"));
         }
-        run.push(pieces(arg)?);
+        run.push(stemless(pieces(arg)?)?);
     }
     match items.first() {
         Some(Data::Text(program)) if program.is_empty() => Err("the program is named first".into()),
@@ -1707,9 +1748,61 @@ fn environment(value: &Data) -> Result<Vec<(String, Vec<Piece>)>, String> {
         if !name || text.len() > MAX_ARG || text.contains('\0') {
             return Err(format!("{}: a variable's name is letters, digits and _, and its value at most {MAX_ARG} bytes, none of them NUL", item.key));
         }
-        env.push((item.key.clone(), pieces(text)?));
+        env.push((item.key.clone(), stemless(pieces(text)?)?));
     }
     Ok(env)
+}
+
+/// `pieces`, of `run` or `env`, if `{stem}` is not among them: a file's name may start with `-`, and
+/// the program would read it as an option. `output` alone names it.
+fn stemless(pieces: Vec<Piece>) -> Result<Vec<Piece>, String> {
+    match pieces.contains(&Piece::Stem) {
+        true => Err(format!("{{stem}} stands in {OUTPUT} alone: a file's name may start with -, which a program reads as an option")),
+        false => Ok(pieces),
+    }
+}
+
+/// `value` as the file that a command writes its output to, `output`: a string that starts with
+/// `{out}`, or with `{outdir}/`, then text without a `/` and `{stem}`. So it names a file in clv's
+/// private directory and nowhere else. The string, and its pieces.
+fn output(value: &Data) -> Result<(String, Vec<Piece>), String> {
+    let Data::Text(text) = value else {
+        return Err(format!(
+            "expected a string, the file that the command writes, as \"{{out}}.pdf\" or \"{{outdir}}/{{stem}}.pdf\", got {}",
+            value.got()
+        ));
+    };
+    if text.len() > MAX_ARG || text.contains('\0') {
+        return Err(format!("it is at most {MAX_ARG} bytes, none of them NUL"));
+    }
+    let pieces = pieces(text)?;
+    // What follows `{out}`, or `{outdir}/`, and whether it was the latter.
+    let (rest, in_dir): (Vec<Piece>, bool) = match pieces.as_slice() {
+        [Piece::Out, rest @ ..] => (rest.to_vec(), false),
+        [Piece::OutDir, Piece::Text(after), rest @ ..] if after.starts_with('/') => {
+            let after = after.get(1..).unwrap_or_default();
+            let first = (!after.is_empty()).then(|| Piece::Text(after.to_owned()));
+            (first.into_iter().chain(rest.iter().cloned()).collect(), true)
+        }
+        _ => return Err(format!("{text:?} starts with {{out}}, or with {{outdir}}/")),
+    };
+    if rest.iter().any(|piece| matches!(piece, Piece::Text(text) if text.contains('/'))) {
+        return Err(format!("{text:?} has a / after its start: it names a file in {{outdir}} itself"));
+    }
+    if rest.iter().any(|piece| !matches!(piece, Piece::Text(_) | Piece::Stem)) {
+        return Err(format!("{text:?} names {{in}}, {{dir}}, or {{out}} or {{outdir}} again: after its start, only text and {{stem}}"));
+    }
+    let name: Option<String> = rest
+        .iter()
+        .map(|piece| match piece {
+            Piece::Text(text) => Some(text.as_str()),
+            _ => None,
+        })
+        .collect();
+    if in_dir && name.is_some_and(|name| matches!(name.as_str(), "" | "." | "..")) {
+        return Err(format!("{text:?} names no file after {{outdir}}/"));
+    }
+    Ok((text.clone(), pieces))
 }
 
 // The presets.
@@ -1976,7 +2069,7 @@ mod tests {
 
     #[test]
     fn a_placeholder_stands_anywhere_in_an_argument_and_two_braces_are_one() {
-        let places = Places { input: "/a/b.dot", dir: "/a", out: "/t/out" };
+        let places = Places { input: "/a/b.dot", dir: "/a", out: "/t/out", outdir: "/t", stem: "b" };
         let made = |arg: &str| pieces(arg).map(|pieces| filled(&pieces, &places));
         assert_eq!(made("-Tsvg").as_deref(), Ok("-Tsvg"));
         assert_eq!(made("{in}").as_deref(), Ok("/a/b.dot"));
@@ -1986,7 +2079,11 @@ mod tests {
         assert_eq!(made("a}b{{").as_deref(), Ok("a}b{"));
         assert_eq!(made("").as_deref(), Ok(""));
         assert_eq!(pieces("{out}"), Ok(vec![Piece::Out]));
-        for wrong in ["{", "{input}", "a{b", "{In}", "{in"] {
+        // `{outdir}` is not `{out}` and `dir}`; `{stem}` is the name without its extension.
+        assert_eq!(pieces("{outdir}/{stem}.pdf"), Ok(vec![Piece::OutDir, Piece::Text("/".into()), Piece::Stem, Piece::Text(".pdf".into())]));
+        assert_eq!(made("-o{outdir}").as_deref(), Ok("-o/t"));
+        assert_eq!(made("{out}.pdf {outdir}/{stem}.pdf").as_deref(), Ok("/t/out.pdf /t/b.pdf"));
+        for wrong in ["{", "{input}", "a{b", "{In}", "{in", "{outdi}", "{Stem}", "{stem"] {
             assert!(pieces(wrong).is_err(), "{wrong:?}");
         }
     }
@@ -2015,7 +2112,7 @@ mod tests {
             dir: dir.path(),
             private: None,
             stdin: Feed::Null,
-            out: Some(&out),
+            out: Some(Out { path: &out, named: "{out}" }),
             time: Duration::from_secs(10),
             most: MAX_OUTPUT,
         };
@@ -2028,11 +2125,56 @@ mod tests {
             dir: dir.path(),
             private: None,
             stdin: Feed::Null,
-            out: Some(&none),
+            out: Some(Out { path: &none, named: "{out}" }),
             time: Duration::from_secs(10),
             most: 10,
         };
         assert_eq!(run(job), Err(Failure::Broken("it wrote nothing to {out}".into())));
+    }
+
+    /// `{stem}` is the name of `{in}`'s file without its last extension, as the programs name what
+    /// they write. A name with a leading dot and no other is its own.
+    #[test]
+    fn stem_is_the_name_without_its_last_extension() {
+        let names = [("/a/a.b.tex", "a.b"), ("/a/notes", "notes"), ("/a/.hidden", ".hidden"), ("/t/in.1.gz", "in.1"), ("/a/-x.ly", "-x")];
+        for (input, name) in names {
+            assert_eq!(stem(input), name, "{input}");
+        }
+        assert_eq!((stem("/a/..."), stem("/a/..x")), ("..", "."), "names that `output` can't name a file by");
+    }
+
+    /// `output` is read once the command has exited: a file in clv's private directory, which it
+    /// names by `{out}`, or by `{stem}` of a file on disk or of one written for `{in}`. A name
+    /// that is no file's, and a file the command left unwritten, are said with `output` as the
+    /// table writes it.
+    #[test]
+    fn output_is_read_from_the_private_directory_by_the_stem() {
+        let made = |run: &[&str], output: &str| {
+            let keys = table(&[("extensions", 3, texts(&["tex", "1.gz"])), ("run", 4, texts(run)), ("output", 5, Data::Text(output.into()))]);
+            converter("T", &keys).unwrap()
+        };
+        let dir = Private::new().unwrap();
+        let on_disk = |name: &str, bytes: &[u8]| {
+            let path = dir.path().join(name);
+            std::fs::write(&path, bytes).unwrap();
+            let real = std::fs::canonicalize(&path).unwrap();
+            let stamp = Stamp::of(&real).unwrap();
+            Of::Disk(real, stamp)
+        };
+        // Tectonic's way: a file in `{outdir}` named by the input's stem.
+        let copied = made(&["sh", "-c", "cp \"$0\" \"$1/$(basename \"$0\" .tex).pdf\"", "{in}", "{outdir}"], "{outdir}/{stem}.pdf");
+        assert_eq!(super::ran(&copied, "tex", &on_disk("a.b.tex", b"set")).unwrap().as_slice(), b"set");
+        // LilyPond's: `{out}`, and an extension that it adds.
+        let added = made(&["sh", "-c", "printf drawn > \"$0.pdf\"", "{out}"], "{out}.pdf");
+        assert_eq!(super::ran(&added, "tex", &on_disk("b.tex", b"")).unwrap().as_slice(), b"drawn");
+        // A file with no path of its own is written as `in.` and its extension, so its stem is `in.1`.
+        let held = Of::Bytes(hashed(b"held"), Arc::new(b"held".to_vec()));
+        assert_eq!(super::ran(&made(&["true", "{outdir}"], "{outdir}/{stem}.gz"), "1.gz", &held).unwrap().as_slice(), b"held");
+        // The stem of `...` is `..`, which names no file.
+        let bare = made(&["true", "{outdir}"], "{outdir}/{stem}");
+        assert_eq!(super::ran(&bare, "tex", &on_disk("...", b"")), Err("output = \"{outdir}/{stem}\" names no file for it".into()));
+        let nothing = made(&["true", "{out}"], "{out}.pdf");
+        assert_eq!(super::ran(&nothing, "tex", &on_disk("c.tex", b"")), Err("true couldn't be run (it wrote nothing to {out}.pdf)".into()));
     }
 
     /// A command that runs past its time is killed with every process of its group, none left in
@@ -2066,7 +2208,16 @@ mod tests {
         let dir = Private::new().unwrap();
         let out = dir.path().join("out");
         let argv = argv(&["sh", "-c", "printf '<svg/>' > \"$1\"; sleep 4715 > /dev/null 2>&1 &", "sh", out.to_str().unwrap()]);
-        let job = Job { env: &[], argv: &argv, dir: dir.path(), private: None, stdin: Feed::Null, out: Some(&out), time, most: MAX_OUTPUT };
+        let job = Job {
+            env: &[],
+            argv: &argv,
+            dir: dir.path(),
+            private: None,
+            stdin: Feed::Null,
+            out: Some(Out { path: &out, named: "{out}" }),
+            time,
+            most: MAX_OUTPUT,
+        };
         assert_eq!(run(job), Ok(b"<svg/>".to_vec()));
         assert!(running("sleep 4715").is_empty(), "{:?}", running("sleep 4715"));
     }
@@ -2089,7 +2240,7 @@ mod tests {
             dir: dir.path(),
             private: None,
             stdin: Feed::Null,
-            out: Some(&out),
+            out: Some(Out { path: &out, named: "{out}" }),
             time: Duration::from_secs(20),
             most: 1 << 20,
         };
@@ -2210,7 +2361,59 @@ mod tests {
         assert_eq!(wrong(("starts-with", 9, texts(&[]))).map(|(line, _)| line), Some(9));
         assert_eq!(
             wrong(("shell", 9, Data::Boolean(true))),
-            Some((9, "tool.Graph: shell is no key of an external tool's (they are extensions, starts-with, run, fences, time, env)".into()))
+            Some((9, "tool.Graph: shell is no key of an external tool's (they are extensions, starts-with, run, fences, time, env, output)".into()))
+        );
+        // `{stem}` stands in `output` alone.
+        let stem = "{stem} stands in output alone: a file's name may start with -, which a program reads as an option";
+        assert_eq!(wrong(("run", 9, texts(&["dot", "{stem}.gv"]))), said(9, &format!("run: {stem}")));
+        let env = Data::Table(table(&[("NAME", 10, Data::Text("{stem}".into()))]));
+        assert_eq!(wrong(("env", 9, env)), said(9, &format!("env: {stem}")));
+        // `output` names one file in clv's private directory, and the command is told where.
+        let output = |output: Data, run: &[&str]| {
+            let mut keys: Vec<_> = good.iter().filter(|(key, _, _)| *key != "run").cloned().collect();
+            keys.extend([("run", 5, texts(run)), ("output", 9, output)]);
+            read(&graph(keys))
+        };
+        let lilypond = ["lilypond", "-o", "{out}", "{in}"];
+        for good in ["{out}.pdf", "{out}", "{outdir}/{stem}.pdf", "{outdir}/a.pdf", "{out}-{stem}.{{x}"] {
+            let read = output(Data::Text(good.into()), &lilypond).unwrap();
+            assert_eq!(read.first().and_then(|converter| converter.output.as_ref()).map(|(text, _)| text.as_str()), Some(good));
+        }
+        let tectonic = ["tectonic", "-o", "{outdir}", "{in}"];
+        assert!(output(Data::Text("{outdir}/{stem}.pdf".into()), &tectonic).is_ok());
+        let in_env = |output: &str| {
+            let mut keys = good.to_vec();
+            keys.extend([("env", 6, Data::Table(table(&[("TO", 6, Data::Text("{outdir}".into()))]))), ("output", 9, Data::Text(output.into()))]);
+            read(&graph(keys))
+        };
+        assert!(in_env("{outdir}/x.svg").is_ok(), "named in env alone");
+        let wrong = |text: &str| output(Data::Text(text.into()), &lilypond).err();
+        let starts = |text: &str| said(9, &format!("output: {text:?} starts with {{out}}, or with {{outdir}}/"));
+        for text in ["{in}.pdf", "/tmp/a.pdf", "a.pdf", "{outdir}", "{outdir}{stem}.pdf", "{dir}/a.pdf", "{stem}.pdf", ""] {
+            assert_eq!(wrong(text), starts(text), "{text}");
+        }
+        for text in ["{outdir}/a/b.pdf", "{out}/a", "{outdir}/{stem}/a", "{outdir}//a"] {
+            assert_eq!(wrong(text), said(9, &format!("output: {text:?} has a / after its start: it names a file in {{outdir}} itself")), "{text}");
+        }
+        let again = |text: &str| {
+            said(9, &format!("output: {text:?} names {{in}}, {{dir}}, or {{out}} or {{outdir}} again: after its start, only text and {{stem}}"))
+        };
+        for text in ["{outdir}/{in}", "{out}{out}", "{out}.{dir}", "{outdir}/{outdir}"] {
+            assert_eq!(wrong(text), again(text), "{text}");
+        }
+        for text in ["{outdir}/", "{outdir}/.", "{outdir}/.."] {
+            assert_eq!(wrong(text), said(9, &format!("output: {text:?} names no file after {{outdir}}/")), "{text}");
+        }
+        assert_eq!(wrong("{out}.{ext}").map(|(line, _)| line), Some(9), "a placeholder that is none");
+        assert_eq!(wrong("{out}\0").map(|(line, _)| line), Some(9));
+        assert_eq!(wrong(&format!("{{out}}{}", "a".repeat(4096))), said(9, "output: it is at most 4096 bytes, none of them NUL"));
+        assert_eq!(
+            output(texts(&["{out}.pdf"]), &lilypond).err(),
+            said(9, "output: expected a string, the file that the command writes, as \"{out}.pdf\" or \"{outdir}/{stem}.pdf\", got an array")
+        );
+        assert_eq!(
+            output(Data::Text("{out}.pdf".into()), &["lilypond", "{in}"]).err(),
+            said(9, "output: neither run nor env names {out} or {outdir}, so the command can't know where to write it")
         );
         let missing: Vec<_> = good.iter().filter(|(key, _, _)| *key != "run").cloned().collect();
         assert!(read(&graph(missing)).is_err_and(|(line, why)| line == 2 && why.starts_with("tool.Graph: run is missing")));
@@ -2284,13 +2487,15 @@ mod tests {
         assert_eq!(picked("ls.txt"), None);
     }
 
-    /// What a command leaves at `{out}` is read only if it is a regular file: a FIFO, a link to one
-    /// and a link to a file are refused at once, never waited on.
+    /// What a command leaves at `{out}`, or at `output`, is read only if it is a regular file: a
+    /// FIFO, a link to one and a link to a file are refused at once, never waited on.
     #[test]
     fn out_is_read_only_as_a_regular_file() {
         let dir = Private::new().unwrap();
         let out = dir.path().join("out");
-        for script in ["mkfifo \"$1\"", "mkfifo \"$1.fifo\" && ln -s \"$1.fifo\" \"$1\"", "echo '<svg/>' > \"$1.file\" && ln -s \"$1.file\" \"$1\""] {
+        let scripts = ["mkfifo \"$1\"", "mkfifo \"$1.fifo\" && ln -s \"$1.fifo\" \"$1\"", "echo '<svg/>' > \"$1.file\" && ln -s \"$1.file\" \"$1\""];
+        // An `output` too, named in the message as the table writes it.
+        for (script, named) in scripts.into_iter().map(|script| (script, "{out}")).chain([("mkfifo \"$1\"", "{outdir}/{stem}.pdf")]) {
             let _ = std::fs::remove_file(&out);
             let (argv, out_path) = (argv(&["sh", "-c", script, "sh", out.to_str().unwrap()]), out.clone());
             let (dir_path, (give, take)) = (dir.path().to_path_buf(), std::sync::mpsc::channel());
@@ -2301,14 +2506,14 @@ mod tests {
                     dir: &dir_path,
                     private: None,
                     stdin: Feed::Null,
-                    out: Some(&out_path),
+                    out: Some(Out { path: &out_path, named }),
                     time: Duration::from_secs(10),
                     most: MAX_OUTPUT,
                 };
                 let _ = give.send(run(job));
             });
             let ran = take.recv_timeout(Duration::from_secs(5)).expect("never waits on what is at {out}");
-            assert_eq!(ran, Err(Failure::Broken("what it left at {out} is no regular file".into())), "{script}");
+            assert_eq!(ran, Err(Failure::Broken(format!("what it left at {named} is no regular file"))), "{script}");
             for left in ["", ".fifo", ".file"] {
                 let _ = std::fs::remove_file(format!("{}{left}", out.display()));
             }
@@ -2505,7 +2710,11 @@ mod tests {
         let Some([plantuml, d2, typst]) = presets.get(1..4) else { panic!("four") };
         // D2 is given its file by path, so that a diagram's imports are found beside it, and writes
         // to stdout: off the network, and the root board alone.
-        let texts = |run: &[Vec<Piece>]| run.iter().map(|pieces| filled(pieces, &Places { input: "IN", dir: "DIR", out: "OUT" })).collect::<Vec<_>>();
+        let texts = |run: &[Vec<Piece>]| {
+            run.iter()
+                .map(|pieces| filled(pieces, &Places { input: "IN", dir: "DIR", out: "OUT", outdir: "OUTDIR", stem: "STEM" }))
+                .collect::<Vec<_>>()
+        };
         assert_eq!(texts(&d2.run), ["d2", "--bundle=false", "--target=", "IN", "-"]);
         assert_eq!((d2.format.extensions, d2.format.fences, d2.key().as_str()), (&["d2"][..], &["d2"][..], "d2"));
         // Each of pandoc's and of Weavon's names its format, and reads nothing but its input. A

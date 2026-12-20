@@ -187,3 +187,20 @@ On macOS 26 (arm64), with Homebrew's graphviz 16.1.2 and plantuml 1.2026.10, on
   ([backlog](../backlog.md#an-external-tools-output-that-follows-the-window-and-the-theme)).
 - **Revisit when:** Typst is checked, or PlantUML's include path can be set without the JVM's
   options; or an external tool needs a heap limit.
+
+## Update 2026-12-19: `output`, a file that the program names itself
+
+LilyPond and Tectonic name their PDF after their input, or add `.pdf` to the path that they get.
+clv read a command's output from its stdout or from `{out}` alone. So a table for them ran `sh` to
+move the PDF, and `--help` and the messages named `sh`
+([Spec-0025](../specs/0025-external-tools-without-a-shell.md)). A table now takes `output`, the file
+that clv reads after the command exits, with two placeholders: `{outdir}`, the private directory,
+and `{stem}`, the input's name without its last extension.
+
+- **`output` names one file in the private directory**: it starts with `{out}` or `{outdir}/`, and
+  no `/` follows. clv reads it as `{out}`: a regular file, never through a link, never waited on.
+  The command could still copy any file that the reader can read there, as it can to `{out}`.
+- **`{stem}` stands in `output` alone.** A file's name may start with `-`, and in `run` the program
+  would read it as an option.
+- **A wrapper script was the alternative**, which the backlog weighed. It needs an install of its
+  own beside clv, and `--help` and the cards would name the wrapper.

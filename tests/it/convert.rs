@@ -1385,3 +1385,63 @@ fn convert_missing_a_block_stays_code_and_names_its_program() {
     assert!(said.contains("page 1: 2 of its blocks could not be drawn"), "{said}");
     assert_eq!(said.matches("warning: Graphviz not run: \"dot\" is not installed\n").count(), 1, "{said}");
 }
+
+/// A converter of `.sketch` files whose command writes its output into `{outdir}`, by the input's
+/// stem, as Tectonic does; `output` names that file.
+fn sketch_into_outdir() -> String {
+    let run = r#"["sh", "-c", "cat \"$0\" > \"$1/$(basename \"$0\" .sketch).svg\"", "{in}", "{outdir}"]"#;
+    format!("{}output = \"{{outdir}}/{{stem}}.svg\"\n", sketch(run))
+}
+
+/// `output` names the file that the command writes, and clv shows that file: one in `{outdir}` by
+/// the input's stem, from a file on disk and from a pipe (written as `in.sketch`, so `in.svg`),
+/// and one beside `{out}`, as LilyPond writes it.
+#[test]
+fn convert_output_names_the_file_that_the_command_writes() {
+    let file = written("convert-output", "a.b.sketch", drawing("red"));
+    let into = home("convert-output", &sketch_into_outdir());
+    assert_eq!(colours(&shown(&into, &file, &[])), [RED], "by its stem, a.b");
+    let pipe = tmp("convert-output", "piped.sketch");
+    let _ = std::fs::remove_file(&pipe);
+    assert!(std::process::Command::new("mkfifo").arg(&pipe).status().unwrap().success());
+    let (to, contents) = (pipe.clone(), drawing("red"));
+    let writer = std::thread::spawn(move || std::fs::write(to, contents).unwrap());
+    let piped = shown(&into, &pipe, &[]);
+    writer.join().unwrap();
+    assert_eq!(colours(&piped), [RED], "through a pipe, by the stem in");
+    let beside = sketch(r#"["sh", "-c", "cat \"$0\" > \"$1.svg\"", "{in}", "{out}"]"#);
+    let beside = home("convert-output-beside", &format!("{beside}output = \"{{out}}.svg\"\n"));
+    assert_eq!(colours(&shown(&beside, &file, &[])), [RED], "{{out}} and an extension");
+}
+
+/// A command that leaves no file where `output` says fails the file, said with `output` as the
+/// table writes it; a table whose `output` names a file elsewhere is refused with its line.
+#[test]
+fn convert_output_unwritten_or_elsewhere_is_said() {
+    let file = written("convert-output-said", "a.sketch", drawing("red"));
+    let unwritten = home("convert-output-said", &format!("{}output = \"{{out}}.svg\"\n", sketch(r#"["true", "{out}"]"#)));
+    let said = refused(&shown(&unwritten, &file, &[]));
+    assert!(said.contains("true couldn't be run (it wrote nothing to {out}.svg)"), "{said}");
+    let elsewhere = home("convert-output-elsewhere", &format!("{}output = \"/tmp/a.svg\"\n", sketch(r#"["cat", "{out}"]"#)));
+    let said = refused(&shown(&elsewhere, &file, &[]));
+    assert!(said.contains(r#"config.toml:5: tool.Sketch: output: "/tmp/a.svg" starts with {out}, or with {outdir}/"#), "{said}");
+}
+
+/// `--print-config` writes a table's `output` as the table has it, and what it writes reads back
+/// and shows the file the same.
+#[test]
+fn convert_output_print_config_writes_it() {
+    let table = sketch_into_outdir();
+    let home = home("convert-output-print", &table);
+    let print = |home: &Path| {
+        let printed = crate::bin::clv().arg("--print-config").env("XDG_CONFIG_HOME", home).output().unwrap();
+        assert!(printed.status.success(), "{}", text(&printed.stderr));
+        text(&printed.stdout)
+    };
+    let printed = print(&home);
+    assert!(printed.contains(&table), "{printed}");
+    let again = crate::bin::config_home("convert-output-print-again", &printed);
+    assert_eq!(print(&again), printed, "read back, it prints the same");
+    let file = written("convert-output-print", "a.sketch", drawing("red"));
+    assert_eq!(colours(&shown(&again, &file, &[])), [RED]);
+}

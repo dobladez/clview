@@ -274,7 +274,7 @@ LilyPond's Scheme. A LaTeX document can make Tectonic write any file that the re
 
 ## Tasks
 
-- [ ] **`output`, `{outdir}` and `{stem}`** — the key and the placeholders, read and checked in the
+- [x] **`output`, `{outdir}` and `{stem}`** — the key and the placeholders, read and checked in the
   config; the run reads `output` as it reads `{out}`; `--print-config`; the manual's keys and
   placeholders, `docs/architecture.md`, `CHANGELOG.md`, and ADR-0049's addition for `output`. Unit
   tests: `a_placeholder_stands_anywhere_in_an_argument_and_two_braces_are_one` takes the new
