@@ -600,6 +600,17 @@ fn generate_config_writes_nothing_where_nothing_would_change_nor_over_a_file_bes
     nothing_written(&template);
     let set = template.replacen("\n# per-row = \"auto\"\n", "\nper-row = 3\n", 1).replacen("\n# recurse = false\n", "\nrecurse = true\n", 1);
     assert!(set != template && set.contains("\nrecurse = true\n"));
+    // An external tool's example set as a value is, its lines' `# ` taken away: the first, and one
+    // after an example left as it is.
+    let taken = |text: &str, tool: &str| {
+        let header = format!("# [tool.{tool}]\n");
+        let at = text.find(&header).unwrap();
+        let end = text[at + header.len()..].find("# [tool.").map_or(text.len(), |end| at + header.len() + end);
+        let lines = &text[at..end];
+        assert!(lines.lines().all(|line| line.starts_with("# ")), "{lines}");
+        text.replacen(lines, &lines.lines().map(|line| format!("{}\n", &line[2..])).collect::<String>(), 1)
+    };
+    let set = if cfg!(feature = "convert") { taken(&taken(&set, "Graphviz"), "D2") } else { set };
     std::fs::write(&file, &set).unwrap();
     nothing_written(&set);
     // A line of the reader's own: the file beside it, with the template that the values are set in.
@@ -685,10 +696,99 @@ fn generate_config_refuses_what_a_run_refuses_and_writes_nothing() {
     assert_eq!(std::fs::read_to_string(&file).unwrap(), "# Mine.\nper-row = 3\n");
 }
 
+/// `--generate-config` writes no config where a run would not read it as one, though the config
+/// reads. Not at a file that the config imports, which may hold options only, by its name, its
+/// whole path or as the default import of the autosave file. Not at the file that the config saves
+/// the pager's settings to. And not a config larger than clv reads, from a config close to that
+/// size, with the template's help. Said, and nothing written.
+#[test]
+fn generate_config_writes_no_config_that_a_run_would_not_read() {
+    let home = tmp("generate-unread", "xdg");
+    let _ = std::fs::remove_dir_all(&home);
+    let dir = home.join("clv");
+    std::fs::create_dir_all(&dir).unwrap();
+    let (file, new) = (dir.join("config.toml"), dir.join("config.new.toml"));
+    let imports =
+        format!("clv: {}: {} imports it, and a file that a config imports holds options only: nothing written\n", new.display(), file.display());
+    let saves = format!("clv: {}: {} saves the pager's settings to it: nothing written\n", new.display(), file.display());
+    let mut configs = vec![
+        ("per-row = 3\nimport = [\"config.new.toml\"]\n".to_owned(), imports.clone()),
+        (format!("per-row = 3\nimport = [\"other.toml\", \"{}\"]\n", new.display()), imports.clone()),
+        ("per-row = 3\nautosave-to = \"config.new.toml\"\n".to_owned(), imports),
+        ("per-row = 3\nautosave-to = \"./config.new.toml\"\nimport = []\n".to_owned(), saves),
+    ];
+    if cfg!(feature = "convert") {
+        // An external tool's arguments, each at the most that a table takes.
+        let arguments = vec![format!("\"{}\"", "a".repeat(4078)); 255].join(", ");
+        let big = format!("[tool.Big]\nextensions = [\"big\"]\nrun = [\"cat\", {arguments}]\n");
+        assert!(big.len() > 1_040_000 && big.len() < 1 << 20);
+        let said = format!("clv: {}: it would be larger than 1 MiB, the most of a config that clv reads: nothing written\n", new.display());
+        configs.push((big, said));
+    }
+    for (config, said) in configs {
+        std::fs::write(&file, &config).unwrap();
+        let out = clv_with_config_home(&home, &["--generate-config"]);
+        assert!(!out.status.success() && out.stdout.is_empty(), "{config:.80}: {}", text(&out.stderr));
+        assert_eq!(text(&out.stderr), said, "{config:.80}");
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), config);
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1, "{config:.80}: nothing beside the config");
+    }
+}
+
+/// `--generate-config` killed as it writes, past the size of a file that `ulimit -f` allows, leaves
+/// nothing at the new file's name, and the config as it was. The next run writes the file: a write
+/// cut short is never taken for the reader's merge in progress.
+#[test]
+fn generate_config_cut_short_leaves_nothing_at_the_new_files_name() {
+    let home = tmp("generate-cut", "xdg");
+    let _ = std::fs::remove_dir_all(&home);
+    let (file, new) = (home.join("clv/config.toml"), home.join("clv/config.new.toml"));
+    std::fs::create_dir_all(home.join("clv")).unwrap();
+    std::fs::write(&file, "# Mine.\nper-row = 3\n").unwrap();
+    // One block, of 512 bytes or 1,024: the template is past either.
+    let mut cut = std::process::Command::new("sh");
+    cut.args(["-c", "ulimit -f 1 && exec \"$0\" --generate-config", crate::bin::CLV]);
+    let out = crate::bin::own_config(&mut cut).env("XDG_CONFIG_HOME", &home).env("HOME", "/nonexistent").output().unwrap();
+    assert!(!out.status.success(), "{}", text(&out.stderr));
+    assert!(std::fs::symlink_metadata(&new).is_err(), "{:?}", std::fs::read_to_string(&new));
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), "# Mine.\nper-row = 3\n");
+    let out = clv_with_config_home(&home, &["--generate-config"]);
+    assert!(out.status.success() && text(&out.stdout) == format!("{}\n", new.display()), "{}", text(&out.stderr));
+    assert!(std::fs::read_to_string(&new).unwrap().lines().any(|line| line == "per-row = 3"));
+}
+
+/// The command that `--generate-config` gives to compare the two files runs in a shell as it is
+/// said, each path one word: a path from the home with a space and a quote in it, and one that
+/// starts with `-`.
+#[test]
+fn generate_config_says_a_diff_that_a_shell_runs() {
+    let root = tmp("generate-diff", "home");
+    let _ = std::fs::remove_dir_all(&root);
+    let dir = root.join("My Config");
+    std::fs::create_dir_all(&dir).unwrap();
+    let whole = dir.join("it's.toml");
+    for (config, said) in [
+        (whole.to_str().unwrap(), "diff ~/'My Config/it'\\''s.toml' ~/'My Config/it'\\''s.new.toml'"),
+        ("-mine.toml", "diff ./-mine.toml ./-mine.new.toml"),
+    ] {
+        std::fs::write(dir.join(config), "# Mine.\nper-row = 3\n").unwrap();
+        let mut command = crate::bin::clv();
+        let out = command.args(["--config", config, "--generate-config"]).current_dir(&dir).env("HOME", &root).output().unwrap();
+        assert!(out.status.success(), "{config}: {}", text(&out.stderr));
+        let stderr = text(&out.stderr);
+        let typed = stderr.lines().find_map(|line| line.split_once("then move the new file over the config: ")).map(|(_, typed)| typed);
+        assert_eq!(typed, Some(said), "{stderr}");
+        let ran = std::process::Command::new("sh").args(["-c", said]).current_dir(&dir).env("HOME", &root).output().unwrap();
+        // diff's 1: the two files read, and not the same.
+        assert_eq!(ran.status.code(), Some(1), "{said}: {}", text(&ran.stderr));
+        assert!(text(&ran.stdout).lines().any(|line| line == "< # Mine."), "{}", text(&ran.stdout));
+    }
+}
+
 /// `--generate-config` writes beside the config that it reads: one that `--config` names, and the
 /// reader's own with `--no-config` too. Beside a link, in the link's directory, and never through
-/// it: the file that the link leads to stays as it was. The new file has the config's permissions,
-/// and its owner can write it, a config in the Nix store at `0444` too.
+/// it: the file that the link leads to stays as it was. The new file has the config's permissions
+/// and its group, and its owner can write it, a config in the Nix store at `0444` too.
 #[test]
 fn generate_config_writes_beside_the_config_a_link_too_with_its_permissions() {
     use std::os::unix::fs::PermissionsExt as _;
@@ -726,6 +826,23 @@ fn generate_config_writes_beside_the_config_a_link_too_with_its_permissions() {
     assert!(std::fs::read_to_string(&beside).unwrap().lines().any(|line| line == "recurse = true"));
     assert!(mode(&beside) & 0o600 == 0o600 && mode(&beside) & 0o022 == 0, "{:o}", mode(&beside));
     std::fs::set_permissions(&named, std::fs::Permissions::from_mode(0o644)).unwrap();
+    // A config in a group of the reader's that a new file there would not take (the directory's
+    // on macOS, the reader's own on Linux): the new file in the config's group, at its permissions.
+    use std::os::unix::fs::MetadataExt as _;
+    let id = |flag: &str| text(&std::process::Command::new("id").arg(flag).output().unwrap().stdout);
+    let not = [id("-g").trim().parse::<u32>().unwrap(), std::fs::metadata(root.join("store")).unwrap().gid()];
+    match id("-G").split_whitespace().map(|group| group.parse::<u32>().unwrap()).find(|group| !not.contains(group)) {
+        Some(group) => {
+            std::fs::remove_file(&beside).unwrap();
+            std::os::unix::fs::chown(&named, None, Some(group)).unwrap();
+            std::fs::set_permissions(&named, std::fs::Permissions::from_mode(0o640)).unwrap();
+            let out = clv_with_config_home(&home, &["--config", named.to_str().unwrap(), "--generate-config"]);
+            assert!(out.status.success(), "{}", text(&out.stderr));
+            let metadata = std::fs::metadata(&beside).unwrap();
+            assert_eq!((metadata.gid(), metadata.mode() & 0o777), (group, 0o640), "{:o}", metadata.mode());
+        }
+        None => eprintln!("generate_config_writes_beside_the_config…: no group of yours but your own and the directory's: the group not checked"),
+    }
 }
 
 /// `--print-config` prints the config in effect, from the file and the command line: a line that

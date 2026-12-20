@@ -36,6 +36,11 @@ The forces:
 - **clv writes nothing when nothing would change**: the config is the template already, or the new
   file is there with the same text. A new file there with other text is refused, since it can be
   the reader's merge in progress.
+- **The new file is there whole, or not at all.** clv writes it to a hidden file beside it, then
+  gives that file the new file's name with a hard link. The link fails where something is there.
+- **The new file opens to no one that the config does not.** It gets the config's mode with read
+  and write for its owner, and the config's group. Where clv can't give it that group, only its
+  owner can read it.
 
 ## Evidence
 
@@ -44,7 +49,14 @@ No measurement: a choice of where a file goes. The tests check what it rests on:
 - `cargo test -j 2 --test it generate_config`: the merge beside the config, the config byte for
   byte as it was, and the new file read back to the same `--print-config`. Also a link, the
   config's permissions, and what is written nothing for or refused.
-- `cargo test -j 2 --bin clv config::`: the new file's name, and the config's own lines.
+- `cargo test -j 2 --bin clv config::`: the new file's name, the config's own lines, the hidden
+  file and the link, and the access when clv can't give the config's group.
+- A review on 2026-12-19 saw both failures that the last two rules answer, on macOS 26 with the
+  first build of the merge. `(ulimit -f 1; exec clv --generate-config)` was killed by `SIGXFSZ` and
+  left a `config.new.toml` of 1 KiB, which the next run refused as a merge in progress. A config at
+  `0640` in the group `admin` gave a new file at `0640` in `staff`, its directory's group.
+  `generate_config_cut_short_leaves_nothing_at_the_new_files_name` and the group's lines of
+  `generate_config_writes_beside_the_config_a_link_too_with_its_permissions` check them.
 - `Cargo.lock` holds toml_edit 0.25.17 already, through proc-macro-crate (`cargo tree -i
   toml_edit`), so a format-preserving edit would have added no crate. It was rejected for what it
   is, not for its cost (below).
@@ -69,6 +81,15 @@ No measurement: a choice of where a file goes. The tests check what it rests on:
   promise still holds: it never writes over a config. A new verb would leave it refusing there,
   with a message that names the other verb.
 - **`config.toml.new`**, as pacman's `.pacnew`. An editor would not read it as TOML.
+- **The new file written in place, with `create_new`**, the first build. A write cut short by a
+  signal leaves part of the file at its name (Evidence).
+- **A rename to give the hidden file its name.** `rename` writes over a file that is there. A rename
+  that refuses one (`renameat2` with `RENAME_NOREPLACE` on Linux, `renamex_np` on macOS) needs
+  `libc` and `unsafe`, which clv forbids. A hard link fails where something is there, in
+  `std::fs::hard_link`. It does fail on a file system without hard links, where clv then writes
+  nothing.
+- **The umask, as for any new file.** The config's own mode says who may read the reader's settings.
+  The new file is to take the config's place, so it takes that mode, and no more.
 - **A notice when clv runs** that the config is older than this release's options. clv would need
   the release that wrote the config: a version number, or a scan of each run's config that would
   nag a reader whose short config is short by choice.

@@ -104,3 +104,66 @@ changes from its plan, surprises, and what a later reader would want.
   in the backlog's "A config file", linking ADR-0054. A release that renames an option of the
   config could have the merge write the new name: ADR-0054's follow-ups say so. Nothing else
   turned up.
+
+## Codex review, round 1
+
+Codex reviewed `main...spec-0018` after Done, and reproduced six findings on the built binary.
+The lead read them and kept all six. Each fix has a test, seen failing with the fix reverted in a
+copy of `src/view/config.rs` (each restore checked with `cmp`).
+
+1. **A file beside the config that the config imports** (`import = ["config.new.toml"]`, not
+   there): clv wrote it, and the next run refused it, since an import holds options only.
+   `config::merge` now takes the `Config` as read, and refuses a new file that `Config::imported`
+   or `Config::autosave` names, through `config::same_file`. The file that the pager saves to is
+   refused too, though Codex did not name it: the pager would write over the config there.
+   `generate_config_writes_no_config_that_a_run_would_not_read` checks the name, a whole path, the
+   default import of an `autosave-to` file, and `autosave-to` with `import = []`. Reverted: it
+   failed at `view.rs:731`.
+2. **A merged config past the size that clv reads**: refused before anything is made. The same
+   test makes a config of 1,040,956 bytes, 255 arguments of 4,078 bytes in a tool's `run`, since an
+   argument is at most 4,096 bytes and `run` at most 256 strings. Reverted: it failed at
+   `view.rs:731`, on that config.
+3. **The group.** `config::given_access` gives the file the config's group through `fchown`, and
+   where that fails, the config's mode with the group's and others' bits taken away. The file is
+   made at `0o600` and opens wider only after `fchown`, so the group of its directory never reads
+   it. The umask plays no part now: the config's mode, with `0o600` added, is what the file gets.
+   The group's lines of `generate_config_writes_beside_the_config_a_link_too_with_its_permissions`
+   take a group of the reader's that neither the directory nor the reader's own is; they say so
+   and skip where there is none. Reverted to no `fchown`: `left: (20, 384)`, `right: (12, 416)`.
+   The unit test
+   `the_new_file_is_staged_never_written_over_and_opens_to_no_one_that_the_config_does_not` gives a
+   group that the reader is not in; reverted to keep the mode all the same, it failed
+   (`left: (420, 20)`, `right: (384, 20)`).
+4. **A file cut short.** `config::published` writes to `config::staged`, a hidden file beside the
+   new one (`.config.new.toml.<pid>`, then `.1` and on where one is left), syncs it, and links it
+   to the new name with `std::fs::hard_link`, which fails where something is there. The staging
+   file is removed in every case. A rename would write over a file there, and one that doesn't
+   needs `libc` and `unsafe`. `generate_config_cut_short_leaves_nothing_at_the_new_files_name` runs
+   clv under `ulimit -f 1`: killed by `SIGXFSZ`, it leaves nothing at `config.new.toml`, and the
+   next run writes it. Reverted to the write in place: it failed at `view.rs:753`, the part of the
+   file there. The unit test above checks the next name after a file left, the link that refuses a
+   file there, and no staging file after; with one name only, it failed at `config.rs:1906`.
+5. **The `diff` command's paths**, now each one word to a shell (`config::for_a_shell`, through
+   `config::word`): as it is, or in single quotes after `~/`, and `./` before a path that starts
+   with `-`. `generate_config_says_a_diff_that_a_shell_runs` runs the command that clv says
+   through `sh`, for `~/'My Config/it'\''s.toml'` and `./-mine.toml`, and wants diff's 1.
+   `a_path_in_a_command_is_one_word_to_a_shell` checks the words. Reverted, both failed.
+6. **A tool's example, its `# ` taken away**, wrote a file with one more blank line, and its tables
+   in another order where the example was not the first. `config::tables_written` now writes the
+   config's tables that take no example's place first, then each example in the template's order,
+   the config's table of its name in its place, with no line between them. The `--print-config`
+   test in `tests/it/convert.rs` changed with it: `[tool.plantuml]` comes after
+   `# [tool.Graphviz]` now, where PlantUML's example is. The unit test of the tables takes the
+   `# ` from the example in the middle, and
+   `generate_config_writes_nothing_where_nothing_would_change_nor_over_a_file_beside_it` from
+   Graphviz's and D2's. Reverted to the tables first: all three failed.
+
+**Not changed, a limit:** a key line of the template with its `# ` taken away binds the key as it
+is by default. The merge writes it commented out, as the spec says, since such a binding changes
+nothing. So that config still gets a new file, whose only change is that `# ` (seen with
+`d = "screen-down"`). To keep such a key set would change what `--print-config` writes for every
+config, so it is left to the owner.
+
+**Gates:** `cargo fmt --check` and `cargo clippy --all-targets -j 2 -- -D warnings` are clean.
+`cargo test -j 2 -- --test-threads=4` passed in one run: 820 unit (1 ignored), 13 docs and 507
+integration tests.

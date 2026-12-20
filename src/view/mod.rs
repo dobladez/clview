@@ -707,7 +707,7 @@ fn generate(options: &Parsed<'_>, catalog: &Catalog, settings: &[&'static Settin
     let own = config.own();
     let text = config::written(catalog, &configured(Parsed::default(), &own)?, &own, settings, &keymaps);
     let (old, name) = (config::named(&path), crate::NAME);
-    match config::merge(&path, &text)? {
+    match config::merge(&path, &config, &text)? {
         config::Merged::Same => {
             note(&format!("{name}: {old} is this release's template already, with its settings: nothing written"));
             print(&path)
@@ -719,7 +719,8 @@ fn generate(options: &Parsed<'_>, catalog: &Catalog, settings: &[&'static Settin
         config::Merged::Written(new) => {
             let new_named = config::named(&new);
             note(&format!("{name}: {old} is there already: its settings are in this release's template in {new_named}"));
-            note(&format!("{name}: compare the two, then move the new file over the config: diff {old} {new_named}"));
+            let (typed_old, typed_new) = (config::for_a_shell(&path), config::for_a_shell(&new));
+            note(&format!("{name}: compare the two, then move the new file over the config: diff {typed_old} {typed_new}"));
             print(&new)
         }
     }

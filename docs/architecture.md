@@ -215,9 +215,12 @@ no config.
   each command every key bound to it without a number (`Keymap::all`, the keys that `?` doesn't
   list too). `ctrl-c` and the bindings with a number are left out, and two lines of help say so.
 - Each table that a backend declares, after the options and before the keys
-  (`config::table_written`): as the config has it, then the examples of the backend's template
-  that the config has no table of, commented out (`# [tool.Graphviz]`). `config::examples` compares
-  the names in any case, since a table of the reader's takes a preset's place in any case.
+  (`config::tables_written`, each part through `config::table_written`). First come the config's
+  tables that take the place of no example of the backend's template. Then each example comes in
+  the template's order: the config's table of its name in its place, or the example commented out
+  (`# [tool.Graphviz]`). The names compare in any case, since a table of the reader's takes a
+  preset's place in any case. No blank line comes between the examples, so a template whose
+  example lost its `# ` is the text that clv writes.
 
 With an `import` line, the options are in two groups (`config::option_written` says which): below
 the line what the command line typed (`Parsed::by_config`) and what the config sets below it, above
@@ -252,8 +255,23 @@ lines: no `Set` from `From::Imported`, and the `import` line only where the file
 set. `config::written` writes those lines with an empty command line. `config::merge` writes the
 text to `config::beside`: the config's directory as named, so a link's, and its name with `.new`
 before its extension. It writes nothing where the config, or the file beside it, is the text
-already, and refuses a file beside it with other text. It makes the file with `create_new` and the
-config's mode, with `0o600` added (`OpenOptionsExt::mode`), and removes it when the write fails.
+already. It refuses:
+
+- a file beside it with other text;
+- a file beside it that the config imports or saves to (`Config::imported`, `Config::autosave`,
+  compared through `config::same_file`), since a run would refuse a config there or write over it;
+- a text past `config::MAX_SIZE`, which `config::load` would refuse to read.
+
+`config::published` writes the text to a file of its own first (`config::staged`): beside the new
+file, `.config.new.toml.<pid>`, made with `create_new` at `0o600`. A run killed as it wrote leaves
+that file, so a later run of the same process id takes the next count (`.1`). Written and synced,
+the file gets its access, then a hard link (`std::fs::hard_link`) gives it the new file's name. The
+link fails where something is there, a link that leads nowhere too, and the staging file is
+removed in every case. So a write cut short, by an error or by `SIGXFSZ` past `ulimit -f`, leaves no
+part of the text at the new file's name. `config::given_access` gives the file the config's mode,
+with `0o600` added, and the config's group through `fchown`. Where the reader is not in that group,
+the group and others get nothing: a new file takes its directory's group on macOS. The umask plays
+no part. The message's `diff` command names each path as one word to a shell (`config::for_a_shell`).
 
 ### The autosave file (`autosave.rs`)
 

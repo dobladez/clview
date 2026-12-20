@@ -15,9 +15,9 @@ works today. A version's section becomes the notes of its
 
 ### Fixed
 
-- `clv --print-config` writes the external tools that clv ships, commented out, after the tables
+- `clv --print-config` writes the external tools that clv ships, commented out, with the tables
   of your own config. Before this release, a config with one table of its own hid them all. A
-  table of yours with a tool's name still takes that tool's place.
+  table of yours with a tool's name takes that tool's place among them.
 
 ## 0.8.0 (2026-12-14)
 

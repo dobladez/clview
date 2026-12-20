@@ -457,13 +457,35 @@ pub(super) fn table_written(path: &str, table: &Table, commented: bool) -> Strin
     out
 }
 
-/// The examples of `template`, a table that a backend declares, that the config's table of that
-/// name (`own`) has no key of, by its name in any case: the template writes them, commented out,
-/// after the config's own. A table of the reader's takes an example's place, and a reader who names
-/// it in another case (`[tool.graphviz]`) still sees no `# [tool.Graphviz]` beside it.
-fn examples(template: &Table, own: Option<&Table>) -> Table {
-    let ours = |key: &str| own.is_some_and(|own| own.0.iter().any(|item| item.key.eq_ignore_ascii_case(key)));
-    Table(template.0.iter().filter(|item| !ours(&item.key)).cloned().collect())
+/// The table `name` as [`written`] writes it, from the examples that a backend declares
+/// (`template`, each a table) and the config's table of that name (`own`). First the config's
+/// tables that take no example's place. Then each example in the template's order: the config's
+/// table of its name, in any case, in its place, or else the example, commented out. No line
+/// between them, as in the template, so a reader who takes the `# ` from an example's lines has
+/// the file that clv writes. A table of the reader's in another case (`[tool.graphviz]`) leaves no
+/// `# [tool.Graphviz]` beside it.
+fn tables_written(name: &str, template: &Table, own: Option<&Table>) -> String {
+    let own = own.map_or(&[][..], |own| own.0.as_slice());
+    // A table of the config's that takes the place of `example`.
+    let of = |item: &Item, example: &Item| matches!(item.value, Data::Table(_)) && item.key.eq_ignore_ascii_case(&example.key);
+    let alone: Vec<Item> = own.iter().filter(|item| !template.0.iter().any(|example| of(item, example))).cloned().collect();
+    let mut out = String::new();
+    if !alone.is_empty() {
+        out.push('\n');
+        out.push_str(&table_written(name, &Table(alone), false));
+    }
+    if !template.0.is_empty() {
+        out.push('\n');
+    }
+    for example in &template.0 {
+        let ours: Vec<Item> = own.iter().filter(|item| of(item, example)).cloned().collect();
+        if ours.is_empty() {
+            out.push_str(&table_written(name, &Table(vec![example.clone()]), true));
+        } else {
+            out.push_str(&table_written(name, &Table(ours), false));
+        }
+    }
+    out
 }
 
 /// `data` as a config writes it.
@@ -748,18 +770,10 @@ pub(super) fn written(catalog: &Catalog, options: &Parsed<'_>, config: &Config, 
         group(&mut out, true);
     }
     // The tables that backends read, after every option: a table's header ends the options. Each as
-    // the config has it, then the examples that it has no table of, commented out.
+    // the config has it, among the examples that it has no table of, commented out.
     for (name, template) in catalog.templates() {
         let own = config.tables.iter().find(|(table, _)| table == name).map(|(_, table)| table);
-        if let Some(table) = own {
-            out.push('\n');
-            out.push_str(&table_written(name, table, false));
-        }
-        let examples = examples(template, own);
-        if !examples.0.is_empty() {
-            out.push('\n');
-            out.push_str(&table_written(name, &examples, true));
-        }
+        out.push_str(&tables_written(name, template, own));
     }
     out.push('\n');
     banner(&mut out, KEYS_TITLE);
@@ -1060,14 +1074,17 @@ pub(super) enum Merged {
 }
 
 /// Writes `text`, the config at `path` brought up to the template, to the file beside it
-/// ([`beside`]), never over the config. Nothing where the config is the text already, or the file
-/// beside it is. A file beside it with other text is refused, since it can be the reader's merge in
-/// progress, and so is one that clv can't read as a config. The file is made with `create_new`,
-/// with the config's permissions and read and write for its owner, as the umask allows: a config
-/// at `0600` gives a file at `0600`, and one in the Nix store at `0444` a file its owner can edit.
-pub(super) fn merge(path: &Path, text: &str) -> Result<Merged, String> {
-    use std::io::Write;
-    use std::os::unix::fs::{OpenOptionsExt as _, PermissionsExt as _};
+/// ([`beside`]), never over the config. `config` is the config as read, for the files that it
+/// imports and saves to. Nothing where the config is the text already, or the file beside it is.
+/// Refused, with nothing written:
+/// - a file beside it with other text, since it can be the reader's merge in progress, and one
+///   that clv can't read as a config;
+/// - a file beside it that the config imports, which may hold options only, or saves the pager's
+///   settings to: a config there would stop the next run, or be written over;
+/// - a text larger than [`MAX_SIZE`], which clv would refuse to read.
+///
+/// The text goes through a file of its own first ([`published`]).
+pub(super) fn merge(path: &Path, config: &Config, text: &str) -> Result<Merged, String> {
     let old = load(path, true).map_err(|why| format!("{}: {why}", path.display()))?;
     if old.as_deref() == Some(text) {
         return Ok(Merged::Same);
@@ -1081,19 +1098,104 @@ pub(super) fn merge(path: &Path, text: &str) -> Result<Merged, String> {
         Ok(None) => {}
         Err(why) => return Err(format!("{named}: {why}")),
     }
-    let mode = std::fs::metadata(path).map_or(0o644, |metadata| metadata.permissions().mode() & 0o777) | 0o600;
-    // Made only if nothing is there, a link that leads nowhere too.
-    let mut file = match std::fs::OpenOptions::new().write(true).create_new(true).mode(mode).open(&new) {
-        Ok(file) => file,
-        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => return Err(there()),
-        Err(e) => return Err(format!("{named}: can't write it ({})", e.kind())),
-    };
-    if let Err(e) = file.write_all(text.as_bytes()).and_then(|()| file.sync_all()) {
-        // The file that this call made, and only it.
-        let _ = std::fs::remove_file(&new);
-        return Err(format!("{named}: can't write it ({})", e.kind()));
+    if config.imported.iter().any(|imported| same_file(&imported.path, &new)) {
+        return Err(format!("{named}: {} imports it, and a file that a config imports holds options only: nothing written", path.display()));
     }
-    Ok(Merged::Written(new))
+    if config.autosave.as_ref().is_some_and(|autosave| same_file(&autosave.path, &new)) {
+        return Err(format!("{named}: {} saves the pager's settings to it: nothing written", path.display()));
+    }
+    if u64::try_from(text.len()).unwrap_or(u64::MAX) > MAX_SIZE {
+        let most = MAX_SIZE >> 20;
+        return Err(format!("{named}: it would be larger than {most} MiB, the most of a config that {} reads: nothing written", crate::NAME));
+    }
+    let metadata = std::fs::metadata(path).map_err(|e| format!("{}: can't read it ({})", path.display(), e.kind()))?;
+    match published(&new, text, &metadata) {
+        Ok(true) => Ok(Merged::Written(new)),
+        Ok(false) => Err(there()),
+        Err(e) => Err(format!("{named}: can't write it ({})", e.kind())),
+    }
+}
+
+/// Writes `text` to `new`, a file that is not there, through a file of its own in the same
+/// directory ([`staged`]). That file is written whole and synced, then linked to `new`, a link
+/// that fails where something is there (`false`), a link that leads nowhere too. So a write cut
+/// short, by an error or by a signal (`SIGXFSZ` past `ulimit -f`), leaves nothing at `new`. The
+/// staging file is removed, whatever happens. The file gets the config's permissions and group
+/// (`config`), as [`given_access`] says.
+fn published(new: &Path, text: &str, config: &std::fs::Metadata) -> std::io::Result<bool> {
+    use std::io::Write as _;
+    use std::os::unix::fs::MetadataExt as _;
+    let (staging, mut file) = staged(new)?;
+    let linked =
+        file.write_all(text.as_bytes()).and_then(|()| given_access(&file, config.mode(), config.gid())).and_then(|()| file.sync_all()).and_then(
+            |()| match std::fs::hard_link(&staging, new) {
+                Ok(()) => Ok(true),
+                Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => Ok(false),
+                Err(e) => Err(e),
+            },
+        );
+    // This call made it, and `new`, once linked, holds the text without it.
+    let _ = std::fs::remove_file(&staging);
+    linked
+}
+
+/// The most names that [`staged`] tries.
+const MAX_STAGED: usize = 100;
+
+/// A file beside `new` to write it in first ([`published`]), made with `create_new`, read and
+/// write for its owner alone: `.config.new.toml.<pid>`. A run killed while it wrote leaves it, so
+/// a later run of the same process id takes the next free count after that name (`.1`).
+fn staged(new: &Path) -> std::io::Result<(PathBuf, std::fs::File)> {
+    use std::os::unix::fs::OpenOptionsExt as _;
+    let name = new.file_name().unwrap_or_default();
+    for count in 0..MAX_STAGED {
+        let mut staging = std::ffi::OsString::from(".");
+        staging.push(name);
+        staging.push(format!(".{}", std::process::id()));
+        if count > 0 {
+            staging.push(format!(".{count}"));
+        }
+        let staging = new.with_file_name(staging);
+        match std::fs::OpenOptions::new().write(true).create_new(true).mode(0o600).open(&staging) {
+            Ok(file) => return Ok((staging, file)),
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
+            Err(e) => return Err(e),
+        }
+    }
+    Err(std::io::Error::other("no free name for a file to write it in"))
+}
+
+/// Gives `file`, the config brought up to the template, the config's permissions (`mode`) with read
+/// and write for its owner, and the config's group (`group`). A new file takes the group of its
+/// directory on macOS, and of the reader on Linux, and a table's `env` can hold a token. Where clv
+/// can't give it the config's group, since the reader is not in that group, the group and others
+/// get nothing. The umask plays no part: the file opens to no one that the config doesn't.
+fn given_access(file: &std::fs::File, mode: u32, group: u32) -> std::io::Result<()> {
+    use std::os::unix::fs::{MetadataExt as _, PermissionsExt as _};
+    let mode = mode & 0o777 | 0o600;
+    let grouped = file.metadata()?.gid() == group || std::os::unix::fs::fchown(file, None, Some(group)).is_ok();
+    file.set_permissions(std::fs::Permissions::from_mode(if grouped { mode } else { mode & 0o700 }))
+}
+
+/// `path` as [`named`] names it, as one word of a shell's command line ([`word`]), for a command
+/// that a message gives the reader to type.
+pub(super) fn for_a_shell(path: &Path) -> String {
+    word(&named(path))
+}
+
+/// `named`, a path as [`named`] names it, as one word of a shell's command line: as it is where it
+/// is one word, or else in single quotes. `~/` stays before the quotes, so the shell still reads it
+/// as the home. A path that starts with `-` gets `./` before it, so a command does not read it as
+/// an option.
+fn word(named: &str) -> String {
+    let (before, rest) = match named.strip_prefix("~/") {
+        Some(rest) => ("~/", rest),
+        None if named.starts_with('-') => ("./", named),
+        None => ("", named),
+    };
+    // No character that a shell reads as more than itself, where the word starts or anywhere.
+    let plain = |c: char| c.is_ascii_alphanumeric() || "_-./:@%+,".contains(c);
+    if rest.chars().all(plain) { format!("{before}{rest}") } else { format!("{before}'{}'", rest.replace('\'', "'\\''")) }
 }
 
 /// `path` as a message names it: with `~` for the reader's home, where it is under it.
@@ -1567,13 +1669,14 @@ mod tests {
         let text = "width = 72\n\n[tool.d2]\nrun = [\"mine\"]\n\n[tool.man]\nrun = [\"mandoc\"]\n";
         let config = Config::parse(text, &catalog).unwrap();
         let effective = written(&catalog, &options(&config), &config, &settings, &keymaps);
-        let tables = "\n[tool.d2]\nrun = [\"mine\"]\n[tool.man]\nrun = [\"mandoc\"]\n\n# [tool.Graphviz]\n# run = [\"dot\"]\n# [tool.Typst]\n# run = [\"typst\"]\n";
+        // The config's table of an example's name in the example's place, the others before them.
+        let tables = "\n[tool.man]\nrun = [\"mandoc\"]\n\n# [tool.Graphviz]\n# run = [\"dot\"]\n[tool.d2]\nrun = [\"mine\"]\n# [tool.Typst]\n# run = [\"typst\"]\n";
         assert!(effective.contains(tables), "{effective}");
         assert!(!effective.contains("[tool.D2]"), "{effective}");
         let again = Config::parse(&effective, &catalog).unwrap();
         assert_eq!(
             again.tables.iter().map(|(name, table)| table_written(name, table, false)).collect::<Vec<_>>(),
-            ["[tool.d2]\nrun = [\"mine\"]\n[tool.man]\nrun = [\"mandoc\"]\n"]
+            ["[tool.man]\nrun = [\"mandoc\"]\n[tool.d2]\nrun = [\"mine\"]\n"]
         );
         assert_eq!(written(&catalog, &options(&again), &again, &settings, &keymaps), effective, "written again, it is the same file");
         // With no table of the config's, every example; with one of each name, none.
@@ -1585,6 +1688,12 @@ mod tests {
         let all = Config::parse("[tool.GRAPHVIZ]\nrun = [\"a\"]\n[tool.d2]\nrun = [\"b\"]\n[tool.typst]\nrun = [\"c\"]\n", &catalog).unwrap();
         let text = written(&catalog, &options(&all), &all, &settings, &keymaps);
         assert!(!text.contains("# [tool."), "{text}");
+        // The template with the `# ` taken from the lines of an example, the one in the middle: the
+        // file written, the table in its place.
+        let taken = none.replacen("# [tool.D2]\n# run = [\"d2\"]\n", "[tool.D2]\nrun = [\"d2\"]\n", 1);
+        assert_ne!(taken, none);
+        let config = Config::parse(&taken, &catalog).unwrap();
+        assert_eq!(written(&catalog, &options(&config), &config, &settings, &keymaps), taken);
     }
 
     /// A command's keys keep their order through the file. `[keys]` comes first, so of the keys
@@ -1750,6 +1859,79 @@ mod tests {
         ] {
             assert_eq!(beside(Path::new(config)), PathBuf::from(new), "{config}");
         }
+    }
+
+    /// A path in a command that a message gives the reader is one word to a shell: as it is where it
+    /// is one, else in single quotes, a quote in it closed and opened again, after `~/` where it is
+    /// from the home. A path that starts with `-` gets `./`. `tests/it/view.rs` runs such a command.
+    #[test]
+    fn a_path_in_a_command_is_one_word_to_a_shell() {
+        for (named, typed) in [
+            ("~/.config/clv/config.toml", "~/.config/clv/config.toml"),
+            ("/etc/clv/a_b-c+d@e%f,g:h.toml", "/etc/clv/a_b-c+d@e%f,g:h.toml"),
+            ("~/My Config/it's.toml", "~/'My Config/it'\\''s.toml'"),
+            ("/My Config/clv.toml", "'/My Config/clv.toml'"),
+            ("-clv.toml", "./-clv.toml"),
+            ("-a b.toml", "./'-a b.toml'"),
+            ("~me/clv.toml", "'~me/clv.toml'"),
+            ("=clv.toml", "'=clv.toml'"),
+            ("$HOME/*.toml", "'$HOME/*.toml'"),
+            ("a;b\\c\"d`e`.toml", "'a;b\\c\"d`e`.toml'"),
+            ("conﬁg/ñ.toml", "'conﬁg/ñ.toml'"),
+            ("~/", "~/"),
+        ] {
+            assert_eq!(word(named), typed, "{named}");
+        }
+    }
+
+    /// The config brought up to the template goes through a file of its own beside it, which a run
+    /// killed as it wrote leaves: a later run of the same process id takes the next name. Linked to
+    /// the new file's name, never over what is there, and no file of its own left after it. The
+    /// new file opens to the config's group, or to its owner alone where clv can't give it that
+    /// group.
+    #[test]
+    fn the_new_file_is_staged_never_written_over_and_opens_to_no_one_that_the_config_does_not() {
+        use std::os::unix::fs::MetadataExt as _;
+        let dir = std::env::temp_dir().join(format!("clview-config-staged-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let (config, new) = (dir.join("config.toml"), dir.join("config.new.toml"));
+        std::fs::write(&config, "per-row = 3\n").unwrap();
+        let names = || {
+            let mut names: Vec<String> = std::fs::read_dir(&dir).unwrap().map(|entry| entry.unwrap().file_name().into_string().unwrap()).collect();
+            names.sort();
+            names
+        };
+        let left = format!(".config.new.toml.{}", std::process::id());
+        std::fs::write(dir.join(&left), "per-r").unwrap();
+        let (staging, file) = staged(&new).unwrap();
+        assert_eq!(staging, dir.join(format!("{left}.1")));
+        assert_eq!(file.metadata().unwrap().mode() & 0o077, 0);
+        drop(file);
+        std::fs::remove_file(&staging).unwrap();
+        let metadata = std::fs::metadata(&config).unwrap();
+        assert!(published(&new, "per-row = 3\nrecurse = true\n", &metadata).unwrap());
+        assert_eq!(std::fs::read_to_string(&new).unwrap(), "per-row = 3\nrecurse = true\n");
+        assert_eq!(names(), [left.as_str(), "config.new.toml", "config.toml"]);
+        assert!(!published(&new, "zoom = 2\n", &metadata).unwrap(), "something is there");
+        assert_eq!(std::fs::read_to_string(&new).unwrap(), "per-row = 3\nrecurse = true\n");
+        assert_eq!(names(), [left.as_str(), "config.new.toml", "config.toml"]);
+        // The config's permissions, read and write added for the owner, in the config's group.
+        let mode = |path: &Path| std::fs::metadata(path).unwrap().mode() & 0o777;
+        let file = std::fs::File::options().write(true).open(&new).unwrap();
+        let held = file.metadata().unwrap().gid();
+        given_access(&file, 0o440, held).unwrap();
+        assert_eq!(mode(&new), 0o640);
+        // A group that is not the reader's, where the reader is not root: the group and others get
+        // nothing, and the group stays the one that the file had.
+        let id = |flag: &str| String::from_utf8(std::process::Command::new("id").arg(flag).output().unwrap().stdout).unwrap();
+        if id("-u").trim() != "0" {
+            let groups: Vec<u32> = id("-G").split_whitespace().map(|group| group.parse().unwrap()).collect();
+            let other = (1..).find(|group| !groups.contains(group)).unwrap();
+            given_access(&file, 0o644, other).unwrap();
+            assert_eq!((mode(&new), std::fs::metadata(&new).unwrap().gid()), (0o600, held));
+        }
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     /// A config's own lines, which `--generate-config` writes in the template: what the files that

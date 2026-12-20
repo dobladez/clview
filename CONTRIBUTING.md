@@ -298,8 +298,11 @@ CodeQL's default setup scans the Rust and the workflows.
   from the config, is `config_width_…` in `tests/it/wordcraft.rs`, which has the documents.
   `--generate-config` (`generate_config_…`): the template written once, its path printed, never
   written over, and the same as `--no-config --print-config`. Over a config, its settings in the
-  template beside it, read back the same; nothing written over the template; a file beside it of
-  the reader's refused; what a run refuses refused; a link and the config's permissions.
+  template beside it, read back the same; nothing written over the template, an external tool's
+  example uncommented too; a file beside it of the reader's refused; what a run refuses refused; a
+  file that the config imports or saves to, and a config past 1 MiB, refused; a write cut short by
+  `ulimit -f` leaving nothing; a link, and the config's permissions and group; a `diff` that a
+  shell runs.
   `--print-config`
   (`print_config_…`): what the file and the command line set, printed as a config that reads
   back the same. `--which` (`which_…`): each claim on a file and the one chosen, one step
