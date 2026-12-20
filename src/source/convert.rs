@@ -1418,7 +1418,9 @@ fn converted(input: Input, options: &Parsed<'_>, how: Open) -> Result<Opened, St
         let (at, converter) = all.iter().enumerate().find(|(_, converter)| lists(converter, language))?;
         Some((at, converter, converter.named(&input.path).or_else(|| converter.format.extensions.first().copied())?))
     };
-    let place = input.place();
+    // A document's picture has no card to read, so a preset allowed for its file alone doesn't run
+    // for it: only one allowed for every file does.
+    let place = input.place().filter(|_| !matches!(how, Open::Whole));
     let (at, converter, extension) = match input.fence() {
         Some(language) => by_fence(language),
         None => chosen(all, place.as_deref(), |converter| converter.converts(&input.path, &input.head)),

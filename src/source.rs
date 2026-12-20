@@ -379,7 +379,8 @@ pub(crate) struct Consent {
     /// Allows it, for this run.
     pub(crate) allow: Arc<dyn Fn() + Send + Sync>,
     /// Whether it allows it for its file alone: the viewer keeps nothing of it for the autosave
-    /// file, and says so.
+    /// file, and says so. The viewer allows it only on the file's own page, never on a list's tile,
+    /// whose card says less.
     pub(crate) once: bool,
     /// Whether it is allowed now.
     pub(crate) given: Arc<dyn Fn() -> bool + Send + Sync>,

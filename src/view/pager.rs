@@ -4385,13 +4385,21 @@ impl Pager<'_> {
     /// document's pictures were refused for ([`Opener::refused`]), allowed, and kept for the
     /// autosave file, unless it is for its file alone ([`Consent::once`]); then the file opened
     /// again, or the list's tiles that ask made again. The status line says what was allowed, and
-    /// that it holds for this file, or for this run only where nothing is saved.
+    /// that it holds for this file, or for this run only where nothing is saved. A tile's consent
+    /// for its file alone is not allowed: the tile shows less than the file's card, which says why
+    /// it asks, so the status line says to open the file first.
     fn allow(&mut self, tile: Option<usize>, opener: &Opener<'_, '_>) {
         let own = match tile {
             Some(at) => self.level.items.get(at).and_then(asking),
             None if !self.level.nav.list => self.level.source.consent(),
             None => None,
         };
+        if let Some(consent) = own.as_ref().filter(|consent| tile.is_some() && consent.once && !(consent.given)()) {
+            let key = self.level.nav.keymap().first(Command::Open);
+            let opens = if key.is_empty() { "open the file".to_owned() } else { format!("press \"{key}\"") };
+            self.level.nav.message = Some(format!("read its card before you approve {}: {opens}", printable(&consent.subject)));
+            return;
+        }
         // A refusal only as the status line said it when `A` came, so that `A` allows what the
         // reader saw named; where none was, the first not yet allowed is said, for `A` again.
         let was = self.level.nav.was.take();

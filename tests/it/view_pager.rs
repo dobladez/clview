@@ -7419,9 +7419,10 @@ fn approve_tool_on_a_tile_shows_each_tile_that_asked() {
     assert!(view.finish().success());
 }
 
-/// LilyPond's preset carries a warning, and `A` approves it for one file alone. In a list of two
-/// scores, both tiles ask; `A` on the first shows that score, and the second keeps its card. Gone
-/// into, the second's status line offers it for this file, and `A` shows it and says so. The
+/// LilyPond's preset carries a warning, and `A` approves it for one file alone, on its card. In a
+/// list of two scores, both tiles ask; `A` on a tile, which shows less than the card, approves
+/// nothing and says to read the card. Gone into, the first's status line offers it for this file,
+/// and `A` shows it and says so. Back in the list, the second still asks for its own file. The
 /// autosave file keeps no `lilypond`, and the next run asks again.
 #[cfg(all(feature = "convert", feature = "svg"))]
 #[test]
@@ -7439,19 +7440,23 @@ fn approve_tool_a_lilypond_file_is_approved_for_this_file_alone() {
     let mut view = Session::start_command(terminal, &command, 100, 40);
     view.wait_until("the list", |t| drawn(t, "1/2 · 2 per row") && transmitted(t) >= 2);
     assert_eq!(corners(&view.text()), [NOTICE, NOTICE], "two tiles that ask");
-    // The list is made again: the first score drawn, and the second's card again.
-    view.press("A");
-    view.wait_until("the first drawn", |t| corners(t).contains(&[255, 0, 0]));
-    std::thread::sleep(Duration::from_millis(500));
-    let after: Vec<[u8; 3]> = corners(&view.text()).split_off(2);
-    assert!(after.contains(&NOTICE) && !after.contains(&[0, 0, 255]), "the first score alone: {after:?}");
     let before = view.text().len();
-    view.press("l\r");
+    view.press("A");
+    view.wait_until("said", |t| t.get(before..).is_some_and(|t| t.contains("read its card before you approve \"lilypond\": press \"enter\"")));
+    std::thread::sleep(Duration::from_millis(500));
+    assert_eq!(corners(&view.text()).len(), 2, "nothing drawn");
+    let before = view.text().len();
+    view.press("\r");
     view.wait_until("its card", |t| t.get(before..).is_some_and(|t| t.contains("page 1/1") && t.contains("\"lilypond\" for this file")));
     let before = view.text().len();
     view.press("A");
     view.wait_until("approved", |t| t.get(before..).is_some_and(|t| t.contains("LilyPond approved for this file")));
-    view.wait_until("the second drawn", |t| t.get(before..).is_some_and(|t| corners(t).last() == Some(&[0, 0, 255])));
+    view.wait_until("the first drawn", |t| t.get(before..).is_some_and(|t| corners(t).last() == Some(&[255, 0, 0])));
+    view.press("\x7f");
+    view.wait_until("the list again", |t| last_bar(t).contains("1/2 · 2 per row"));
+    let before = view.text().len();
+    view.press("l\r");
+    view.wait_until("its card", |t| t.get(before..).is_some_and(|t| t.contains("page 1/1") && t.contains("\"lilypond\" for this file")));
     view.press("q");
     assert!(view.finish().success());
     assert!(autosaved(&auto).is_none_or(|lines| !lines.iter().any(|line| line.contains("lilypond"))), "{:?}", autosaved(&auto));
@@ -7486,6 +7491,66 @@ fn approve_tool_a_tex_file_asks_for_tectonic_for_this_file_alone() {
     view.press("q");
     assert!(view.finish().success());
     assert!(autosaved(&auto).is_none_or(|lines| !lines.iter().any(|line| line.contains("tectonic"))), "{:?}", autosaved(&auto));
+}
+
+/// A score approved for its file alone, on its card, is still no document's picture: a picture has
+/// no card to read. In a list of the score and a Markdown document that draws it, the score is shown
+/// once approved, and `L` to the document draws no score in it.
+#[cfg(all(feature = "convert", feature = "svg", feature = "word"))]
+#[test]
+fn approve_tool_a_lilypond_file_approved_for_itself_is_no_documents_picture() {
+    if !pty_works() {
+        return;
+    }
+    let terminal = Terminal { path: Some(fake_lilypond("allow-once-not-picture")), ..KITTY };
+    let score = crate::view::tmp("approve-tool-once-not-picture", "s.ly");
+    std::fs::write(&score, ly_text("red")).unwrap();
+    let document = score.with_file_name("t.md");
+    std::fs::write(&document, "# A score\n\n![](s.ly)\n").unwrap();
+    let command = format!("exec '{BIN}' '{}' '{}' --pager", score.display(), document.display());
+    let mut view = Session::start_command(terminal, &command, 100, 40);
+    view.wait_until("the list", |t| drawn(t, "1/2 · 2 per row") && transmitted(t) >= 2);
+    let before = view.text().len();
+    view.press("\r");
+    view.wait_until("its card", |t| t.get(before..).is_some_and(|t| t.contains("\"lilypond\" for this file")));
+    let before = view.text().len();
+    view.press("A");
+    view.wait_until("the score drawn", |t| t.get(before..).is_some_and(|t| corners(t).last() == Some(&[255, 0, 0])));
+    let before = view.text().len();
+    view.press("L");
+    view.wait_until("the document", |t| t.get(before..).is_some_and(|t| t.contains(" t.md ") && !pages_sent(t).is_empty()));
+    std::thread::sleep(Duration::from_millis(500));
+    let pages = pages_sent(view.text().get(before..).unwrap_or_default());
+    assert!(pages.iter().all(|page| !page.pixels().any(|pixel| pixel.0 == [255, 0, 0])), "the score drawn in the document");
+    view.press("q");
+    assert!(view.finish().success());
+}
+
+/// A score in a zip given through a pipe has a place in the run, its path in the zip, which the
+/// zip's bytes held keep the same. So its card asks, as a file's on disk does, and `A` shows it,
+/// read again from the zip held.
+#[cfg(all(feature = "convert", feature = "svg", feature = "zip"))]
+#[test]
+fn approve_tool_a_lilypond_file_in_a_zip_through_a_pipe_is_approved_on_its_card() {
+    if !pty_works() {
+        return;
+    }
+    let terminal = Terminal { path: Some(fake_lilypond("allow-once-piped-zip")), ..KITTY };
+    let dir = crate::view::tmp("approve-tool-once-piped-zip", "zip");
+    std::fs::create_dir_all(&dir).unwrap();
+    let zip = crate::zip::archive(&dir.join("scores.zip"), &[("a.ly", ly_text("red").into_bytes()), ("b.ly", ly_text("blue").into_bytes())]);
+    let command = format!("cat '{}' | exec '{BIN}' /dev/stdin --pager", zip.display());
+    let mut view = Session::start_command(terminal, &command, 100, 40);
+    view.wait_until("the list", |t| drawn(t, "1/2 · 2 per row") && transmitted(t) >= 2);
+    let before = view.text().len();
+    view.press("\r");
+    view.wait_until("its card", |t| t.get(before..).is_some_and(|t| t.contains("\"lilypond\" for this file")));
+    let before = view.text().len();
+    view.press("A");
+    view.wait_until("approved", |t| t.get(before..).is_some_and(|t| t.contains("LilyPond approved for this file")));
+    view.wait_until("drawn", |t| t.get(before..).is_some_and(|t| corners(t).last() == Some(&[255, 0, 0])));
+    view.press("q");
+    assert!(view.finish().success());
 }
 
 /// A score as a Markdown document's picture is not drawn, and the status line says once the option

@@ -132,3 +132,21 @@ changes from its plan, surprises, and what a later reader would want.
   left for the manual check, with the two in kitty.
 - Gates: `cargo fmt --check`, clippy with `-D warnings`, and `cargo test -j 2 --
   --test-threads=4`: 818 unit tests passed (one ignored), 13 of the docs, 508 integration tests.
+
+## Review: Codex, round 1
+
+- [P1] `A` on a list's tile approved a warned preset before its warning showed. Fixed: `Pager::allow`
+  refuses a tile's consent that is `once`, and says `read its card before you approve "lilypond":
+  press "enter"`. `approve_tool_a_lilypond_file_is_approved_for_this_file_alone` now checks it,
+  and failed with the fix reverted (`said never happened`).
+- [P2] An approval of one file reached a document's picture of that file. Fixed: `converted` gives
+  `Open::Whole` no place, so the approval check fails before `made`, and no output is reused.
+  `approve_tool_a_lilypond_file_approved_for_itself_is_no_documents_picture` failed with the fix
+  reverted (the score drawn red in the document).
+- [P2] A zip from a pipe: its member's place is `/dev/stdin/<path>`, and its card asks. Kept. The
+  spec refuses a pipe because such a file can't be opened again, so `A` would show nothing. A
+  member of a piped zip is read again from the zip's bytes, which clv holds for the run, so it
+  reads the same, and `A` shows it.
+  `approve_tool_a_lilypond_file_in_a_zip_through_a_pipe_is_approved_on_its_card` pins that.
+- [P1] The approval bound to the path, not the file's identity: dismissed. ADR-0058's Alternatives
+  say why (editors save by rename; the reader's own directory).

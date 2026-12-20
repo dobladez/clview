@@ -31,6 +31,13 @@ approved once, for one document (2026-12-19).
 - **`A` approves it for the file at hand alone, until clv quits.** The file is its real path on
   disk, or its path in an archive (`Input::place`). The consent says so (`Consent::once`), and the
   viewer keeps nothing of it for the autosave file. The status line says `approved for this file`.
+- **`A` approves it only on the file's own card, never on a list's tile**, which shows the band
+  alone, not the warning. On a tile, the status line says to open the file and read its card.
+- **A document's picture never runs under an approval of one file**: `converted` gives a picture no
+  place, so only `approve-tools` runs it, and no output made for the file is reused for it.
+- **A file in an archive given through a pipe has a place**: its path in the archive. clv holds the
+  archive's bytes for the run, so the file reads the same each time, and `A` shows it. The rule
+  for a pipe is about a file that can't be opened again, not about where it came from.
 - **A file with no place asks for nothing.** A pipe can't be opened again, so `A` would show nothing
   and the next run would ask again. Its card names `--approve-tools` instead.
 - **A document's picture of such a format never runs through `A`.** The reader never saw the
@@ -64,6 +71,12 @@ Measured on 2026-12-18, on macOS (arm64), with Homebrew's LilyPond 2.26.0:
   ADR-0049 says. The owner chose the presets, with a warning.
 - **A sandbox for the command** (Seatbelt on macOS, Landlock on Linux). It could hold LilyPond to
   its files. It needs a design of its own, for both systems, and maybe a dependency.
+
+- **Bind the approval to the file's identity (its inode), not its path.** A file replaced after its
+  card showed would then ask again. Dismissed in review (2026-12-19): the reader's main use is
+  editing their own score with `r` or auto-reload, and editors save by rename, a new inode, so it
+  would ask on every save. A file replaced in the reader's directory comes from the reader's own
+  tools, and someone else who can write there can already do worse.
 
 ## Consequences
 

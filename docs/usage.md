@@ -519,7 +519,7 @@ In a list:
 | `,`, `.` | one more tile to a row, or one fewer, down to one; a number, then `,` or `.`, sets that many, and `0.` goes back to `auto` |
 | `r`, `ctrl-l` | render the tiles again; make the list again if it changed on disk ([The status line](#the-status-line)) |
 | `R` | auto-reload on or off: make the list again by itself when it changes on disk |
-| `A` | approve the external tool that the tile asks for, and show each tile that asked; LilyPond for that tile's score alone ([External tools](#external-tools)) |
+| `A` | approve the external tool that the tile asks for, and show each tile that asked; not LilyPond or Tectonic, whose card you read first ([External tools](#external-tools)) |
 | `c` | copy the tile's picture to the clipboard: a file's first page (a folder has none) |
 | `o` | open the tile's file in the app the desktop opens it with, or its folder in the file manager ([Opening in another app](#opening-in-another-app)) |
 | `D` | Markdown, HTML and Mermaid diagrams light on dark, or dark on light; the rest of the list stays as it is |
@@ -2093,13 +2093,17 @@ So these two presets warn, and `A` approves each for one file at a time:
   nothing, and the next run asks again.
 - A file is its real path on disk, or its path in an archive. `r` and auto-reload show it again
   without a question, though it changed. `L` and `H` go to another file, which asks.
-- In a list, each file's tile asks on its own. `A` on one tile shows that file, and the others
-  keep their cards.
+- In a list, each file's tile asks on its own. A tile shows less than the card, so `A` on a tile
+  approves nothing: the status line says `read its card before you approve "lilypond": press
+  "enter"`. Open the file, read its card, and press `A` there.
+- A file in an archive given through a pipe asks as a file on disk does: clv holds the archive's
+  bytes for the run, so the file reads the same, and `A` shows it.
 - A file from a pipe, or from `/dev/stdin`, can't be opened again. Its card asks for nothing, and
   says to give `--approve-tools lilypond` or `--approve-tools tectonic`.
 - A score as a document's picture (`![](score.ly)`) stays out. The status line says once
   `LilyPond not run: give --approve-tools lilypond, or set approve-tools in the config`. `A`
-  doesn't approve it, because you never saw the score.
+  doesn't approve it, because you never saw the score. A score that you approved for its file
+  alone stays out of a document too.
 - `approve-tools = ["lilypond"]` in the config, or `--approve-tools lilypond`, approves `lilypond`
   for every score, as for any preset. `tectonic` does the same for every LaTeX file.
 
