@@ -2158,9 +2158,11 @@ time = 120
   you trust.
 - The `[tool.LaTeX]` table takes the place of the two LaTeX presets. So clv shows a `.tex` file as
   Tectonic's PDF, not as HTML.
-- `--untrusted` tells Tectonic that the document is not trusted. Tectonic then turns off the
-  features that it knows to be insecure.
-- Tectonic reads the files that a document includes, and its pictures, from beside the file.
+- `--untrusted` keeps Tectonic from running a program for the document (`\write18`). It doesn't
+  keep a document from writing a file: TeX's `\openout` writes a file at any path that you can
+  write to, outside `{out}`'s directory too. Open only the LaTeX files that you trust.
+- Tectonic reads the files that a document includes, and its pictures, from beside the file. It
+  reads a file by an absolute path too.
 - Tectonic downloads the TeX files that a document needs into its cache, once. So a first run
   needs the network, and takes longer than the runs after it. If the first run passes the table's
   `time`, clv stops it: run `tectonic` on the file once yourself, then open it again.
