@@ -593,12 +593,16 @@ line says `changed on disk, r reloads` in black on yellow, before any message. W
 deleted or moved, it says `gone from disk`. A narrow window shortens the warning to `changed on disk`,
 then to `changed`. A file in an archive, or one read through a pipe, isn't looked at.
 
+`clv` looks at the file by the path that you gave. When that path is a link and the link gets a new
+target, the file changed: `r` shows the file that the link leads to now. From then on, `clv` looks
+at that file. When the link leads to no file, it says `gone from disk`.
+
 A list warns the same way. Once a second, `clv` looks at the directory that the list shows, and at
 the files of the tiles on screen. With `-r`, it looks at each subdirectory too. When a file is added
 to a directory, removed or renamed, or when a tile's file on screen changes, the status line says
 `changed on disk, r reloads`. When the directory is deleted or moved, it says `gone from disk`. A
-list of files named on the command line warns when a tile's file on screen changes. A list of an
-archive (zip, tar) isn't looked at. `clv` looks at 1,024 directories at most for a list, and says so
+list of files named on the command line warns when a tile's file on screen changes, or when its link
+gets a new target. A list of an archive (zip, tar) isn't looked at. `clv` looks at 1,024 directories at most for a list, and says so
 once when a list has more.
 
 `r` reads the changed file again and shows it at the same place: the same paragraph in a Markdown
@@ -1915,8 +1919,8 @@ A placeholder stands anywhere in an argument of `run`, or in a value of `env`
 Without `{in}`, the command reads the file on its stdin. Otherwise stdin is empty. A file can have
 no path of its own: from a pipe, in an archive, or a fenced block. Then clv writes it to a
 temporary file, with the whole extension that matched (`in.1.gz`), and deletes it after the
-command exits. The file is in a directory of its own, `{dir}`, apart from `{outdir}`, so
-`output` never names it. Its `{stem}` is `in`, or `in.1` for `in.1.gz`. Without `output` or `{out}`, clv
+command exits. The file is in a directory of its own, `{dir}`, beside `{outdir}`. So `output` never
+names it, and every name in `{outdir}` is free for the output, `{outdir}/in` too. Its `{stem}` is `in`, or `in.1` for `in.1.gz`. Without `output` or `{out}`, clv
 reads the command's stdout.
 
 `output` is for a program that names its output after its input, or adds an extension to the path
@@ -2094,10 +2098,12 @@ So these two presets warn, and `A` approves each for one file at a time:
   nothing, and the next run asks again.
 - A file is its real path on disk, or its path in an archive. `r` and auto-reload show it again
   without a question, though it changed. clv opens it again by the path that you gave, so a link
-  `score.ly` to `take-3.txt` stays a score. `L` and `H` go to another file, which asks.
+  `score.ly` to `take-3.txt` stays a score. `L` and `H` go to another file, which asks. A link that
+  gets a new target leads to another file, which asks too.
 - In a list, each file's tile asks on its own. A tile shows less than the card, so `A` on a tile
   approves nothing: the status line says `read its card before you approve "lilypond": press
-  "enter"`. Open the file, read its card, and press `A` there.
+  "enter"`. Open the file, read its card, and press `A` there. A file that you open from its tile
+  shows the tile until its card is ready, and `A` approves nothing until then.
 - `A` typed before the file's card shows approves nothing either, as when you type `L` and `A`
   at once. The status line says `read its card before you approve "lilypond"`.
 - A file in an archive given through a pipe asks as a file on disk does: clv holds the archive's

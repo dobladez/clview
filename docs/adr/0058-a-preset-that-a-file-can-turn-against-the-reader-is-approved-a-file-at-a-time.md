@@ -31,10 +31,12 @@ approved once, for one document (2026-12-19).
 - **`A` approves it for the file at hand alone, until clv quits.** The file is its real path on
   disk, or its path in an archive (`Input::place`). The consent says so (`Consent::once`), and the
   viewer keeps nothing of it for the autosave file. The status line says `approved for this file`.
+  A link given a new target leads to another real path: a new file, which asks again.
 - **`A` approves it only on the file's own card, never on a list's tile**, which shows the band
   alone, not the warning. On a tile, the status line says to open the file and read its card.
   On a file, `A` approves it only once the last draw placed the card: a key typed ahead, as `L`
-  and `A` at once, approves nothing.
+  and `A` at once, approves nothing. Nor does the tile that a file gone into shows until its card
+  is laid out: those are the tile's pages, not the card's.
 - **A document's picture never runs under an approval of one file**: `converted` gives a picture no
   place, so only `approve-tools` runs it, and no output made for the file is reused for it.
 - **A file in an archive given through a pipe has a place**: its path in the archive. clv holds the

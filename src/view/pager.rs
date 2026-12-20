@@ -50,9 +50,9 @@ use super::relayout::{self, Ended, Hold, Relayout};
 use super::search::{self, Search, fold};
 use super::tty::{RawMode, Tty, WindowSize};
 use super::{
-    FALLBACK_SIZE, Found, Item, Made, Making, OnDisk, Opener, Output, PROGRESS_AFTER, PROGRESS_EVERY, Pages, Place, QUIET, Recipe, Shown, Stamp,
-    Terminal, Watched, cell_lines, chars, checked, cut, label, left_out_note, opened, page_layout, page_size, png, printable, reading, request,
-    shown_of, tmux,
+    FALLBACK_SIZE, Found, Item, Made, Making, OnDisk, Opener, Output, PROGRESS_AFTER, PROGRESS_EVERY, Pages, Place, Placed, QUIET, Recipe, Shown,
+    Stamp, Terminal, Watched, cell_lines, chars, checked, cut, label, left_out_note, opened, page_layout, page_size, png, printable, reading,
+    request, shown_of, tmux,
 };
 
 /// How often the window size is checked while no key comes.
@@ -504,6 +504,23 @@ enum Disk {
     Gone,
 }
 
+/// The file that the path a file was opened by leads to, and its stamp ([`OnDisk::now`]).
+type LeadsTo = (Option<PathBuf>, Option<Stamp>);
+
+/// How the file of `on_disk` stands now against what was read of it, with where the path it was
+/// opened by leads now: the same; changed, written or with a link that leads to another file; or
+/// gone, with nothing where that path leads.
+fn standing(on_disk: &OnDisk) -> (Disk, LeadsTo) {
+    let now = on_disk.now();
+    let disk = match &now {
+        (Some(real), stamp) if *real == on_disk.path && *stamp == on_disk.stamp => Disk::Same,
+        (None, None) if on_disk.stamp.is_none() => Disk::Same,
+        (_, None) => Disk::Gone,
+        (_, Some(_)) => Disk::Changed,
+    };
+    (disk, now)
+}
+
 /// How often the pager looks at the file shown on disk ([`Pager::watch_disk`]): a stat each time.
 const DISK_EVERY: Duration = Duration::from_secs(1);
 
@@ -737,6 +754,26 @@ fn asking(item: &Item) -> Option<Consent> {
         Item::Later { later, .. } => later.peek()?.ok()?.consent(),
         Item::Container { .. } => None,
     }
+}
+
+/// What a draw put on screen, for [`seen`]: whether every page on screen is ready, and placed with
+/// none failed; whether help is over them; and whether they are a list's tiles, or the tile of a
+/// file gone into, shown until the file is laid out again ([`Source::tile`]).
+#[derive(Clone, Copy)]
+struct Shows {
+    ready: bool,
+    placed: bool,
+    help: bool,
+    list: bool,
+    tile: bool,
+}
+
+/// The level `level` if a draw that `shows` it put its file's card on screen whole, for a consent
+/// for its file alone ([`Pager::seen`]): every page placed, none failed, no help over them, and its
+/// file's own pages, never a tile's, whose card says less.
+fn seen(level: u64, shows: Shows) -> Option<u64> {
+    let Shows { ready, placed, help, list, tile } = shows;
+    (ready && placed && !help && !list && !tile).then_some(level)
 }
 
 /// What `A` says where nothing asks to be allowed.
@@ -2691,8 +2728,9 @@ struct Pager<'a> {
     /// The screen the last draw placed with every page ready, if it did: the level, and where its
     /// screen starts ([`Nav::first`]) and is scrolled to. A key leaves a file only from there.
     whole: Option<(u64, usize, u16)>,
-    /// The level whose every page on screen the last draw placed, none of them failed: where a
-    /// consent for its file alone may be given, since its card is on screen ([`Consent::once`]).
+    /// The level whose every page on screen the last draw placed, none of them failed, its file's
+    /// own and not its tile's ([`Source::tile`]): where a consent for its file alone may be given,
+    /// since its card is on screen whole ([`Consent::once`]).
     seen: Option<u64>,
     /// The stop at a file's end, where a page key has stopped: the level, and whether at its end
     /// (`true`) or its start. Any other key ends it ([`Pager::past`]).
@@ -2709,16 +2747,17 @@ struct Pager<'a> {
     /// A link to another file being followed, until its level shows: where in that file it leads.
     arriving: Option<Arrival>,
     /// The file on screen being opened again (`r`, [`Pager::reload`]): the level it is for, the job,
-    /// and the file's stamp taken before the job read it.
-    reloading: Option<(u64, Handle, Option<Stamp>)>,
+    /// where the path it was opened by led before the job read it, and where the job found it on
+    /// disk, for the level that shows it ([`Opener::reload`]; none for a file opened from its holder).
+    reloading: Option<(u64, Handle, LeadsTo, Option<Placed>)>,
     /// The refusal the status line said last ([`Pager::refused_on`]), as it said it: what `A`
     /// allows while that is drawn on screen ([`Nav::was`]).
     prompt: Option<(String, Consent)>,
     /// When the file on screen was last looked at on disk ([`Pager::watch_disk`]).
     disk_seen: Option<Instant>,
-    /// The stamp of the file whose reload failed last: a relayout reloads that file no more
+    /// The file whose reload failed last, with its stamp: a relayout reloads that file no more
     /// ([`Pager::relayout`]), so that a broken file is not opened again on every turn.
-    unreloaded: Option<Option<Stamp>>,
+    unreloaded: Option<LeadsTo>,
     /// Auto-reload: a change seen, held until its writes pause ([`Pager::settle_on`]).
     settle: Option<Settle>,
     /// Auto-reload: what had changed on disk when its reload failed, by path, with its stamp then.
@@ -3036,7 +3075,8 @@ impl Pager<'_> {
         let nav = &self.level.nav;
         self.whole = (ready && !nav.help).then(|| (self.level.id, nav.first(), nav.scroll));
         let placed = on_screen.iter().flatten().next().is_some() && on_screen.iter().flatten().all(|v| self.sent.iter().any(|s| s.view == *v));
-        self.seen = (ready && placed && !nav.help && !nav.list).then_some(self.level.id);
+        let shows = Shows { ready, placed, help: nav.help, list: nav.list, tile: self.level.source.tile() };
+        self.seen = seen(self.level.id, shows);
         let labels_sent = self.draw_labels(&mut out, cell, size.cols, area_rows);
         cursor(&mut out, size.rows.saturating_sub(1), 0);
         out.extend_from_slice(b"\x1b[2K");
@@ -4078,7 +4118,7 @@ impl Pager<'_> {
             return Ok(changed);
         }
         if let Some((Disk::Changed, _, now)) = self.on_disk_now()
-            && self.unreloaded != Some(now)
+            && self.unreloaded.as_ref() != Some(&now)
         {
             self.reload(opener);
             return Ok(true);
@@ -4146,45 +4186,42 @@ impl Pager<'_> {
         Room { per_row: self.level.nav.columns_in(&self.room), ..self.room }
     }
 
-    /// How the file on screen stands on disk now against the stamp taken when it was read: the same,
-    /// changed or gone; and the path to open it again by, as it was opened, so that a link named for
-    /// another format than its file's goes to the same backend. `None` for what has no file of its
-    /// own (a list, a pipe, an archive's file).
-    fn on_disk_now(&self) -> Option<(Disk, PathBuf, Option<Stamp>)> {
-        let Ok(OnDisk { path, stamp, opened, .. }) = &self.level.on_disk else { return None };
+    /// How the file on screen stands on disk now against what was read of it ([`standing`]): the
+    /// same, changed or gone; the path to open it again by, as it was opened, so that a link named
+    /// for another format than its file's goes to the same backend; and where that path leads now.
+    /// A link given a new target is changed: `r` opens the file it leads to. `None` for what has no
+    /// file of its own (a list, a pipe, an archive's file).
+    fn on_disk_now(&self) -> Option<(Disk, PathBuf, LeadsTo)> {
+        let Ok(on_disk) = &self.level.on_disk else { return None };
         if self.level.nav.list {
             return None;
         }
-        let now = Stamp::of(path);
-        let disk = match now {
-            _ if now == *stamp => Disk::Same,
-            None => Disk::Gone,
-            Some(_) => Disk::Changed,
-        };
-        Some((disk, opened.clone(), now))
+        let (disk, now) = standing(on_disk);
+        Some((disk, on_disk.opened.clone(), now))
     }
 
     /// How the list on screen stands on disk now: changed when a directory it was read from or the
-    /// file of a tile on screen changed since it was read, else gone when one of them is gone, else
-    /// the same. Only the tiles on screen are looked at, never every file of the list; a folder's
-    /// tile is not. `None` for a file's pages.
+    /// file of a tile on screen changed since it was read ([`standing`], a link given a new target
+    /// too), else gone when one of them is gone, else the same. Only the tiles on screen are looked
+    /// at, never every file of the list; a folder's tile is not. `None` for a file's pages.
     fn list_on_disk_now(&self) -> Option<Disk> {
         let level = &self.level;
         if !level.nav.list {
             return None;
         }
-        let tiles = level.nav.on_screen().into_iter().flatten().filter_map(|tile| match level.items.get(tile) {
-            Some(Item::File(Pages { on_disk: Ok(OnDisk { path, stamp, .. }), .. }) | Item::Later { on_disk: Ok(OnDisk { path, stamp, .. }), .. }) => {
-                Some((path, stamp))
-            }
-            _ => None,
+        let directories = level.directories.iter().map(|(path, stamp)| match Stamp::of(path) {
+            now if now == *stamp => Disk::Same,
+            None => Disk::Gone,
+            Some(_) => Disk::Changed,
         });
+        let tiles =
+            level.nav.on_screen().into_iter().flatten().filter_map(|tile| level.items.get(tile)?.on_disk()).map(|on_disk| standing(on_disk).0);
         let mut gone = false;
-        for (path, stamp) in level.directories.iter().map(|(path, stamp)| (path, stamp)).chain(tiles) {
-            match Stamp::of(path) {
-                now if now == *stamp => {}
-                None => gone = true,
-                Some(_) => return Some(Disk::Changed),
+        for disk in directories.chain(tiles) {
+            match disk {
+                Disk::Same => {}
+                Disk::Gone => gone = true,
+                Disk::Changed => return Some(Disk::Changed),
             }
         }
         Some(if gone { Disk::Gone } else { Disk::Same })
@@ -4230,10 +4267,10 @@ impl Pager<'_> {
     fn stamps_now(&self) -> Vec<Option<Stamp>> {
         let level = &self.level;
         if !level.nav.list {
-            return level.on_disk.as_ref().map(|on_disk| Stamp::of(&on_disk.path)).into_iter().collect();
+            return level.on_disk.as_ref().map(|on_disk| on_disk.now().1).into_iter().collect();
         }
         let tiles = level.nav.on_screen().into_iter().flatten().filter_map(|tile| level.items.get(tile)?.on_disk());
-        level.directories.iter().map(|(path, _)| Stamp::of(path)).chain(tiles.map(|on_disk| Stamp::of(&on_disk.path))).collect()
+        level.directories.iter().map(|(path, _)| Stamp::of(path)).chain(tiles.map(|on_disk| on_disk.now().1)).collect()
     }
 
     /// What changed on disk since it was read, by path, with its stamp now: the file of a file's
@@ -4245,15 +4282,20 @@ impl Pager<'_> {
             let now = Stamp::of(path);
             (now != stamp).then(|| (path.to_path_buf(), now))
         };
+        // A file by where the path it was opened by leads now: a link given a new target, by that.
+        let file = |on_disk: &OnDisk| match standing(on_disk) {
+            (Disk::Same, _) => None,
+            (_, (real, now)) => Some((real.unwrap_or_else(|| on_disk.path.clone()), now)),
+        };
         if !level.nav.list {
-            return level.on_disk.as_ref().ok().and_then(|on_disk| changed(&on_disk.path, on_disk.stamp)).into_iter().collect();
+            return level.on_disk.as_ref().ok().and_then(file).into_iter().collect();
         }
         let tiles: Vec<usize> = match all {
             true => (0..level.items.len()).collect(),
             false => level.nav.on_screen().into_iter().flatten().collect(),
         };
-        let files = tiles.into_iter().filter_map(|tile| level.items.get(tile)?.on_disk()).map(|on_disk| (on_disk.path.as_path(), on_disk.stamp));
-        level.directories.iter().map(|(path, stamp)| (path.as_path(), *stamp)).chain(files).filter_map(|(path, stamp)| changed(path, stamp)).collect()
+        let files = tiles.into_iter().filter_map(|tile| level.items.get(tile)?.on_disk()).filter_map(file);
+        level.directories.iter().filter_map(|(path, stamp)| changed(path, *stamp)).chain(files).collect()
     }
 
     /// Whether every change on screen now is one that auto-reload failed to reload, as it is
@@ -4382,8 +4424,8 @@ impl Pager<'_> {
                     self.level.nav.message = Some("not reloaded: its path isn't UTF-8".into());
                     return;
                 };
-                let job = opener.reload(path, self.room_for());
-                self.reloading = Some((self.level.id, self.openers.run(job), stamp));
+                let (job, placed) = opener.reload(path, self.room_for());
+                self.reloading = Some((self.level.id, self.openers.run(job), stamp, Some(placed)));
                 self.level.nav.message = Some(RELOADING.into());
             }
         }
@@ -4471,13 +4513,13 @@ impl Pager<'_> {
             // A file held in another, opened again from it.
             if let Some(again) = self.level.source.consent().and_then(|consent| consent.again) {
                 let job = opener.reopen(again, self.room_for());
-                self.reloading = Some((self.level.id, self.openers.run(job), None));
+                self.reloading = Some((self.level.id, self.openers.run(job), (None, None), None));
                 return;
             }
             // Or from the list's tile it was opened from: a document's block refused.
             if let Some(later) = &self.level.later {
                 let job = later.again(self.room_for());
-                self.reloading = Some((self.level.id, self.openers.run(job), None));
+                self.reloading = Some((self.level.id, self.openers.run(job), (None, None), None));
                 return;
             }
             let said = self.level.nav.message.take().filter(|said| !said.is_empty());
@@ -4486,8 +4528,8 @@ impl Pager<'_> {
             return;
         };
         let Some(path) = path.to_str().map(str::to_owned) else { return };
-        let job = opener.reload(path, self.room_for());
-        self.reloading = Some((self.level.id, self.openers.run(job), stamp));
+        let (job, placed) = opener.reload(path, self.room_for());
+        self.reloading = Some((self.level.id, self.openers.run(job), stamp, Some(placed)));
     }
 
     /// What a document's pictures were refused for since the last look, said once each on the
@@ -4539,22 +4581,23 @@ impl Pager<'_> {
     /// the job on to it ([`Pager::replace_with`]); leaving the level forgets the job, which runs to its
     /// end for nobody. Whether the screen changed.
     fn reload_on(&mut self) -> Result<bool, String> {
-        let Some((level, handle, stamp)) = &self.reloading else { return Ok(false) };
+        let Some((level, handle, ..)) = &self.reloading else { return Ok(false) };
         if *level != self.level.id {
             self.reloading = None;
             self.auto_reloading = false;
             return Ok(false);
         }
         let Some(done) = handle.try_take() else { return Ok(false) };
-        let stamp = *stamp;
-        self.reloading = None;
+        let Some((.., target, placed)) = self.reloading.take() else { return Ok(false) };
         if self.level.nav.message.as_deref() == Some(RELOADING) {
             self.level.nav.message = None;
         }
         match done {
             Ok(source) => {
-                if let Ok(on_disk) = &mut self.level.on_disk {
-                    on_disk.stamp = stamp;
+                // The file the job opened, as it found it: a link given a new target leads to a new
+                // file, watched from now on, its path and its stamp together.
+                if let Some(place) = placed.as_ref().and_then(|placed| placed.get()) {
+                    self.level.on_disk = place.clone();
                 }
                 let picked = self.level.nav.picked.then(|| self.level.nav.pages.clone());
                 self.replace_with(source, picked)?;
@@ -4564,7 +4607,7 @@ impl Pager<'_> {
             }
             Err(why) => {
                 self.level.nav.message = Some(format!("not reloaded: {}", printable(&why)));
-                self.unreloaded = Some(stamp);
+                self.unreloaded = Some(target);
                 self.auto_reloaded(false);
             }
         }
@@ -5435,6 +5478,24 @@ fn source_rows(shown: &Sent, scroll: u16, visible: u16) -> Rect {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A consent for its file alone is given only on a level whose file's card a draw put on screen
+    /// whole: never on a list's tiles, nor on the tile of a file gone into before it is laid out
+    /// again, nor with a page not yet placed or failed, nor under help.
+    #[test]
+    fn a_card_counts_as_seen_only_whole_and_on_screen() {
+        let whole = Shows { ready: true, placed: true, help: false, list: false, tile: false };
+        assert_eq!(seen(7, whole), Some(7));
+        for (shows, what) in [
+            (Shows { tile: true, ..whole }, "the tile of a file gone into"),
+            (Shows { list: true, ..whole }, "a list's tiles"),
+            (Shows { help: true, ..whole }, "help over it"),
+            (Shows { placed: false, ..whole }, "a page failed or not placed"),
+            (Shows { ready: false, ..whole }, "a page not ready"),
+        ] {
+            assert_eq!(seen(7, shows), None, "{what}");
+        }
+    }
 
     /// A reader at `at` in a `count`-page document, after a draw that showed `visible` of a
     /// page's `rows` rows, one page to the screen.

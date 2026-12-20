@@ -1199,8 +1199,8 @@ extension alone. Extensions and fences are ASCII alone, since every backend matc
 case. A command is a list of arguments, each cut into `Piece`s at its placeholders (`pieces`), and
 `filled` puts the paths in. `command` and `environment` refuse `Piece::Stem` (`stemless`): a name
 that starts with `-` would be an option. `output` keeps a table's `output` as written and in pieces,
-checked to name one file in the `Private` directory: `{out}` or `{outdir}/` first, then text without
-a `/` and `{stem}` alone. `ran` fills it, and refuses a name that `{stem}` made `.` or `..` (`stem`,
+checked to name one file in `{outdir}`, the directory `out` of the `Private` directory: `{out}` or
+`{outdir}/` first, then text without a `/` and `{stem}` alone. `ran` fills it, and refuses a name that `{stem}` made `.` or `..` (`stem`,
 `Path::file_stem`).
 
 - **The run.** `run` takes a slot first (`SLOTS`: at most `MAX_RUNNING`, 4, at once, the others
@@ -1248,8 +1248,9 @@ a `/` and `{stem}` alone. `ran` fills it, and refuses a name that `{stem}` made 
   (`Of::Disk`, with its `Stamp`), otherwise its bytes, at most `MAX_INPUT`, 128 MiB (`Of::Bytes`).
   Where it has no path, `ran` writes the bytes to a file named `in.` and the extension that
   matched (`in.1.gz`, for a program that goes by it) in the directory `in` of the `Private`
-  directory, removed once the command exits. `output` names a file in the `Private` directory
-  itself, never in `in`, so a command that writes nothing never has its input read as its output. Without `{in}`, the supervisor opens the file for the program's stdin (`Feed`).
+  directory, removed once the command exits. `{outdir}` is the directory `out` beside it, which
+  holds `{out}` (`out/out`). `output` names a file in `out` alone, so a command that writes nothing
+  never has its input read as its output, and every name in `out` is free, `in` too. Without `{in}`, the supervisor opens the file for the program's stdin (`Feed`).
 - **The cache.** `CACHE` keeps each output, or its failure, by the external tool and the input
   (`Key`: the external tool's place, the extension that matched, and the path and its `Stamp`, or
   the bytes' hash and the bytes), at most `MAX_CACHED`, 1,024, and `MAX_CACHED_BYTES`, 256 MiB, the
@@ -1348,9 +1349,11 @@ a `/` and `{stem}` alone. `ran` fills it, and refuses a name that `{stem}` made 
   `ready` and `chosen` take the place, and `consent` gives a `Consent` whose `allow` adds the key
   and the place to `ALLOWED_HERE`, with `once` set. The pager allows such a consent only where its
   card is on screen: never on a tile, and only on a level that the last draw placed whole, none
-  of its pages failed (`Pager::seen`). `L` and `A` in one read find the next file unseen.
-  `on_disk_now` gives the path a file was opened by (`OnDisk::opened`), so `r` and `A` open a link
-  named `.ly` by that name, and its preset again. `unapproved` says the warning; without a place,
+  of its pages failed (`Pager::seen`, from `seen`). The pages of a tile gone into, which a file's
+  level shows until its `relayout` gives the card (`Source::tile`), never count. `L` and `A` in one
+  read find the next file unseen. `on_disk_now` gives the path a file was opened by
+  (`OnDisk::opened`), so `r` and `A` open a link named `.ly` by that name, and its preset again. A
+  link given a new target is a new file: `Input::place` gives its real path, which asks again. `unapproved` says the warning; without a place,
   its card asks for nothing (`asked` gives no consent) and names the option. A picture of such a
   preset goes to `WARNED`, never to `REFUSED`: `not_run` says the option once, and `A` has nothing
   to approve.
@@ -1634,9 +1637,11 @@ subdirectory read too. An archive's listing gives none. `Found::watch` keeps the
 the list's `Level::directories`.
 
 Each pass of the loop, `Pager::watch_disk` looks at the level on screen, at most every `DISK_EVERY`
-(1 s). In a file's pages, `Pager::on_disk_now` stats the file. In a list, `Pager::list_on_disk_now`
-stats its directories, and the files of the tiles on screen (`Nav::on_screen`), never every file of
-the list. A changed one makes the list `Changed`; else a gone one makes it `Gone`. The result goes
+(1 s). In a file's pages, `Pager::on_disk_now` resolves the path that the file was opened by
+again, and stats the file that it leads to (`OnDisk::now`, `standing`). A link given a new target
+leads to another file than `OnDisk::path`, and that is `Changed`. In a list,
+`Pager::list_on_disk_now` stats its directories, and the files of the tiles on screen
+(`Nav::on_screen`) the same way, never every file of the list. A changed one makes the list `Changed`; else a gone one makes it `Gone`. The result goes
 in `Nav::disk`: `Same`, `Changed` or `Gone`. A pipe and an archive's file have no stamp, and an
 archive's list has no directories, so they stay `Same`. `Nav::painted` writes the status line with the
 warning (`Nav::warnings`, the longest that fits) in black on yellow (`ESC[0;1;30;43m`), and the rest
@@ -1645,9 +1650,12 @@ in reverse video. `Nav::status` is the same line without the colors, for the tes
 `r` (`Command::Rerender`) gives `Step::Reload`. `Pager::reload` stats the file again, so a write
 that the last look missed counts. For a changed file, it runs `Opener::reload` on `Openers`: a job
 that chooses the backend again from the file's first bytes and opens the file alone, for the room
-on screen. A panic in the backend costs only the job. `Pager::reload_on` polls the job each pass.
-The new source goes through `Pager::replace_with`, the same path as a relayout, with the new stamp,
-and with the pages that `--pages` picked that the new file still has. When the new source has
+on screen. A panic in the backend costs only the job. Before the job reads the file's bytes, it
+puts where it found the file in `Placed` (`OnDisk::of`, as `Opener::file` does for a file first opened). `Pager::reload_on`
+polls the job each pass. The new source goes through `Pager::replace_with`, the same path as a
+relayout, with the job's `OnDisk` in place of the old one: the real path, the stamp and `named`
+together, so a link given a new target is watched, and opened with `o`, as its new file. The pages
+that `--pages` picked that the new file still has stay picked. When the new source has
 other values than the ones wanted, the next pass lays it out again. A failure keeps the old level and
 says why. A relayout that replaces the level meanwhile passes the job on to the new level. Leaving
 the level drops the job.

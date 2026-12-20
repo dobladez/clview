@@ -182,3 +182,37 @@ ignored), 13 of the docs, 519 integration tests.
   why: some 30 places in 10 files make held files, and the reader sees one name for both.
 - Gates: `cargo fmt --check`, clippy with `-D warnings`, and `cargo test -j 2 --
   --test-threads=4`: 830 unit tests passed (one ignored), 13 of the docs, 522 integration tests.
+
+## Review: Codex, round 3
+
+- [P1] The tile of a file gone into counted as its card: a file's level shows the tile until its
+  `relayout` gives the card, and a draw then marked the level `seen`. Fixed: `seen`, a function
+  of what a draw shows (`Shows`), never takes a tile's pages (`Source::tile`).
+  `approve_tool_a_on_a_files_tile_gone_into_approves_nothing` holds the four openers with slow
+  drawings, so the card waits: a list opens two tiles at a time, so the test moves to the last
+  two tiles and back, which leaves the first two opening. With the check reverted, `A` on the tile
+  said `LilyPond approved for this file`. The unit test
+  `a_card_counts_as_seen_only_whole_and_on_screen` failed too.
+- [P2] A link given a new target: `r` and auto-reload watched the old target. Fixed: the pager
+  resolves the path that the file was opened by again at each look (`OnDisk::now`, `standing`),
+  and a new target is `Changed`. The reload job puts where it found the file in `Placed`
+  (`OnDisk::of`), and `reload_on` takes that `OnDisk` whole: the real path, the stamp and `named`.
+  A list's tiles on screen are watched the same way, and `r` already opens a moved link anew
+  there (`kept` resolves the path again). The approval needed no key of its own: `converted` asks
+  `Input::place` at each open, so a new target asks again.
+  - `r_reloads_a_link_given_a_new_target_and_watches_that_target`,
+    `auto_reload_follows_a_link_given_a_new_target_whose_old_one_is_gone`,
+    `approve_tool_a_link_given_a_new_target_asks_again` and
+    `r_reloads_a_lists_tile_whose_link_is_given_a_new_target` all failed with `OnDisk::now`
+    giving the old real path.
+  - With `reload_on` taking only the new stamp, the first failed: the warning stayed after `r`.
+  - With the path and the stamp taken but not `named`,
+    `open_refuses_a_link_given_a_new_target_whose_name_doesnt_say_its_format` failed: `o` handed
+    `report.command` to the desktop.
+- [P2] `{outdir}/in` was the staging directory. Fixed: `{outdir}` is the directory `out` of the
+  private one, which holds `{out}`, and the input with no path is in `in` beside it. `{dir}`
+  still names the input's directory. `convert_output_may_name_any_file_in_outdir` failed with
+  `{outdir}` back at the private directory (`cp` found the input and `{outdir}/in` the same file),
+  and so did the new `{outdir}/{stem}` case of `output_is_read_from_the_private_directory_by_the_stem`.
+- Gates: `cargo fmt --check`, clippy with `-D warnings`, and `cargo test -j 2 --
+  --test-threads=4`: 831 unit tests passed (one ignored), 13 of the docs, 529 integration tests.

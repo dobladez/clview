@@ -1614,7 +1614,11 @@ fn made(at: usize, converter: &Converter, extension: &'static str, input: Input)
 /// nothing, for the reader.
 fn ran(converter: &Converter, extension: &str, of: &Of) -> Result<Arc<Vec<u8>>, String> {
     let private = Private::new().map_err(|e| format!("no temporary directory for {} ({e})", converter.program))?;
-    let out = private.path().join("out");
+    // `{outdir}`, a directory of the private one: `{out}` and whatever `output` names are in it, and
+    // nothing else. The input with no path of its own is written beside it, never in it.
+    let outdir = private.path().join("out");
+    std::fs::create_dir(&outdir).map_err(|e| format!("no temporary directory for {} ({e})", converter.program))?;
+    let out = outdir.join("out");
     let (input, dir, stdin) = match of {
         Of::Disk(real, _) => {
             let dir = real.parent().unwrap_or(Path::new("/")).to_path_buf();
@@ -1629,9 +1633,9 @@ fn ran(converter: &Converter, extension: &str, of: &Of) -> Result<Arc<Vec<u8>>, 
             (real.clone(), dir, stdin)
         }
         Of::Bytes(_, bytes) => {
-            // Written to a file of its own, given by `{in}` or for its stdin, in a directory within
-            // the private one: `output` names a file in the private directory itself, so a command
-            // that writes nothing never has the input read as its output.
+            // Written to a file of its own, given by `{in}` or for its stdin, in a directory of the
+            // private one beside `{outdir}`: `output` names a file in `{outdir}`, so a command that
+            // writes nothing never has the input read as its output, and every name there is free.
             let staged = private.path().join("in");
             let file = staged.join(format!("in.{extension}"));
             std::fs::create_dir(&staged)
@@ -1646,7 +1650,7 @@ fn ran(converter: &Converter, extension: &str, of: &Of) -> Result<Arc<Vec<u8>>, 
     };
     let text =
         |path: &Path| path.to_str().map(str::to_owned).ok_or_else(|| format!("its path isn't UTF-8, so {} can't be given it", converter.program));
-    let (input, dir_text, out_text, outdir) = (text(&input)?, text(&dir)?, text(&out)?, text(private.path())?);
+    let (input, dir_text, out_text, outdir) = (text(&input)?, text(&dir)?, text(&out)?, text(&outdir)?);
     let places = Places { input: &input, dir: &dir_text, out: &out_text, outdir: &outdir, stem: stem(&input) };
     let argv: Vec<String> = converter.run.iter().map(|pieces| filled(pieces, &places)).collect();
     let env: Vec<(String, String)> = converter.env.iter().map(|(key, pieces)| (key.clone(), filled(pieces, &places))).collect();
@@ -2340,10 +2344,13 @@ mod tests {
         let added = made(&["sh", "-c", "printf drawn > \"$0.pdf\"", "{out}"], "{out}.pdf");
         assert_eq!(super::ran(&added, "tex", &on_disk("b.tex", b"")).unwrap().as_slice(), b"drawn");
         // A file with no path of its own is written as `in.` and its extension, so its stem is `in.1`.
-        // It is written apart from `{outdir}`: a command that writes nothing never has it read.
+        // It is written beside `{outdir}`, not in it: a command that writes nothing never has it
+        // read, and every name in `{outdir}` is the output's, `{outdir}/in` too.
         let held = Of::Bytes(hashed(b"held"), Arc::new(b"held".to_vec()));
         let named = made(&["sh", "-c", "cp \"$0\" \"$1/in.1.x\"", "{in}", "{outdir}"], "{outdir}/{stem}.x");
         assert_eq!(super::ran(&named, "1.gz", &held).unwrap().as_slice(), b"held");
+        let stemmed = made(&["sh", "-c", "cp \"$0\" \"$1/in\"", "{in}", "{outdir}"], "{outdir}/{stem}");
+        assert_eq!(super::ran(&stemmed, "tex", &held).unwrap().as_slice(), b"held");
         let unwritten = made(&["true", "{outdir}"], "{outdir}/{stem}.gz");
         assert_eq!(super::ran(&unwritten, "1.gz", &held), Err("true couldn't be run (it wrote nothing to {outdir}/{stem}.gz)".into()));
         // The stem of `...` is `..`, which names no file.

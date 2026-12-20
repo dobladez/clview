@@ -1669,6 +1669,31 @@ pub(super) struct OnDisk {
     pub(super) stamp: Option<Stamp>,
 }
 
+impl OnDisk {
+    /// Where `input`, which `backend` opens, is on disk, asked before its bytes are read; or why it
+    /// has no file there.
+    fn of(backend: &dyn Backend, input: &Input) -> Place {
+        let opened = std::path::PathBuf::from(&input.path);
+        input.on_disk().map(|path| Self { named: crate::source::named_as(backend, &path), stamp: Stamp::of(&path), path, opened })
+    }
+
+    /// The file that the path it was opened by leads to now, with its stamp: [`OnDisk::path`] until
+    /// a link is given a new target. Neither for a path that leads to no file.
+    pub(super) fn now(&self) -> (Option<std::path::PathBuf>, Option<Stamp>) {
+        match std::fs::canonicalize(&self.opened) {
+            Ok(real) => {
+                let stamp = Stamp::of(&real);
+                (Some(real), stamp)
+            }
+            Err(_) => (None, None),
+        }
+    }
+}
+
+/// Where a file opened again is on disk ([`OnDisk::of`]), set by the job that opens it before it
+/// reads the file's bytes ([`Opener::reload`]).
+pub(super) type Placed = Arc<std::sync::OnceLock<Place>>;
+
 /// A file on disk, for another app to open, or why there is none: it is in an archive, it came
 /// through a pipe.
 pub(super) type Place = Result<OnDisk, String>;
@@ -2250,12 +2275,16 @@ impl<'o, 'a> Opener<'o, 'a> {
     /// A job that opens the file at `path` again, as a file shown alone is opened, laid out for
     /// `room`: for the file on screen once it has changed on disk (`r`). The backend is chosen
     /// again, from what the file starts with now. A file that now holds files, or has no pages,
-    /// is the job's error; so is a panic in its backend.
-    fn reload(&self, path: String, room: Room) -> Job {
+    /// is the job's error; so is a panic in its backend. With it, where the job finds the file on
+    /// disk: where `path` leads now, which a link given a new target changes.
+    fn reload(&self, path: String, room: Room) -> (Job, Placed) {
         let (backends, options) = (self.backends.to_vec(), self.alone.owned());
-        Box::new(move || {
+        let placed = Placed::default();
+        let place = placed.clone();
+        let job: Job = Box::new(move || {
             let open = || -> Result<Box<dyn Source + Send>, String> {
                 let (backend, input) = crate::source::choose(&path, &backends)?;
+                let _ = place.set(OnDisk::of(backend, &input));
                 match backend.open_at(input, &options.parsed(), room)? {
                     Opened::Pages(source) if source.pages() == 0 => Err(format!("{path}: no pages to show")),
                     Opened::Pages(source) => Ok(source),
@@ -2263,7 +2292,8 @@ impl<'o, 'a> Opener<'o, 'a> {
                 }
             };
             std::panic::catch_unwind(std::panic::AssertUnwindSafe(open)).unwrap_or_else(|_| Err(format!("{path}: it couldn't be opened again")))
-        })
+        });
+        (job, placed)
     }
 
     /// A file that asked for the reader's consent, now given, opened again by `again` for `room`
@@ -2287,8 +2317,7 @@ impl<'o, 'a> Opener<'o, 'a> {
         let room = if defer { self.preview } else { self.room };
         // Asked before the input is consumed, which it is opened through.
         let why = crate::source::why(self.backends, &input);
-        let opened = std::path::PathBuf::from(&input.path);
-        let on_disk = input.on_disk().map(|path| OnDisk { named: crate::source::named_as(backend, &path), stamp: Stamp::of(&path), path, opened });
+        let on_disk = OnDisk::of(backend, &input);
         let input = match input.deferred_by(backend).filter(|_| defer) {
             Some(deferred) => match input.later() {
                 Ok(file) => {

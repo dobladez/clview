@@ -4957,6 +4957,36 @@ fn open_refuses_a_name_that_doesnt_say_its_format_stdin_and_ssh() {
     assert_eq!(wait_launched(&failing, 1), opening(&failing, &std::fs::canonicalize(&pdf).unwrap()));
 }
 
+/// A link `latest.pdf` given a new target, `report.command`, a PDF too, is reloaded as that file:
+/// `o` then refuses it by its real name, as it refuses the file opened by that name.
+#[test]
+fn open_refuses_a_link_given_a_new_target_whose_name_doesnt_say_its_format() {
+    if !pty_works() {
+        return;
+    }
+    let dir = std::env::temp_dir().join(format!("clview-pager-open-new-target-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("a.pdf"), crate::fixtures::letter("A", 1)).unwrap();
+    std::fs::write(dir.join("report.command"), crate::fixtures::letter("Not a script", 2)).unwrap();
+    let link = dir.join("latest.pdf");
+    repoint(&link, "a.pdf");
+    let fakes = openers("new-target", 0);
+    let path = format!("{}:/bin", fakes.display());
+    let mut view = Session::start_command(desktop(&path), &format!("exec '{BIN}' '{}' --pager", link.display()), 200, 60);
+    view.wait_until("a.pdf", |t| drawn(t, "page 1/1"));
+    let before = view.text().len();
+    repoint(&link, "report.command");
+    view.wait_until("the change said", |t| t.get(before..).is_some_and(|t| t.contains("changed on disk, r reloads")));
+    view.press("r");
+    view.wait_until("report.command", |t| last_bar(t).contains(" pages 1–2/2 "));
+    view.press("o");
+    view.wait_until("refused", |t| t.contains("report.command: its name doesn't say PDFs, so it isn't opened"));
+    view.press("q");
+    assert!(view.finish().success());
+    assert_eq!(launched(&fakes), Vec::<Vec<String>>::new(), "nothing was opened");
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
 /// Where there is no opener, it says so and runs nothing: on Linux and the BSDs with no desktop
 /// session, and anywhere with no opener on `PATH`.
 #[test]
@@ -7532,6 +7562,64 @@ fn approve_tool_a_typed_ahead_of_the_next_card_approves_nothing() {
     assert!(view.finish().success());
 }
 
+/// A score gone into from its tile shows the tile until its card is laid out again, and `A` approves
+/// nothing until the card itself is placed: the tile's card says less. Four slow drawings keep the
+/// four threads that open files busy, so the card waits for one: a list opens two tiles at a time,
+/// and the reader moves on to the next two and back, which leaves the first two opening. Once the
+/// card is placed, `A` approves the score.
+#[cfg(all(feature = "convert", feature = "svg"))]
+#[test]
+fn approve_tool_a_on_a_files_tile_gone_into_approves_nothing() {
+    if !pty_works() {
+        return;
+    }
+    let terminal = Terminal { path: Some(fake_lilypond("allow-once-tile-into")), ..KITTY };
+    let score = crate::view::tmp("approve-tool-once-tile-into", "a.ly");
+    std::fs::write(&score, ly_text("red")).unwrap();
+    let mut files = vec![format!("'{}'", score.display())];
+    for n in 1..=4 {
+        let slow = score.with_file_name(format!("s{n}.slow"));
+        std::fs::write(&slow, filled("blue")).unwrap();
+        files.push(format!("'{}'", slow.display()));
+    }
+    let config = score.with_file_name("config.toml");
+    let run = r#"["sh", "-c", "sleep 9.17; cat \"$0\"", "{in}"]"#;
+    std::fs::write(&config, format!("autosave-to = false\n[tool.Slow]\nextensions = [\"slow\"]\nrun = {run}\n")).unwrap();
+    let command = format!("exec '{BIN}' {} --pager --per-row 1 --config '{}'", files.join(" "), config.display());
+    let mut view = Session::start_command(terminal, &command, 160, 40);
+    let slow = || {
+        let ps = std::process::Command::new("ps").args(["-ax", "-o", "command"]).output().unwrap();
+        String::from_utf8_lossy(&ps.stdout).lines().filter(|line| line.trim() == "sleep 9.17").count()
+    };
+    view.wait_until("the score's tile", |t| last_bar(t).contains("1/5") && corners(t).first() == Some(&NOTICE));
+    view.press("llll");
+    view.wait_until("the last tile", |t| last_bar(t).contains(" s4.slow "));
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while slow() < 4 && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    assert_eq!(slow(), 4, "four drawings being made");
+    view.press("hhhh");
+    view.wait_until("the score's tile again", |t| last_bar(t).contains(" a.ly ") && last_bar(t).contains("1/5"));
+    let before = view.text().len();
+    view.press("\r");
+    view.wait_until("its tile, gone into", |t| {
+        t.get(before..).is_some_and(|t| corners(t).last() == Some(&NOTICE)) && last_bar(t).contains("opening…") && last_bar(t).contains("file 1/5")
+    });
+    let before = view.text().len();
+    view.press("A");
+    view.wait_until("said", |t| t.get(before..).is_some_and(|t| t.contains("read its card before you approve \"lilypond\"")));
+    assert!(!view.text().get(before..).unwrap_or_default().contains("approved for this file"), "approved on its tile");
+    let before = view.text().len();
+    view.wait_until("its card", |t| t.get(before..).is_some_and(|t| corners(t).last() == Some(&NOTICE)) && !last_bar(t).contains("opening…"));
+    let before = view.text().len();
+    view.press("A");
+    view.wait_until("approved", |t| t.get(before..).is_some_and(|t| t.contains("LilyPond approved for this file")));
+    view.wait_until("drawn", |t| t.get(before..).is_some_and(|t| corners(t).last() == Some(&[255, 0, 0])));
+    view.press("q");
+    assert!(view.finish().success());
+}
+
 /// A link named `.ly` to a file of another name is a score, and stays one once approved: `A` opens
 /// it again by the path it was opened by, so LilyPond's preset shows it, and not the link's file by
 /// its own name, which no backend claims.
@@ -7554,6 +7642,145 @@ fn approve_tool_a_link_named_as_a_score_is_shown_once_approved() {
     view.press("A");
     view.wait_until("approved", |t| t.get(before..).is_some_and(|t| t.contains("LilyPond approved for this file")));
     view.wait_until("drawn", |t| t.get(before..).is_some_and(|t| corners(t).last() == Some(&[255, 0, 0])));
+    view.press("q");
+    assert!(view.finish().success());
+}
+
+/// `link` given the new target `target` at once, as `ln -sfn` gives it: a link made beside it, and
+/// renamed over it.
+fn repoint(link: &Path, target: &str) {
+    let next = link.with_extension("next");
+    let _ = std::fs::remove_file(&next);
+    std::os::unix::fs::symlink(target, &next).unwrap();
+    std::fs::rename(&next, link).unwrap();
+}
+
+/// A link `latest.svg` given a new target, `a.svg` to `b.svg`, both as they were: the file shown
+/// changed, said, and `r` shows `b.svg`. The warning then goes, and `b.svg` written again is said
+/// and reloaded: the pager watches the file that the link leads to.
+#[cfg(all(feature = "convert", feature = "svg"))]
+#[test]
+fn r_reloads_a_link_given_a_new_target_and_watches_that_target() {
+    if !pty_works() {
+        return;
+    }
+    let a = crate::view::tmp("r-link-new-target", "a.svg");
+    std::fs::write(&a, filled("red")).unwrap();
+    let b = a.with_file_name("b.svg");
+    std::fs::write(&b, filled("blue")).unwrap();
+    let link = a.with_file_name("latest.svg");
+    repoint(&link, "a.svg");
+    let command = format!("exec '{BIN}' '{}' --pager", link.display());
+    let mut view = Session::start_command(KITTY, &command, 100, 40);
+    view.wait_until("a.svg", |t| corners(t).last() == Some(&[255, 0, 0]));
+    let before = view.text().len();
+    repoint(&link, "b.svg");
+    view.wait_until("the change said", |t| t.get(before..).is_some_and(|t| t.contains("changed on disk, r reloads")));
+    let before = view.text().len();
+    view.press("r");
+    view.wait_until("b.svg", |t| t.get(before..).is_some_and(|t| corners(t).last() == Some(&[0, 0, 255])));
+    let reloaded = view.text().len();
+    std::thread::sleep(Duration::from_millis(1500));
+    assert!(!last_bar(&view.text()).contains("changed on disk"), "{}", last_bar(&view.text()));
+    // Of another length than before, so that its stamp differs however coarse the file system's clock.
+    std::fs::write(&b, filled("#00ff00")).unwrap();
+    view.wait_until("b.svg's change said", |t| t.get(reloaded..).is_some_and(|t| t.contains("changed on disk, r reloads")));
+    let before = view.text().len();
+    view.press("r");
+    view.wait_until("b.svg again", |t| t.get(before..).is_some_and(|t| corners(t).last() == Some(&[0, 255, 0])));
+    view.press("q");
+    assert!(view.finish().success());
+}
+
+/// With auto-reload on, a link `latest.svg` given a new target once its old one is deleted is
+/// reloaded, never said to be gone: the path it was opened by leads to `b.svg`. Then `b.svg`
+/// written again is reloaded too.
+#[cfg(all(feature = "convert", feature = "svg"))]
+#[test]
+fn auto_reload_follows_a_link_given_a_new_target_whose_old_one_is_gone() {
+    if !pty_works() {
+        return;
+    }
+    let a = crate::view::tmp("auto-link-new-target", "a.svg");
+    std::fs::write(&a, filled("red")).unwrap();
+    let b = a.with_file_name("b.svg");
+    std::fs::write(&b, filled("blue")).unwrap();
+    let link = a.with_file_name("latest.svg");
+    repoint(&link, "a.svg");
+    let command = format!("exec '{BIN}' '{}' --pager --auto-reload", link.display());
+    let mut view = Session::start_command(KITTY, &command, 100, 40);
+    view.wait_until("a.svg", |t| corners(t).last() == Some(&[255, 0, 0]));
+    let before = view.text().len();
+    std::fs::remove_file(&a).unwrap();
+    repoint(&link, "b.svg");
+    view.wait_until("b.svg", |t| t.get(before..).is_some_and(|t| corners(t).last() == Some(&[0, 0, 255])));
+    assert!(!view.text().get(before..).unwrap_or_default().contains("gone from disk"), "said gone");
+    let before = view.text().len();
+    std::fs::write(&b, filled("#00ff00")).unwrap();
+    view.wait_until("b.svg again", |t| t.get(before..).is_some_and(|t| corners(t).last() == Some(&[0, 255, 0])));
+    view.press("q");
+    assert!(view.finish().success());
+}
+
+/// A score approved for its file alone, through a link `score.ly`, is that file's approval: the
+/// link given a new target is a new file, which `r` shows on its own card, and `A` approves.
+#[cfg(all(feature = "convert", feature = "svg"))]
+#[test]
+fn approve_tool_a_link_given_a_new_target_asks_again() {
+    if !pty_works() {
+        return;
+    }
+    let terminal = Terminal { path: Some(fake_lilypond("allow-once-link-new-target")), ..KITTY };
+    let a = crate::view::tmp("approve-tool-once-link-new-target", "a.ly");
+    std::fs::write(&a, ly_text("red")).unwrap();
+    std::fs::write(a.with_file_name("b.ly"), ly_text("blue")).unwrap();
+    let link = a.with_file_name("score.ly");
+    repoint(&link, "a.ly");
+    let command = format!("exec '{BIN}' '{}' --pager", link.display());
+    let mut view = Session::start_command(terminal, &command, 100, 40);
+    view.wait_until("its card", |t| t.contains("\"lilypond\" for this file") && corners(t).last() == Some(&NOTICE));
+    let before = view.text().len();
+    view.press("A");
+    view.wait_until("a.ly", |t| t.get(before..).is_some_and(|t| corners(t).last() == Some(&[255, 0, 0])));
+    let before = view.text().len();
+    repoint(&link, "b.ly");
+    view.wait_until("the change said", |t| t.get(before..).is_some_and(|t| t.contains("changed on disk, r reloads")));
+    let before = view.text().len();
+    view.press("r");
+    view.wait_until("b.ly's card", |t| t.get(before..).is_some_and(|t| corners(t).last() == Some(&NOTICE)));
+    std::thread::sleep(Duration::from_millis(500));
+    assert!(!corners(view.text().get(before..).unwrap_or_default()).contains(&[0, 0, 255]), "b.ly drawn unapproved");
+    let before = view.text().len();
+    view.press("A");
+    view.wait_until("b.ly", |t| t.get(before..).is_some_and(|t| corners(t).last() == Some(&[0, 0, 255])));
+    view.press("q");
+    assert!(view.finish().success());
+}
+
+/// In a list of the files given, a tile's link `latest.svg` given a new target is a change, said,
+/// and `r` shows the file that it leads to in its tile.
+#[cfg(all(feature = "convert", feature = "svg"))]
+#[test]
+fn r_reloads_a_lists_tile_whose_link_is_given_a_new_target() {
+    if !pty_works() {
+        return;
+    }
+    let a = crate::view::tmp("r-list-link-new-target", "a.svg");
+    std::fs::write(&a, filled("red")).unwrap();
+    std::fs::write(a.with_file_name("b.svg"), filled("blue")).unwrap();
+    let c = a.with_file_name("c.svg");
+    std::fs::write(&c, filled("#00ff00")).unwrap();
+    let link = a.with_file_name("latest.svg");
+    repoint(&link, "a.svg");
+    let command = format!("exec '{BIN}' '{}' '{}' --pager", link.display(), c.display());
+    let mut view = Session::start_command(KITTY, &command, 100, 40);
+    view.wait_until("the tiles", |t| corners(t).contains(&[255, 0, 0]) && corners(t).contains(&[0, 255, 0]));
+    let before = view.text().len();
+    repoint(&link, "b.svg");
+    view.wait_until("the change said", |t| t.get(before..).is_some_and(|t| t.contains("changed on disk, r reloads")));
+    let before = view.text().len();
+    view.press("r");
+    view.wait_until("b.svg's tile", |t| t.get(before..).is_some_and(|t| corners(t).contains(&[0, 0, 255])));
     view.press("q");
     assert!(view.finish().success());
 }

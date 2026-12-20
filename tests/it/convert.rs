@@ -1268,6 +1268,32 @@ fn convert_output_is_never_the_input_written_for_the_command() {
     }
 }
 
+/// The input with no path of its own is written beside `{outdir}`, not in it, so every name in
+/// `{outdir}` is free for `output`: `{outdir}/in`, which a command writes, is read for a drawing in a
+/// zip as for one on disk.
+#[cfg(feature = "zip")]
+#[test]
+fn convert_output_may_name_any_file_in_outdir() {
+    use std::io::Write as _;
+    let run = r#"["sh", "-c", "cp \"$1\" \"$0/in\"", "{outdir}", "{in}"]"#;
+    let config = format!("[tool.Same]\nextensions = [\"svg\"]\nrun = {run}\noutput = \"{{outdir}}/in\"\n");
+    let home = home("convert-output-in", &config);
+    let alone = written("convert-output-in", "a.svg", drawing("blue"));
+    let archive = tmp("convert-output-in", "drawings.zip");
+    let mut zip = ::zip::ZipWriter::new(std::fs::File::create(&archive).unwrap());
+    zip.start_file("a.svg", ::zip::write::SimpleFileOptions::default()).unwrap();
+    zip.write_all(drawing("blue").as_bytes()).unwrap();
+    zip.finish().unwrap();
+    for path in [&alone, &archive] {
+        let out = shown(&home, path, &[]);
+        assert!(out.status.success() && out.stderr.is_empty(), "{}: {}", path.display(), text(&out.stderr));
+        let blue = images(&out.stdout)
+            .iter()
+            .any(|drawn| image::load_from_memory(&drawn.png).is_ok_and(|picture| picture.into_rgba8().pixels().any(|pixel| pixel.0 == BLUE)));
+        assert!(blue, "{}: not shown", path.display());
+    }
+}
+
 /// Tectonic's LaTeX preset comes before Weavon's and pandoc's, and ADR-0051's rule chooses among the
 /// three: installed and approved, else installed, else approved, else the first. With all three
 /// installed, the one that the reader approved shows a `.tex` or a `.latex` file: Tectonic's is
