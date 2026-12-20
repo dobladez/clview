@@ -14,11 +14,14 @@
 //! macOS's `textutil`, as ADR-0005's were: `textutil -convert docx long-word.html -output long.docx`.
 //!
 //! Nothing is random: every run writes the same bytes.
+//!
+//! `measure stand-in` times what a picture's stand-in costs to write, three ways, for ADR-0056.
 
 use std::fmt::Write as _;
 use std::fs;
 use std::io::{Cursor, Write as _};
 use std::path::Path;
+use std::time::Instant;
 
 use zip::write::SimpleFileOptions;
 use zip::{CompressionMethod, ZipWriter};
@@ -214,8 +217,109 @@ fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     match args.iter().map(String::as_str).collect::<Vec<_>>()[..] {
         ["samples", directory] => samples(Path::new(directory)),
-        _ => eprintln!("measure samples <directory>"),
+        ["stand-in"] => stand_in(),
+        _ => eprintln!("measure samples <directory> | measure stand-in"),
     }
+}
+
+/// `measure stand-in`: what a picture's stand-in costs to write, for ADR-0056. A stand-in is a PNG
+/// of one grey, a bit a pixel, as `stand_in` in `src/source/picture.rs` writes it. For each size,
+/// the median of 201 writes and the PNG's bytes: by the png crate at its default compression, as
+/// clv wrote it; by the png crate at its fastest; and with the rows packed by hand, as clv writes
+/// it now.
+fn stand_in() {
+    println!("| Stand-in, pixels | png crate | png crate, fastest | Packed by hand |");
+    println!("|---|---|---|---|");
+    for (width, height) in [(96u32, 64u32), (624, 416), (624, 864), (2133, 2133)] {
+        let timed = |write: &dyn Fn() -> Vec<u8>| {
+            let mut micros: Vec<f64> = (0..201)
+                .map(|_| {
+                    let began = Instant::now();
+                    let png = std::hint::black_box(write());
+                    let took = began.elapsed().as_secs_f64() * 1e6;
+                    drop(png);
+                    took
+                })
+                .collect();
+            micros.sort_by(f64::total_cmp);
+            format!("{:.1} µs, {} bytes", micros[100], write().len())
+        };
+        let balanced = timed(&|| by_the_crate(width, height, png::Compression::Balanced));
+        let fastest = timed(&|| by_the_crate(width, height, png::Compression::Fastest));
+        let by_hand = timed(&|| by_hand(width, height));
+        println!("| {width} by {height} | {balanced} | {fastest} | {by_hand} |");
+    }
+}
+
+/// The stand-in's header, as clv writes it.
+fn stand_in_header(out: &mut Vec<u8>, width: u32, height: u32, compression: png::Compression) -> png::Writer<&mut Vec<u8>> {
+    let mut encoder = png::Encoder::new(out, width, height);
+    encoder.set_color(png::ColorType::Indexed);
+    encoder.set_depth(png::BitDepth::One);
+    encoder.set_palette(vec![0xD0, 0xD0, 0xD0]);
+    encoder.set_compression(compression);
+    encoder.add_text_chunk("id".into(), "3".into()).unwrap();
+    encoder.write_header().unwrap()
+}
+
+/// The stand-in with its rows given to the png crate's compressor.
+fn by_the_crate(width: u32, height: u32, compression: png::Compression) -> Vec<u8> {
+    let mut out = Vec::new();
+    let mut writer = stand_in_header(&mut out, width, height, compression);
+    writer.write_image_data(&vec![0; (width as usize).div_ceil(8) * height as usize]).unwrap();
+    writer.finish().unwrap();
+    out
+}
+
+/// The stand-in with its rows packed here: `zeros_packed` is a copy of clv's.
+fn by_hand(width: u32, height: u32) -> Vec<u8> {
+    let mut out = Vec::new();
+    let mut writer = stand_in_header(&mut out, width, height, png::Compression::Balanced);
+    writer.write_chunk(png::chunk::IDAT, &zeros_packed(((width as usize).div_ceil(8) + 1) * height as usize)).unwrap();
+    writer.finish().unwrap();
+    out
+}
+
+/// A zlib stream that unpacks to `count` zero bytes: one deflate block of the fixed Huffman codes,
+/// a zero, then the 258 bytes before copied from one byte back as often as they fit, and the zeros
+/// left over one by one. A copy of `zeros_packed` in `src/source/picture.rs`.
+fn zeros_packed(count: usize) -> Vec<u8> {
+    struct Bits {
+        out: Vec<u8>,
+        held: u32,
+        count: u32,
+    }
+    impl Bits {
+        fn code(&mut self, code: u32, bits: u32) {
+            for bit in (0..bits.min(8)).rev() {
+                self.held |= ((code >> bit) & 1) << self.count;
+                self.count += 1;
+                if self.count == 8 {
+                    self.out.push(self.held as u8);
+                    (self.held, self.count) = (0, 0);
+                }
+            }
+        }
+    }
+    let mut bits = Bits { out: vec![0x78, 0x01], held: 0, count: 0 };
+    bits.code(0b110, 3);
+    if count > 0 {
+        bits.code(0x30, 8);
+    }
+    let rest = count.saturating_sub(1);
+    for _ in 0..rest / 258 {
+        bits.code(0xC5, 8);
+        bits.code(0, 5);
+    }
+    for _ in 0..rest % 258 {
+        bits.code(0x30, 8);
+    }
+    bits.code(0, 7);
+    if bits.count > 0 {
+        bits.out.push(bits.held as u8);
+    }
+    bits.out.extend_from_slice(&((((count % 65521) as u32) << 16) | 1).to_be_bytes());
+    bits.out
 }
 
 /// The documents, written under `at`.

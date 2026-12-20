@@ -67,6 +67,7 @@ Use [`template.md`](template.md) as the starting point.
 | 0053 | [CI runs the tests on a thread a core](0053-ci-runs-the-tests-on-a-thread-a-core.md) | Accepted |
 | 0054 | [A config brought up to the template is written beside it, never over it](0054-a-config-brought-up-to-the-template-is-written-beside-it.md) | Accepted |
 | 0055 | [A document shown alone keeps its layout for its first render](0055-a-document-shown-alone-keeps-its-layout-for-its-first-render.md) | Accepted |
+| 0056 | [A picture's stand-in is packed by hand, not by a compressor](0056-a-pictures-stand-in-is-packed-by-hand.md) | Accepted |
 
 ## When to write one
 

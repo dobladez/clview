@@ -715,10 +715,66 @@ fn stand_in(shown: (f32, f32), id: usize) -> Result<Vec<u8>, String> {
     encoder.set_palette(vec![0xD0, 0xD0, 0xD0]);
     encoder.add_text_chunk("id".into(), id.to_string()).map_err(error)?;
     let mut writer = encoder.write_header().map_err(error)?;
-    let rows = (width as usize).div_ceil(8).saturating_mul(height as usize);
-    writer.write_image_data(&vec![0; rows]).map_err(error)?;
+    // Each row is its filter's byte, none, and its pixels, a bit each: all zeros. They are packed
+    // here, since a compressor takes 0.2 ms to find that out of a page-wide picture's rows, and a
+    // document writes a stand-in for each of its pictures (ADR-0056).
+    let rows = (width as usize).div_ceil(8).saturating_add(1).saturating_mul(height as usize);
+    writer.write_chunk(png::chunk::IDAT, &zeros_packed(rows)).map_err(error)?;
     writer.finish().map_err(error)?;
     Ok(out)
+}
+
+/// A zlib stream (RFC 1950) that unpacks to `count` zero bytes: one deflate block of the fixed
+/// Huffman codes (RFC 1951, 3.2.6), a zero, then the 258 bytes before copied from one byte back as
+/// often as they fit, each 13 bits, and the zeros left over one by one.
+fn zeros_packed(count: usize) -> Vec<u8> {
+    /// Deflate's bits: packed from each byte's least significant bit.
+    struct Bits {
+        out: Vec<u8>,
+        held: u32,
+        count: u32,
+    }
+    impl Bits {
+        /// The `bits` low bits of `code`, a Huffman code of at most 8 bits, its most significant
+        /// bit first, as deflate packs a code.
+        fn code(&mut self, code: u32, bits: u32) {
+            for bit in (0..bits.min(8)).rev() {
+                // Fewer than 8 bits are held between two calls, so the shift is below 8.
+                self.held |= ((code >> bit) & 1) << self.count;
+                self.count = self.count.saturating_add(1);
+                if self.count == 8 {
+                    self.out.push(self.held as u8);
+                    (self.held, self.count) = (0, 0);
+                }
+            }
+        }
+    }
+    // The header: deflate with a 32 KiB window, no dictionary, and its check bits.
+    let mut bits = Bits { out: vec![0x78, 0x01], held: 0, count: 0 };
+    // The last block, 1; then its kind, 01, least significant bit first: the fixed codes.
+    bits.code(0b110, 3);
+    const ZERO: (u32, u32) = (0x30, 8);
+    if count > 0 {
+        bits.code(ZERO.0, ZERO.1);
+    }
+    let rest = count.saturating_sub(1);
+    for _ in 0..rest / 258 {
+        // A length of 258 (symbol 285), at a distance of 1 (distance code 0).
+        bits.code(0xC5, 8);
+        bits.code(0, 5);
+    }
+    for _ in 0..rest % 258 {
+        bits.code(ZERO.0, ZERO.1);
+    }
+    // The end of the block (symbol 256), and the bits of a last byte.
+    bits.code(0, 7);
+    if bits.count > 0 {
+        bits.out.push(bits.held as u8);
+    }
+    // Adler-32 of zeros: the sum of the bytes stays 1, and the sum of those sums counts them.
+    let counted = u32::try_from(count % 65521).unwrap_or(0);
+    bits.out.extend_from_slice(&((counted << 16) | 1).to_be_bytes());
+    bits.out
 }
 
 #[cfg(test)]
@@ -806,6 +862,41 @@ mod tests {
         assert_eq!(size_of(&stand_in((0.1, 0.1), 0).unwrap()), (1, 1));
         assert_ne!(one, stand_in((468.0, 648.0), 1).unwrap());
         assert!(one.len() < 1024, "{}", one.len());
+        // The largest a document shows is still small.
+        let largest = stand_in((MAX_SIDE, MAX_SIDE), 0).unwrap();
+        assert!(largest.len() < 4096, "{} bytes", largest.len());
+    }
+
+    /// A stand-in's rows are packed here, not by a compressor. At any size, the png crate reads it
+    /// back, its checksums checked, as so many rows of the one grey: whether its zeros fill the
+    /// copies of 258 or leave some over, and past where the stream's check wraps.
+    #[test]
+    fn a_stand_in_is_read_back_as_its_one_grey() {
+        // With a row's filter byte, these are 2, 3, 258, 259, 260, 517, 65,522 and 70,000 zeros, among others.
+        let sizes = [(1u32, 1u32), (8, 1), (9, 1), (8, 129), (48, 37), (8, 130), (80, 47), (16, 86), (17, 86), (624, 864), (2133, 2133)];
+        for (w, h) in sizes.into_iter().chain([(2060, 3), (1, 259), (8, 32761), (8, 35000)]) {
+            let png = stand_in((w as f32 * POINTS, h as f32 * POINTS), 3).unwrap();
+            let mut decoder = png::Decoder::new(std::io::Cursor::new(&png));
+            decoder.ignore_checksums(false);
+            let mut reader = decoder.read_info().unwrap();
+            assert_eq!((reader.info().width, reader.info().height), (w, h));
+            let mut pixels = vec![1; reader.output_buffer_size().unwrap()];
+            let frame = reader.next_frame(&mut pixels).unwrap_or_else(|e| panic!("{w} x {h}: {e}"));
+            assert_eq!(frame.buffer_size(), (w as usize).div_ceil(8) * h as usize, "{w} x {h}");
+            assert!(pixels[..frame.buffer_size()].iter().all(|byte| *byte == 0), "{w} x {h}");
+            reader.finish().unwrap_or_else(|e| panic!("{w} x {h}: {e}"));
+        }
+        // The stream ends with the Adler-32 of its zeros, summed here a byte at a time as RFC 1950
+        // defines it.
+        for count in [0usize, 1, 2, 258, 259, 65520, 65521, 65522, 70000, 4 * 65521 + 7] {
+            let (mut sum, mut sums) = (1u32, 0u32);
+            for _ in 0..count {
+                sum %= 65521;
+                sums = (sums + sum) % 65521;
+            }
+            let packed = zeros_packed(count);
+            assert_eq!(packed[packed.len() - 4..], ((sums << 16) | sum).to_be_bytes(), "{count}");
+        }
     }
 
     /// `pixels` premultiplied RGBA, `clear` of them clear out of `of`, the rest this colour and opaque.

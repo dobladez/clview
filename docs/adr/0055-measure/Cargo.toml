@@ -6,7 +6,8 @@ publish = false
 
 # Standalone, its own workspace: not part of clv's build. Writes the synthetic documents that
 # ADR-0055's numbers were measured on: `cargo run --release -- samples <directory>`. `bench.sh`
-# then times a `clv` on them. zip at the version clv builds.
+# then times a `clv` on them. `cargo run --release -- stand-in` times what a picture's stand-in
+# costs to write, for ADR-0056. zip and png at the versions clv builds.
 [workspace]
 
 [dependencies]

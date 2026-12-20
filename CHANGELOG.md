@@ -18,6 +18,7 @@ works today. A version's section becomes the notes of its
 - A Markdown, HTML, Word, Org or epub document opens in about half the time.
 - The bullets of a list in Markdown, HTML, Org and epub are in Source Sans, as the text is, so
   they look the same on any machine. Such a document opens about 12 ms sooner.
+- A document with many large pictures opens sooner: a book of 300 pictures in 60% of the time.
 
 ### Fixed
 

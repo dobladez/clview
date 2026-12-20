@@ -777,7 +777,9 @@ through its command) and that a key means one setting
   text's face too. The importer gives them Arial, a face of the system's, and the first text in
   such a face costs a search of the system's fonts: 12 ms a document.
   The pictures they refer to are laid out as stand-ins, PNGs saying only the size to show one at, from
-  `Source::size`, so neither reading nor laying out reads a picture's pixels. wordcraft's reader holds
+  `Source::size`, so neither reading nor laying out reads a picture's pixels. A stand-in is one grey,
+  so `stand_in` packs its rows itself (`zeros_packed`), in 2 µs where a compressor took 0.2 ms
+  ([ADR-0056](adr/0056-a-pictures-stand-in-is-packed-by-hand.md)). wordcraft's reader holds
   a picture to a 468-point column whatever the page, and to its stand-in's whole pixels, so `fitted`
   gives one the document gives no size to the size it was measured for (`Pictures::shown`), and
   shrinks any other to the column and the page. A page's own are drawn
