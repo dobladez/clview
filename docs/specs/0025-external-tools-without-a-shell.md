@@ -1,17 +1,18 @@
-# Spec-0025: Name an external tool's output, so LilyPond and LaTeX to PDF run without a shell
+# Spec-0025: Name an external tool's output, and ship LilyPond and LaTeX to PDF as presets
 
-- **Status:** Draft
+- **Status:** Ready
 - **Date:** 2026-12-18
 - **Related:** [Spec-0022](0022-show-a-format-through-a-command-from-the-config.md), which made
   external tools; [Spec-0024](0024-ship-more-external-tools-pandoc-and-d2.md), which found the need
   and wrote the manual's LilyPond and LaTeX to PDF tables
   ([its notes](0024-ship-more-external-tools-pandoc-and-d2-impl-20261210_1819.md#task-4-the-examples));
+  [Spec-0018](0018-bring-a-config-up-to-the-template.md), which writes the presets' tables as
+  examples beside a config's own;
   [ADR-0049](../adr/0049-converters-run-the-readers-programs-and-presets-ask-first.md) (presets ask
   first); [ADR-0051](../adr/0051-of-two-presets-for-a-file-the-readiest-runs.md) (the readiest of
   two presets runs); [External tools](../usage.md#external-tools); the backlog's
   [External tools without a shell](../backlog.md#external-tools-without-a-shell). It delivers
-  README's Plans bullet "External tools without a shell: LilyPond and LaTeX to PDF as presets",
-  whole or in part, by the answer to its 🔴 question.
+  README's Plans bullet "External tools without a shell: LilyPond and LaTeX to PDF as presets".
 
 ## Summary
 
@@ -19,9 +20,9 @@ An external tool's command writes its output to stdout, or to `{out}`, a path th
 LilyPond and Tectonic name their PDF themselves, so the manual's tables run `sh`, and `--help` and
 the messages name `sh`. This spec adds `output` to a tool's table: the file that clv reads after
 the command exits. Two placeholders serve it: `{outdir}`, clv's private directory, and `{stem}`,
-the input's name without its extension. With them, a table runs `lilypond` or `tectonic` itself.
-A score can run any code and a LaTeX document can write any file, so the owner decides whether
-both become presets, as README's Plans say.
+the input's name without its extension. With them, clv ships LilyPond and LaTeX to PDF as presets.
+A document can turn either program against the reader, so their cards warn, and `A` approves one
+file at a time.
 
 ## Requirements
 
@@ -65,39 +66,18 @@ both become presets, as README's Plans say.
   So no config that reads now says something else.
 - `--print-config` writes `output` as the table has it, and the config that it writes reads back.
 
-### LilyPond and LaTeX to PDF
+### The two presets
 
-These hold whether the presets ship or the manual's tables stay (the 🔴 question):
-
-- LilyPond, for `.ly` files, runs `lilypond --pdf -dno-point-and-click -o {out} {in}`, with
-  `output = "{out}.pdf"`, and may take 120 s.
-- LaTeX to PDF, for `.tex` and `.latex` files, runs `tectonic --untrusted -o {outdir} {in}`, with
-  `output = "{outdir}/{stem}.pdf"`, and may take 120 s.
+- **LilyPond**, for `.ly` files, after Typst's preset. It runs `lilypond --pdf -dno-point-and-click
+  -o {out} {in}`, with `output = "{out}.pdf"`, and may take 120 s. `lilypond` approves it: its
+  format's name in lowercase.
+- **LaTeX to PDF**, a third preset named `LaTeX`, for `.tex` and `.latex` files, before Weavon's
+  and pandoc's. It runs `tectonic --untrusted -o {outdir} {in}`, with
+  `output = "{outdir}/{stem}.pdf"`, and may take 120 s. `tectonic` approves it.
 - Neither has fences.
 - `-dno-point-and-click` leaves out the link that LilyPond puts on each note by default. The link
   leads to the note's place in the score's text (`textedit:`). `f` would label each note, and clv
   follows no such link (Evidence).
-- `--help`, the "not installed" card and the messages name `lilypond` or `tectonic`, never `sh`.
-- The manual says what each program can do to the reader's files (Evidence):
-  - a score can run any program and write any file, through LilyPond's Scheme;
-  - a LaTeX document can write any file that the reader can write, by its absolute path, and read
-    any file;
-  - Tectonic's `--untrusted` doesn't stop it. Open only the documents that you trust.
-  - An approval or a table holds for each later file of its format: a list's tiles, a document's
-    pictures and an archive's files too.
-- The manual says what each leaves out. clv shows a score's first book: LilyPond writes the others
-  as `{out}-1.pdf` and on. Measure a score that names its own output (`\bookOutputName`), and say
-  what clv does with it.
-- Tectonic downloads the files that a document needs into its own cache, from its bundle's address.
-  A document can't name another address for it (Evidence). The manual says that a first run needs
-  the network.
-
-### If the presets ship
-
-- clv ships a preset named `LilyPond`, after Typst's, and a third preset named `LaTeX`, before
-  Weavon's and pandoc's.
-- `lilypond` approves LilyPond's preset: its format's name in lowercase. `tectonic` approves the
-  LaTeX to PDF preset.
 - A preset gets its program's name as its approval in a second case: where another preset has its
   format's name too. No other preset's approval changes, and `--approve-tools latex` still approves
   nothing (ADR-0049).
@@ -107,39 +87,80 @@ These hold whether the presets ship or the manual's tables stay (the 🔴 questi
   - with `pandoc` approved and `tectonic` not, it shows as pandoc's HTML, as now, and no card asks
     for `tectonic`;
   - with both installed and neither approved, the card asks for `tectonic`.
-- The manual tells a reader who approved `pandoc` to add `tectonic` to `approve-tools` for the PDF.
+- Tectonic may reach the network. It downloads the files that a document needs into its own cache,
+  from its bundle's address. A document can't name another address for it (Evidence).
+- Each preset claims its files by their names, whether its program is installed or not. It shows a
+  file from a pipe, in an archive and in a list, as the other presets do.
+- `--help`, the cards and the messages name `lilypond` or `tectonic`, never `sh`.
 - A table of the reader's named `LaTeX` or `LilyPond`, in any case, takes the place of the presets
-  of that name. So the manual's former `sh` table, copied into a config, still wins. The manual
-  says so.
-- The config template writes LilyPond's table, and pandoc's `LaTeX` table as now: a config can't
-  have two tables of one name.
-- Each preset claims its files by their names, and runs only once approved, as the other presets do.
-  It shows a file from a pipe, in an archive and in a list.
+  of that name. So the manual's former `sh` tables, copied into a config, still win.
+- The config template writes LilyPond's table as an example, and pandoc's `LaTeX` table as now: a
+  config can't have two tables of one name. Spec-0018 writes these examples beside a config's own
+  tables.
 
-### If the tables stay
+### A warning, and an approval of one file
 
-- clv ships no preset for these programs. The manual's two tables run `lilypond` and `tectonic`
-  through `output`, without `sh`.
-- The backlog says why they are not presets.
+Both programs do what a document tells them (Evidence). A score can run any program through
+LilyPond's Scheme. A LaTeX document can make Tectonic write any file that the reader can write, with
+`--untrusted` too. So these two presets warn, and ask for each file:
+
+- A preset may carry a warning, a sentence of its own. LilyPond's and Tectonic's do. No other
+  preset does, and nothing changes for them.
+- The card of a preset with a warning says, after the line on what the file is:
+  - LilyPond: `A LilyPond file can make "lilypond" run any program. Approve it only for a file that
+    you trust.`
+  - Tectonic: `A LaTeX file can make "tectonic" write over any file that you can write. Approve it
+    only for a file that you trust.`
+- Its card then says `Press "A" to allow clv to use the "lilypond" command for this file alone.`
+  Its last line says `To allow it for every LilyPond file, set approve-tools = ["lilypond"] in your
+  config.`, in place of the line on what clv remembers.
+- `A` on such a card approves the program for that file alone, for this run. clv keeps nothing for
+  the autosave file. The status line says `LilyPond approved for this file`.
+- The file is the one that clv opens again after `A`: a file on disk by its real path, and a file in
+  an archive by the path that clv names it by.
+- What each kind of file does:
+  - A list's tile asks on its own. `A` on a tile shows that file, and the other tiles keep their
+    cards.
+  - A file in an archive is read again from the archive after `A`, as now.
+  - `r` and auto-reload open the same file, so they ask nothing, though the file changed.
+  - `L` and `H` go to another file, which asks.
+  - A file from a pipe, or from `/dev/stdin`, can't be opened again. Its card asks for nothing. It
+    says the warning, and `To run it, give --approve-tools lilypond.`
+  - A document's picture of such a format (`![](score.ly)`) never runs through `A`. It stays out.
+    The status line says once `LilyPond not run: give --approve-tools lilypond, or set
+    approve-tools in the config`, and so does a printed page's warning.
+  - The next run asks again.
+- `approve-tools = ["lilypond"]` in the config, or `--approve-tools lilypond`, approves the program
+  for every file, as for any preset. The reader writes the program's name to do it.
+- Without the pager, the one-line refusal says the warning, and names `--approve-tools`.
+- ADR-0051's rule counts a program approved for the file at hand as approved.
 
 ### The docs
 
 - The manual's [External tools](../usage.md#external-tools) puts `output`, `{outdir}` and `{stem}`
   in its keys' table and its list of placeholders. Its paragraph on a shell stays, for a true
-  pipeline. The `sh` of its example tables goes, with the lines about it.
-- With the presets: the manual's table of presets, and each line that counts two LaTeX presets or
-  two programs for a format (the readiest rule, the name that approves a tool, the template,
-  `--help`). README's line on external tools names the two.
+  pipeline.
+- The manual's table of presets takes the two presets. Each line that counts two LaTeX presets or
+  two programs for a format changes: the readiest rule, the name that approves a tool, the
+  template, `--help`.
+- The manual says, for each preset, what a document can do through it, what it reads, and what the
+  approval of one file is. It says what each leaves out:
+  - clv shows a score's first book: LilyPond writes the others as `{out}-1.pdf` and on;
+  - a score that names its own output (`\bookOutputName`): measure it, and say what clv does.
+- The manual says that a first Tectonic run needs the network. It tells a reader who approved
+  `pandoc` to add `tectonic` to `approve-tools` for the PDF. It says that a former `sh` table of
+  the reader's still wins.
+- The manual's two example tables that run `sh` come out, with the lines about them.
+- README's line on external tools names the two. Its Plans bullet comes out.
 - The backlog's entry keeps `needs` alone, under its heading as it is: this spec links the heading.
-  README's Plans bullet comes out.
-- An ADR records `output`. With the presets, ADR-0049 gets a dated addition for the approval of a
-  shared name. ADR-0051 gets one for a third program, which its "Revisit when" names, and for its
-  line that a reader is told to install `weavon`.
+- ADR-0049 gets a dated addition for `output`, and one for the approval of a shared name. ADR-0051
+  gets one for a third program, which its "Revisit when" names, and for its line that a reader is
+  told to install `weavon`. ADR-0058 records the warning and the approval of one file.
 
 ## Out of scope
 
 - **`needs`**, the backlog's second key, which names the programs that a command runs through `sh`.
-  It delivers none of the Plans bullet, since with `output` neither table runs `sh`. For a reader's
+  It delivers none of the Plans bullet, since with `output` neither preset runs `sh`. For a reader's
   own `sh` table, the shell's message already names a missing program (`lilypond: not found`). clv
   can't run those programs by the path that it found, as it runs `run`'s: the shell looks for them
   again. It would add a key, a check before each run, a card that names another program than
@@ -154,6 +175,9 @@ These hold whether the presets ship or the manual's tables stay (the 🔴 questi
 - **latexmk, or another TeX than Tectonic.** No other TeX is on this machine.
 - **A sandbox for a tool's command** (Landlock on Linux, Seatbelt on macOS). It could hold LilyPond
   and Tectonic to their files. It needs a design of its own, and maybe a dependency.
+- **A choice of scope on the card**, such as "this file" or "every file". clv has one key to
+  approve, and the config already says "every file".
+- **The approval of one file for the other presets.** Their programs read files at most.
 
 ## Approach
 
@@ -165,15 +189,26 @@ These hold whether the presets ship or the manual's tables stay (the 🔴 questi
   - `KEYS`, `converter()` and `Converter`: the key `output`, its checks, and what it keeps.
   - `ran()` fills `output` and gives the path to `Job::out`. `waited` polls the size of that file.
     `read_out` reads it, and its messages name `output` as the table writes it.
-  - With the presets: `presets_written()` writes LilyPond's table before
-    `read_by(&["pandoc"])`, so that `presets()` still splices Weavon's at `len - READ.len()`.
-    `presets()` makes Tectonic's table, as it makes Weavon's, and puts it before them. It also
-    gives the approval by program for a shared name.
-- `tests/it/convert.rs`: a reader's table with `output` (`convert_output_…`), `--print-config`,
-  and with the presets, `--help`, the template and the presets through a pipe.
-- `tests/it/view_pager.rs`: with the presets, a fake `lilypond` and a fake `tectonic`, each in a
-  directory of its own, as `fake_weavon` is. In `fake_dot`'s directory, a fake `tectonic` would
-  turn the card of the pandoc tests' `.tex` files into a card for `tectonic`.
+  - `presets_written()` writes LilyPond's table before `read_by(&["pandoc"])`, so that `presets()`
+    still splices Weavon's at `len - READ.len()`. `presets()` makes Tectonic's table, as it makes
+    Weavon's, and puts it before them. It also gives the approval by program for a shared name.
+  - `Converter` keeps the preset's warning, which `presets()` gives by program. `allowed`, `ready`
+    and `consent` take the file's place: the program's approval, or the place's own, kept beside
+    `ALLOWED`. `unapproved` and its line say the warning, and a card without a place asks for
+    nothing. `refused` leaves such a preset out, and `not_run` says it, as for a missing program.
+  - `chosen` asks `ready` with the file's place in `converted`, where the input is known. In
+    `claim`, the three LaTeX presets make the same claim, so the place doesn't matter there.
+- `src/source.rs`: `Input` says its place: its real path on disk, or its path in the file that holds
+  it, and none for a pipe. `Consent` says that it is for its file alone, so that the viewer keeps
+  nothing of it. Neither names a format.
+- `src/view/pager.rs`: `allow` keeps nothing for the autosave file from such a consent, and says
+  `approved for this file`. `asked_again` already opens again only the tiles whose consent is now
+  given.
+- `tests/it/convert.rs`: a reader's table with `output` (`convert_output_…`), and the presets
+  through a pipe, `--help` and the template.
+- `tests/it/view_pager.rs`: a fake `lilypond` and a fake `tectonic`, each in a directory of its
+  own, as `fake_weavon` is. In `fake_dot`'s directory, a fake `tectonic` would turn the card of the
+  pandoc tests' `.tex` files into a card for `tectonic`. The tests of `A` on these presets' cards.
 - `docs/usage.md`, `docs/architecture.md`, `CHANGELOG.md`, `README.md`, `docs/backlog.md`,
   `docs/adr/`.
 
@@ -186,9 +221,12 @@ These hold whether the presets ship or the manual's tables stay (the 🔴 questi
 - Weavon's presets and their tests (`fake_weavon`,
   `approve_tool_weavon_comes_before_pandoc_and_the_readiest_of_the_two_shows_a_file`), for a third
   LaTeX preset.
+- The pager's tests of `A` (`approve_tool_on_a_tile_shows_each_tile_that_asked`,
+  `approve_tool_without_an_autosave_file_holds_for_the_run`), for the approval of one file.
 
 **Decided:**
 
+- **The owner's answer** (2026-12-19): the presets ship, with a warning on their cards.
 - **`output`, not a wrapper script.** The backlog weighed both. A wrapper needs an install of its
   own beside clv, and `--help` and the card would name the wrapper.
 - **One name in clv's private directory, and no `openat`.** The command could put a link in place
@@ -200,89 +238,91 @@ These hold whether the presets ship or the manual's tables stay (the 🔴 questi
   LilyPond's or TeX's text, so clv says that the output is no format it shows. No rule is needed.
 - **`time = 120` for both**, as the manual's tables have it: a long score takes LilyPond time, and
   Tectonic downloads files on a first run.
-- **With the presets:**
-  - Tectonic's before Weavon's and pandoc's: TeX's own PDF is the document as its author set it,
-    and a reader installs Tectonic for that. A reader who wants HTML approves pandoc or Weavon
-    alone, and an approved program wins over one that is only installed.
-  - `tectonic` approves it. As `latex`, the card would say `approve-tools = ["latex"]` for one
-    program of three, and ADR-0049 says that `latex` approves nothing.
+- **Tectonic's preset before Weavon's and pandoc's.** TeX's own PDF is the document as its author
+  set it, and a reader installs Tectonic for that. A reader who wants HTML approves pandoc or
+  Weavon alone, and an approved program wins over one that is only installed.
+- **`tectonic` approves it.** As `latex`, the card would say `approve-tools = ["latex"]` for one
+  program of three, and ADR-0049 says that `latex` approves nothing.
+- **Tectonic on the network**, as the manual's table runs it now (the lead's decision, 2026-12-19,
+  which the owner can still change). It fetches only from its own bundle's address, by the names
+  of TeX's files: a document names no address. With `--only-cached`, a document whose files are not
+  in the cache fails, and the reader runs `tectonic` once by hand.
+- **`A` approves one file, for the run, and saves nothing**, for a preset with a warning. The owner
+  asked whether such formats should be approved once, for one document. The approval of one file
+  is the smallest scope that keeps one `A` from running other files. The other scopes:
+  - **This run only, for every file.** `A` on one tile would show every tile that asked, and run
+    each of them: the case that harms.
+  - **One file, kept in the autosave file.** A list of paths, kept for ever, for files that can
+    change.
+  - **A choice on the card.** It needs a second key or a question, which clv has none of. The
+    config already says "every file".
+- **A document's picture of such a format runs only with `approve-tools`.** A picture can't show a
+  card, and `A` on the status line would approve a file that the reader never saw.
 
 ## Open questions
 
 🔴 blocks it · 🟡 to keep in mind.
 
-- 🔴 **Presets for two programs that a document can turn against the reader?** A score can run any
-  program through LilyPond's Scheme. A LaTeX document can make Tectonic write any file that the
-  reader can write, with `--untrusted` (Evidence). No option of either stops it. A preset's approval
-  is one `A`, which the autosave file keeps. It holds for each later file of the format: a list's
-  tiles, a document's pictures, an archive's files. The program of each preset that clv ships now
-  reads files at most: none writes a file or runs a program. The choices:
-  1. **(Recommended) No presets.** `output` ships, and the manual's two tables run the programs
-     through it, with the warnings above. A reader who writes a table chooses the program, as
-     ADR-0049 has it. Tasks 2 and 3 become one task, the manual's tables, tried with the real
-     programs. The Plans bullet comes out, and the backlog keeps the presets with this reason.
-  2. **The presets, as README's Plans have them.** The card asks as for every preset, and the
-     manual warns.
-  3. **The presets, and a sentence on their cards** that says what a document can do through the
-     program. Spec-0024 left such a sentence out, for another purpose.
-
-  With choice 2 or 3, one more: may Tectonic's preset reach the network? Without `--only-cached`,
-  Tectonic fetches the files that a document needs, from its own bundle's address. With it, a
-  document whose files are not in the cache fails, and the reader runs `tectonic` once by hand.
-  D2's preset stays off the network (ADR-0049). Recommended: without `--only-cached`, as the
-  manual's table runs it now. A document names no address (Evidence).
 - 🟡 **Tectonic's first run under clv.** Spec-0024's checks in kitty saw a first run with an empty
   cache pass the table's 120 s, while `tectonic` by hand took 9 s. Spec-0024 found no cause. clv
   keeps a failure until the file changes, so `r` gives the same failure, and the reader opens the
   file again in a new run. Try it with `TECTONIC_CACHE_DIR` set to an empty directory, which needs
-  the network. Find why if it recurs, before the presets put Tectonic first.
+  the network. Find why if it recurs.
+- 🟡 **Spec-0018 is on its branch, not yet in `main`.** It changes `config::written` and
+  `convert_print_config_writes_the_converters`. This spec's `--print-config` test is a test of its
+  own, so that a rebase onto Spec-0018 touches less.
 
 ## Tasks
 
-The Tasks are for choice 2 or 3. With choice 1, tasks 2 and 3 become one task: the manual's two
-tables through `output`, each tried with its program, and the backlog and the Plans.
-
 - [ ] **`output`, `{outdir}` and `{stem}`** — the key and the placeholders, read and checked in the
-  config; the run reads `output` as it reads `{out}`; the manual's keys and placeholders,
-  `docs/architecture.md`, `CHANGELOG.md`, and an ADR. Unit tests:
-  `a_placeholder_stands_anywhere_in_an_argument_and_two_braces_are_one` takes the new
+  config; the run reads `output` as it reads `{out}`; `--print-config`; the manual's keys and
+  placeholders, `docs/architecture.md`, `CHANGELOG.md`, and ADR-0049's addition for `output`. Unit
+  tests: `a_placeholder_stands_anywhere_in_an_argument_and_two_braces_are_one` takes the new
   placeholders; a new test of `{stem}`;
   `a_converters_table_is_read_and_its_mistakes_said_with_their_lines` takes the mistakes of
-  `output`, and `KEYS` in its message; `out_is_read_only_as_a_regular_file` takes `output`.
-  `convert_print_config_writes_the_converters` takes `output`: `table_written` writes any key, so
-  only its test changes. *Files:* `src/source/convert.rs`, `tests/it/convert.rs`,
-  `docs/usage.md`, `docs/architecture.md`, `CHANGELOG.md`, `docs/adr/`. *Verify:*
-  `cargo test -j 2 --bin clv convert`, `cargo test -j 2 --test it convert_output`,
-  `cargo test -j 2 --test it convert_print_config`.
-- [ ] **The LilyPond preset** — the preset, its approval, its fake and its tests; `--help` and the
-  template; the manual, its example table out; README's line. The tests that change:
+  `output`, and `KEYS` in its message; `out_is_read_only_as_a_regular_file` takes `output`. Tests
+  of `tests/it/convert.rs`: `convert_output_…`, with `--print-config` among them. *Files:*
+  `src/source/convert.rs`, `tests/it/convert.rs`, `docs/usage.md`, `docs/architecture.md`,
+  `CHANGELOG.md`, `docs/adr/`. *Verify:* `cargo test -j 2 --bin clv convert`,
+  `cargo test -j 2 --test it convert_output`.
+- [ ] **The LilyPond preset, its warning and the approval of one file** — the preset, its approval
+  and its fake; a preset's warning on its card and in its line; `A` for one file, kept nowhere;
+  a picture and a pipe; `Consent`'s field and the pager's `allow`; `--help` and the template; the
+  manual, its LilyPond example out; README's line; ADR-0058. The tests that change:
   `the_presets_read_and_a_commands_env_is_its_own`,
   `approve_tool_help_and_the_template_say_the_presets` and
-  `convert_help_tables_the_external_tools_in_80_columns`. *Files:* `src/source/convert.rs`,
-  `tests/it/convert.rs`, `tests/it/view_pager.rs`, `docs/usage.md`, `CHANGELOG.md`, `README.md`.
-  *Verify:* `cargo test -j 2 --test it approve_tool`, `cargo test -j 2 --test it convert_help`,
-  `cargo test -j 2 --bin clv convert`, and Homebrew's `lilypond` through `clv --protocol kitty` on
-  a score of several pages, a score of two books, and a `.ly` in a zip.
-- [ ] **The LaTeX to PDF preset** — the preset, first of the three LaTeX presets; the approval by
-  program for a shared name; its fake and its tests; the manual, its example table out; ADR-0049
-  and ADR-0051; README's line and Plans, and the backlog. The tests that change: those of task 2,
-  and `the_presets_of_one_program_are_allowed_by_its_name`. A new test checks the three presets'
-  order and readiness, as the Weavon test does for two. *Files:* `src/source/convert.rs`,
+  `convert_help_tables_the_external_tools_in_80_columns`. New tests: a unit test of the approval of
+  one file; a `.ly` through a pipe, refused with the warning, then shown with
+  `--approve-tools lilypond` (`approve_tool_…`); and in the pager, `A` on a `.ly`'s card, on one
+  tile of two, with no autosave file written, a second run that asks again, and a `.ly` picture in
+  a Markdown document. *Files:* `src/source/convert.rs`, `src/source.rs`, `src/view/pager.rs`,
   `tests/it/convert.rs`, `tests/it/view_pager.rs`, `docs/usage.md`, `docs/architecture.md`,
-  `docs/adr/`, `CHANGELOG.md`, `README.md`, `docs/backlog.md`. *Verify:* the commands of task 2,
-  and Homebrew's `tectonic` through `clv --protocol kitty` on `sample2e.tex`, a `.tex` in a zip, a
-  link to a `.tex`, and a `.tex` that `\input`s a file beside it.
+  `docs/adr/`, `CHANGELOG.md`, `README.md`. *Verify:* `cargo test -j 2 --test it approve_tool`,
+  `cargo test -j 2 --test it convert_help`, `cargo test -j 2 --bin clv convert`, and Homebrew's
+  `lilypond` through `clv --protocol kitty` on a score of several pages, a score of two books, and
+  a `.ly` in a zip.
+- [ ] **The LaTeX to PDF preset** — the preset, first of the three LaTeX presets, with its warning;
+  the approval by program for a shared name; its fake and its tests; the manual, its LaTeX example
+  out; ADR-0049's and ADR-0051's additions; README's Plans, and the backlog. The tests that change:
+  those of task 2, and `the_presets_of_one_program_are_allowed_by_its_name`. New tests: the three
+  presets' order and readiness with fake programs, as the Weavon test does for two, and `A` on a
+  `.tex`'s card. *Files:* `src/source/convert.rs`, `tests/it/convert.rs`,
+  `tests/it/view_pager.rs`, `docs/usage.md`, `docs/architecture.md`, `docs/adr/`, `CHANGELOG.md`,
+  `README.md`, `docs/backlog.md`. *Verify:* the commands of task 2, and Homebrew's `tectonic`
+  through `clv --protocol kitty` on `sample2e.tex`, a `.tex` in a zip, a link to a `.tex`, and a
+  `.tex` that `\input`s a file beside it.
 
 ## Done
 
 - [ ] The quality gates in [`CONTRIBUTING.md`](../../CONTRIBUTING.md#quality-gates) pass.
 - [ ] Tests added, each seen failing without the change: name them.
-- [ ] Manual: in kitty, with Homebrew's LilyPond and a fresh `XDG_CONFIG_HOME`, open a `.ly` of
-  several pages. The card says `"lilypond" is not approved yet`, and `A` shows the pages. `f` says
-  `no links on screen`. With choice 1, the manual's table shows the pages at once.
+- [ ] Manual: in kitty, with Homebrew's LilyPond and a fresh `XDG_CONFIG_HOME`, open a directory of
+  two scores. Each tile asks. Go into one: the card warns, and `A` shows its pages and says
+  `LilyPond approved for this file`. `f` says `no links on screen`. Back in the list, the other
+  tile still asks. The autosave file names no `lilypond`.
 - [ ] Manual: in kitty, with `tectonic` and `pandoc` on `PATH` and neither approved, open a `.tex`.
-  The card asks for `tectonic`, and `A` shows TeX's PDF. With `approve-tools = ["pandoc"]` alone,
-  the HTML shows without a card. With choice 1, the manual's table shows TeX's PDF at once.
+  The card warns and asks for `tectonic`, and `A` shows TeX's PDF. With
+  `approve-tools = ["pandoc"]` alone, the HTML shows without a card.
 - [ ] Manual: with `lilypond` off `PATH`, `clv --help` names `lilypond` in its row, and a `.ly`
   shows the card `"lilypond" is not installed`.
 - [ ] Manual: with `TECTONIC_CACHE_DIR` set to an empty directory, and the network, `sample2e.tex`
@@ -326,3 +366,8 @@ a directory of the session's own. The `.tex` files were copies of the samples' `
   directories of their own, and the tests that change are named. LilyPond and Tectonic are tasks
   of their own. The fix for a slow first run said `r`, which gives the kept failure: the reader
   opens the file again.
+- 2026-12-19 — Ready (spec-update). The owner chose the presets, with a warning on their cards, and
+  asked whether such a format should be approved once, for one document. The answer is a new
+  requirement: `A` approves one file, for the run, and saves nothing. The lead took Tectonic on the
+  network. The tasks without presets came out. The approval of one file joined the LilyPond task,
+  and ADR-0058 records it.
