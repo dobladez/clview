@@ -1,6 +1,6 @@
 # ADR-0016: How Markdown and HTML look
 
-- **Status:** Accepted
+- **Status:** Accepted; a list's bullets in the text's face too, updated 2026-12-19
 - **Date:** 2026-11-02
 
 ## Context
@@ -107,3 +107,35 @@ and 17, wordcraft's README 14 and 14, `AWSSymbols.md` 114 and 111.
 **2026-11-02.** wordcraft now reads the simple rules of `style` elements, so the second "Revisit when" has
 come: see [ADR-0017](0017-htmls-style-rules-apply-as-far-as-wordcraft-reads-them.md). "HTML's stylesheets aren't read" above, and the alternative that rests
 on it, are as things stood at `5b5810f`.
+
+**2026-12-19.** A bulleted list's bullets are in Source Sans 3 too. `styled` gives every bullet level
+of the document's lists the text's face. wordcraft's importer gave them Arial, which is a face of the
+system's, so the decision above did not hold for them: a bullet was Arial's, or another face's on a
+machine with no Arial. Source Sans 3 has the three bullets that the importer uses (`•`, `○`, `▪`).
+
+The first text in a face of the system's also costs a search of the system's fonts, once a process.
+Apple M3 Max, macOS 26.7.3, wordcraft at `bbe3547`, release builds of the commit before this
+update and of this one. Wall time in milliseconds to show a document, the median and the mean of
+30 runs, and the peak memory:
+
+| Document | Before | After | Memory before | Memory after |
+|---|---|---|---|---|
+| `bullets.md`: a heading and a list of two bullets | 30 (mean 33.7) | 20 (mean 21.7) | 39 MiB | 33 MiB |
+| `numbers.md`: the same, numbered | 20 (mean 20.0) | 20 (mean 20.0) | 34 MiB | 34 MiB |
+| `arial.html`: a paragraph with `font-family: Arial` | 30 (mean 33.7) | 30 (mean 30.0) | 38 MiB | 39 MiB |
+| `mid.md`: 60 sections, each with a list | 70 (mean 72.7) | 60 (mean 60.3) | 63 MiB | 58 MiB |
+| `book.epub`: 80 chapters, bullets on its Contents page | 180 (mean 181.7) | 170 (mean 170.3) | 107 MiB | 102 MiB |
+
+So the bullets cost 12 ms and 5 MiB a document, whatever its length. A document whose own text
+asks for a face of the system's still pays that, as `arial.html` does. To get the numbers again,
+with [ADR-0055's `bench.sh` and samples](0055-measure/):
+
+```sh
+printf '# Hi\n\n- a\n- b\n' > bullets.md
+printf '# Hi\n\n1. a\n2. b\n' > numbers.md
+printf '<h1>Hi</h1><p style="font-family: Arial">One line.</p>\n' > arial.html
+WINDOW="180 50" docs/adr/0055-measure/bench.sh 30 <clv> bullets.md --pages 1
+```
+
+`/usr/bin/time` counts in steps of 10 ms, so the mean of many runs tells the two builds apart.
+`a_bullet_is_in_the_texts_face` holds the bullets to the face.

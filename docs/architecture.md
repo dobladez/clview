@@ -773,7 +773,9 @@ through its command) and that a key means one setting
   they are laid out ([ADR-0012](adr/0012-bound-what-markdown-and-html-cost-by-their-marks-and-text.md)).
   How they look is set after they are imported, by `styled`, in the document's styles where those can
   say it, and on its paragraphs and runs where they can't
-  ([ADR-0016](adr/0016-how-markdown-and-html-look.md)).
+  ([ADR-0016](adr/0016-how-markdown-and-html-look.md)). `styled` gives a bulleted list's levels the
+  text's face too. The importer gives them Arial, a face of the system's, and the first text in
+  such a face costs a search of the system's fonts: 12 ms a document.
   The pictures they refer to are laid out as stand-ins, PNGs saying only the size to show one at, from
   `Source::size`, so neither reading nor laying out reads a picture's pixels. wordcraft's reader holds
   a picture to a 468-point column whatever the page, and to its stand-in's whole pixels, so `fitted`

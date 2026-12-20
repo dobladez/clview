@@ -2184,6 +2184,14 @@ const HEADINGS: [(f32, f32, f32, bool); 6] = [
 fn styled(document: &mut wordcraft_doc::Document) {
     let colour = |rgb| Some(TextColor::Rgb(rgb));
     let line = |width, color, space| Border { style: BorderStyle::Single, width, color: Some(color), space };
+    // A bullet in the text's face, which has the three of them. The importer asks for Arial, a face
+    // of the system's: looking for it among the system's fonts took 12 ms of every document with a
+    // bulleted list, and the bullet was another where there is no Arial (ADR-0016's update).
+    for level in document.numbering.abstracts.iter_mut().flat_map(|list| list.levels.iter_mut()) {
+        if level.format == wordcraft_doc::section::NumFormat::Bullet {
+            level.chr.font = Some(TEXT_FACE.into());
+        }
+    }
     let styles = &mut document.styles;
     styles.default_chr.font = Some(TEXT_FACE.into());
     styles.default_chr.size = Some(TEXT_SIZE);
@@ -3295,6 +3303,30 @@ mod tests {
         let (items, lists) = (two.top - one.bottom, three.top - two.bottom);
         assert!(lists >= items + 2 * 5, "{items} between items, {lists} between lists");
         assert!(after.top - four.bottom >= items + 2 * 5, "after a list: {lines:?}");
+    }
+
+    /// A bullet is in the text's face, at every depth of a list: a face that comes with wordcraft,
+    /// not one looked for among the system's fonts.
+    #[test]
+    fn a_bullet_is_in_the_texts_face() {
+        let at = At { width: Width::Window, font: 100, margin: MARGIN_DEFAULT, fences: true, made: false };
+        let laid = laid_out(b"- one\n  - two\n    - three\n\n1. four\n", Kind::Markdown, None, "a", Where::Nowhere, at, &ROOMLESS).unwrap();
+        let document = laid.document.read().unwrap();
+        let bullets: Vec<(&str, Option<&str>)> = document
+            .numbering
+            .abstracts
+            .iter()
+            .flat_map(|list| &list.levels)
+            .filter(|level| level.format == wordcraft_doc::section::NumFormat::Bullet)
+            .map(|level| (level.text.as_str(), level.chr.font.as_deref()))
+            .collect();
+        assert!(bullets.len() >= 3, "{bullets:?}");
+        for (bullet, font) in &bullets {
+            assert_eq!(*font, Some(TEXT_FACE), "{bullet:?}");
+        }
+        for bullet in ["•", "○", "▪"] {
+            assert!(bullets.iter().any(|(text, _)| *text == bullet), "{bullet} of {bullets:?}");
+        }
     }
 
     /// Only a bullet goes, since a numbered task keeps its number; and what is in a table is styled too.
