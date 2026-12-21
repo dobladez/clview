@@ -344,16 +344,20 @@ mod tests {
     }
 
     /// A directory of its own for `test`, holding executable scripts `programs`, each its name and
-    /// its body.
+    /// its body. A shell writes them, never this process: a process that another test starts holds
+    /// for a moment what is open here, and Linux runs no program held open to write.
     fn bin(test: &str, programs: &[(&str, &str)]) -> PathBuf {
-        use std::os::unix::fs::PermissionsExt as _;
         let dir = std::env::temp_dir().join(format!("clview-launch-{test}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         for (name, body) in programs {
             let program = dir.join(name);
-            std::fs::write(&program, format!("#!/bin/sh\n{body}\n")).unwrap();
-            std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+            let written = Command::new("/bin/sh")
+                .args(["-c", "printf '#!/bin/sh\\n%s\\n' \"$2\" > \"$1\" && chmod 755 \"$1\"", "sh"])
+                .arg(&program)
+                .arg(body)
+                .status();
+            assert!(written.unwrap().success(), "{name} not written");
         }
         dir
     }

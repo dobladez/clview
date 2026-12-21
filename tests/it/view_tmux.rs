@@ -684,17 +684,18 @@ fn inside_tmux_help_shows_the_icon_beside_its_first_lines_and_keeps_one_image() 
     let Some(Shell { server, pane, output, pdf }) = shell_on("help", true) else { return };
     let plain = String::from_utf8(crate::bin::clv().arg("--help").output().unwrap().stdout).unwrap();
     let plain: Vec<&str> = plain.lines().collect();
-    // What the terminal got from this run, once its image is in: the ids it was sent as.
+    // What the terminal got from this run, once its image is in and placed: the placement comes after
+    // the image, perhaps in a later read.
     let help = |done: &str| {
         let from = output.lock().unwrap().len();
         in_pane(&server, &pane, &format!("'{BIN}' --help"), &pdf.with_file_name(done));
         let deadline = Instant::now() + Duration::from_secs(60);
         loop {
             let got = output.lock().unwrap()[from..].to_vec();
-            if !ids_of(&got, "t").is_empty() {
+            if !ids_of(&got, "t").is_empty() && !ids_of(&got, "p").is_empty() {
                 return got;
             }
-            assert!(Instant::now() < deadline, "the icon never reached the terminal");
+            assert!(Instant::now() < deadline, "the icon never reached the terminal, or was never placed");
             std::thread::sleep(Duration::from_millis(50));
         }
     };

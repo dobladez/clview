@@ -177,13 +177,11 @@ fn convert_a_failure_is_said_with_its_stderr() {
 /// directory the command runs in, is never run.
 #[test]
 fn convert_a_program_beside_the_input_is_never_run() {
-    use std::os::unix::fs::PermissionsExt as _;
     let script = |dir: &Path, fill: &str| {
         std::fs::create_dir_all(dir).unwrap();
         let drawing = written("convert-beside", &format!("{fill}.out"), drawing(fill));
         let program = dir.join("clv-sketch-program");
-        std::fs::write(&program, format!("#!/bin/sh\ncat '{}'\n", drawing.display())).unwrap();
-        std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+        crate::bin::program(&program, &format!("#!/bin/sh\ncat '{}'\n", drawing.display()));
     };
     let (input, found) = (tmp("convert-beside", "input"), tmp("convert-beside", "bin"));
     script(&input, "blue");
@@ -352,12 +350,10 @@ fn convert_help_reads_the_config_given() {
 #[cfg(unix)]
 #[test]
 fn convert_help_tables_the_external_tools_in_80_columns() {
-    use std::os::unix::fs::PermissionsExt as _;
     let bin = tmp("convert-help-table", "bin");
     std::fs::create_dir_all(&bin).unwrap();
     for program in ["dot", "plantuml"] {
-        std::fs::write(bin.join(program), "#!/bin/sh\nexec cat\n").unwrap();
-        std::fs::set_permissions(bin.join(program), std::fs::Permissions::from_mode(0o755)).unwrap();
+        crate::bin::program(&bin.join(program), "#!/bin/sh\nexec cat\n");
     }
     let extensions: Vec<String> = (1..=9).map(|n| format!("\"{n}\"")).chain((1..=9).map(|n| format!("\"{n}.gz\""))).collect();
     let config = format!("approve-tools = [\"graphviz\"]\n[tool.man]\nextensions = [{}]\nrun = [\"/bin/cat\"]\n", extensions.join(", "));
@@ -1397,7 +1393,6 @@ fn convert_fence_a_d2_block_is_drawn_once_d2_is_approved() {
 /// Whether it is the real one.
 #[cfg(feature = "word")]
 fn graphviz(test: &str) -> (String, bool) {
-    use std::os::unix::fs::PermissionsExt as _;
     let path = std::env::var("PATH").unwrap_or_default();
     let real = path.split(':').chain(["/opt/homebrew/bin", "/usr/local/bin", "/usr/bin"]).map(Path::new).find(|dir| dir.join("dot").is_file());
     if let Some(dir) = real {
@@ -1406,8 +1401,7 @@ fn graphviz(test: &str) -> (String, bool) {
     let dir = tmp(test, "fake-graphviz");
     std::fs::create_dir_all(&dir).unwrap();
     let dot = dir.join("dot");
-    std::fs::write(&dot, format!("#!/bin/sh\ncat > /dev/null\nprintf '%s' '{}'\n", drawing("red"))).unwrap();
-    std::fs::set_permissions(&dot, std::fs::Permissions::from_mode(0o755)).unwrap();
+    crate::bin::program(&dot, &format!("#!/bin/sh\ncat > /dev/null\nprintf '%s' '{}'\n", drawing("red")));
     (format!("{}:/bin:/usr/bin", dir.display()), false)
 }
 

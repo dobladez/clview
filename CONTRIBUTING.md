@@ -290,6 +290,10 @@ CodeQL's default setup scans the Rust and the workflows.
   tests, and a setting that one test saves reaches the next. A test of the config sets the variable
   again, to a directory that `config_home()` makes. Name the binary (`CARGO_BIN_EXE_clv`) nowhere
   else.
+- **A shell writes the programs that a test runs.** Write a fake `dot` or `lilypond` with
+  `program()` in `tests/it/bin.rs`, never with `std::fs::write`. The tests run on threads. A
+  process that another test starts holds, for a moment, each file that the test binary has open.
+  Linux refuses to run a program that a process holds open to write ("Text file busy").
 - **`tests/it/view.rs`**: printing, through a pipe with `--protocol kitty`, and text cells, which a
   pipe takes as they are. A list's files opened as they are reached, too: at their true size, and a
   broken one costing only its tile. The config (`config_…`): an option that it sets, the command

@@ -4832,15 +4832,13 @@ fn a_search_outlives_a_relayout_and_starts_over_on_another_text() {
 /// `xdg-open` then exit with `exit`, and `setsid` runs what it was given. Put first on the `PATH`
 /// `clv` runs with, before `/bin`, so that no test reaches a real desktop app.
 fn openers(test: &str, exit: i32) -> PathBuf {
-    use std::os::unix::fs::PermissionsExt as _;
     let dir = std::env::temp_dir().join(format!("clview-openers-{test}-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     let log = dir.join("launched");
     let quoted = log.display().to_string().replace('\'', r"'\''");
     for (name, then) in [("open", format!("exit {exit}")), ("xdg-open", format!("exit {exit}")), ("setsid", "exec \"$@\"".to_owned())] {
         let program = dir.join(name);
-        std::fs::write(&program, format!("#!/bin/sh\nprintf '%s\\n' '{name}' \"$@\" '' >> '{quoted}'\n{then}\n")).unwrap();
-        std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+        crate::bin::program(&program, &format!("#!/bin/sh\nprintf '%s\\n' '{name}' \"$@\" '' >> '{quoted}'\n{then}\n"));
     }
     dir
 }
@@ -6852,19 +6850,16 @@ fn convert_fence_a_document_laid_out_again_runs_no_command() {
 /// it as it would run Graphviz's.
 #[cfg(feature = "convert")]
 pub(crate) fn fake_dot(test: &str) -> &'static str {
-    use std::os::unix::fs::PermissionsExt as _;
     let dir = std::env::temp_dir().join(format!("clview-fake-dot-{test}-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     // PlantUML's too, which passes its diagram on the same way.
     for name in ["dot", "plantuml"] {
         let program = dir.join(name);
-        std::fs::write(&program, fake_dot_script()).unwrap();
-        std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+        crate::bin::program(&program, &fake_dot_script());
     }
     for (name, script) in [("d2", fake_d2_script()), ("pandoc", FAKE_PANDOC.to_owned())] {
         let program = dir.join(name);
-        std::fs::write(&program, script).unwrap();
-        std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+        crate::bin::program(&program, &script);
     }
     Box::leak(format!("{}:/bin:/usr/bin", dir.display()).into_boxed_str())
 }
@@ -6895,12 +6890,10 @@ printf '<!DOCTYPE html><html><body><p>%s</p><p><img src="%s.svg" alt=""></p></bo
 /// programs alone.
 #[cfg(feature = "convert")]
 pub(crate) fn fake_weavon(test: &str, with_pandoc: bool) -> &'static str {
-    use std::os::unix::fs::PermissionsExt as _;
     let dir = std::env::temp_dir().join(format!("clview-fake-weavon-{test}-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     let program = dir.join("weavon");
-    std::fs::write(&program, FAKE_WEAVON).unwrap();
-    std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+    crate::bin::program(&program, FAKE_WEAVON);
     let rest = if with_pandoc { fake_dot(test) } else { "/bin:/usr/bin" };
     Box::leak(format!("{}:{rest}", dir.display()).into_boxed_str())
 }
@@ -6932,7 +6925,6 @@ printf '<!DOCTYPE html><html><body><p>%s</p><p><img src="weavon.svg" alt=""></p>
 /// `.pdf` to the path that it gets: a drawing, which clv shows by its first bytes.
 #[cfg(feature = "convert")]
 pub(crate) fn fake_lilypond(test: &str) -> &'static str {
-    use std::os::unix::fs::PermissionsExt as _;
     let dir = std::env::temp_dir().join(format!("clview-fake-lilypond-{test}-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     let sed = ["/usr/bin/sed", "/bin/sed"].into_iter().find(|sed| Path::new(sed).is_file()).unwrap();
@@ -6942,8 +6934,7 @@ pub(crate) fn fake_lilypond(test: &str) -> &'static str {
         "#!/bin/sh\n{preset} || {{ echo \"fake lilypond: not the preset's command: $*\" >&2; exit 2; }}\n{named}\nexec {sed} '/^\\\\version/d' \"$5\" > \"$4.pdf\"\n"
     );
     let program = dir.join("lilypond");
-    std::fs::write(&program, script).unwrap();
-    std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+    crate::bin::program(&program, &script);
     Box::leak(format!("{}:/bin:/usr/bin", dir.display()).into_boxed_str())
 }
 
@@ -6954,7 +6945,6 @@ pub(crate) fn fake_lilypond(test: &str) -> &'static str {
 /// its last extension, then `.pdf`. So a page drawn green says that Tectonic's preset ran.
 #[cfg(feature = "convert")]
 pub(crate) fn fake_tectonic(test: &str, rest: &str) -> &'static str {
-    use std::os::unix::fs::PermissionsExt as _;
     let dir = std::env::temp_dir().join(format!("clview-fake-tectonic-{test}-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     let green = dir.join("green.svg");
@@ -6967,8 +6957,7 @@ pub(crate) fn fake_tectonic(test: &str, rest: &str) -> &'static str {
         green.display()
     );
     let program = dir.join("tectonic");
-    std::fs::write(&program, script).unwrap();
-    std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+    crate::bin::program(&program, &script);
     Box::leak(format!("{}:{rest}", dir.display()).into_boxed_str())
 }
 
@@ -7019,10 +7008,8 @@ fn nothing_installed(test: &str) -> (PathBuf, &'static str) {
 /// Installs the fake `dot` in `bin` ([`fake_dot_script`]).
 #[cfg(feature = "convert")]
 fn install_dot(bin: &Path) {
-    use std::os::unix::fs::PermissionsExt as _;
     let dot = bin.join("dot");
-    std::fs::write(&dot, fake_dot_script()).unwrap();
-    std::fs::set_permissions(&dot, std::fs::Permissions::from_mode(0o755)).unwrap();
+    crate::bin::program(&dot, &fake_dot_script());
 }
 
 /// `A` approves a document's refused block only as the status line names it when `A` comes. In a
@@ -7450,6 +7437,16 @@ fn approve_tool_on_a_tile_shows_each_tile_that_asked() {
     assert!(view.finish().success());
 }
 
+/// Whether an external tool's card is on screen whole, its status line saying `says`: the file's own
+/// card, every page of it placed. A file gone into from a list shows its tile first, enlarged, a
+/// card too, with the same offer in the status line. `A` approves a file alone only on the card
+/// itself, so a test that presses it waits for this.
+#[cfg(feature = "convert")]
+fn card_placed(text: &str, says: &str) -> bool {
+    let bar = last_bar(text);
+    bar.contains(says) && !bar.contains("opening…") && !bar.contains(" … ") && corners(text).last() == Some(&NOTICE)
+}
+
 /// LilyPond's preset carries a warning, and `A` approves it for one file alone, on its card. In a
 /// list of two scores, both tiles ask; `A` on a tile, which shows less than the card, approves
 /// nothing and says to read the card. Gone into, the first's status line offers it for this file,
@@ -7478,9 +7475,7 @@ fn approve_tool_a_lilypond_file_is_approved_for_this_file_alone() {
     assert_eq!(corners(&view.text()).len(), 2, "nothing drawn");
     let before = view.text().len();
     view.press("\r");
-    view.wait_until("its card", |t| {
-        t.get(before..).is_some_and(|t| t.contains("page 1/1") && t.contains("\"lilypond\" for this file") && corners(t).last() == Some(&NOTICE))
-    });
+    view.wait_until("its card", |t| t.get(before..).is_some_and(|t| t.contains("page 1/1") && card_placed(t, "\"lilypond\" for this file")));
     let before = view.text().len();
     view.press("A");
     view.wait_until("approved", |t| t.get(before..).is_some_and(|t| t.contains("LilyPond approved for this file")));
@@ -7489,9 +7484,7 @@ fn approve_tool_a_lilypond_file_is_approved_for_this_file_alone() {
     view.wait_until("the list again", |t| last_bar(t).contains("1/2 · 2 per row"));
     let before = view.text().len();
     view.press("l\r");
-    view.wait_until("its card", |t| {
-        t.get(before..).is_some_and(|t| t.contains("page 1/1") && t.contains("\"lilypond\" for this file") && corners(t).last() == Some(&NOTICE))
-    });
+    view.wait_until("its card", |t| t.get(before..).is_some_and(|t| t.contains("page 1/1") && card_placed(t, "\"lilypond\" for this file")));
     view.press("q");
     assert!(view.finish().success());
     assert!(autosaved(&auto).is_none_or(|lines| !lines.iter().any(|line| line.contains("lilypond"))), "{:?}", autosaved(&auto));
@@ -7517,7 +7510,7 @@ fn approve_tool_a_tex_file_asks_for_tectonic_for_this_file_alone() {
     std::fs::write(&tex, "\\documentclass{article}\n\\begin{document}\nWords.\n\\end{document}\n").unwrap();
     let command = format!("exec '{BIN}' '{}' --config '{config}'", tex.display());
     let mut view = Session::start_command(terminal, &command, 100, 40);
-    view.wait_until("its card", |t| t.contains("page 1/1") && t.contains("\"tectonic\" for this file") && corners(t).last() == Some(&NOTICE));
+    view.wait_until("its card", |t| t.contains("page 1/1") && card_placed(t, "\"tectonic\" for this file"));
     assert_eq!(corners(&view.text()), [NOTICE], "the card");
     let before = view.text().len();
     view.press("A");
@@ -7547,11 +7540,11 @@ fn approve_tool_a_typed_ahead_of_the_next_card_approves_nothing() {
     view.wait_until("the list", |t| drawn(t, "1/2 · 2 per row") && transmitted(t) >= 2);
     let before = view.text().len();
     view.press("\r");
-    view.wait_until("its card", |t| t.get(before..).is_some_and(|t| t.contains("\"lilypond\" for this file") && corners(t).last() == Some(&NOTICE)));
+    view.wait_until("its card", |t| t.get(before..).is_some_and(|t| card_placed(t, "\"lilypond\" for this file")));
     let before = view.text().len();
     view.press("LA");
     view.wait_until("said", |t| t.get(before..).is_some_and(|t| t.contains("read its card before you approve \"lilypond\"")));
-    view.wait_until("the next card", |t| t.get(before..).is_some_and(|t| t.contains(" b.ly ") && corners(t).last() == Some(&NOTICE)));
+    view.wait_until("the next card", |t| t.get(before..).is_some_and(|t| card_placed(t, " b.ly read its card before you approve")));
     std::thread::sleep(Duration::from_millis(500));
     assert!(view.text().get(before..).is_some_and(|t| !corners(t).contains(&[0, 0, 255])), "the next score drawn unseen");
     let before = view.text().len();
@@ -7611,7 +7604,7 @@ fn approve_tool_a_on_a_files_tile_gone_into_approves_nothing() {
     view.wait_until("said", |t| t.get(before..).is_some_and(|t| t.contains("read its card before you approve \"lilypond\"")));
     assert!(!view.text().get(before..).unwrap_or_default().contains("approved for this file"), "approved on its tile");
     let before = view.text().len();
-    view.wait_until("its card", |t| t.get(before..).is_some_and(|t| corners(t).last() == Some(&NOTICE)) && !last_bar(t).contains("opening…"));
+    view.wait_until("its card", |t| t.get(before..).is_some_and(|t| card_placed(t, "read its card before you approve")));
     let before = view.text().len();
     view.press("A");
     view.wait_until("approved", |t| t.get(before..).is_some_and(|t| t.contains("LilyPond approved for this file")));
@@ -7637,7 +7630,7 @@ fn approve_tool_a_link_named_as_a_score_is_shown_once_approved() {
     std::os::unix::fs::symlink(&take, &link).unwrap();
     let command = format!("exec '{BIN}' '{}' --pager", link.display());
     let mut view = Session::start_command(terminal, &command, 100, 40);
-    view.wait_until("its card", |t| t.contains("\"lilypond\" for this file") && corners(t).last() == Some(&NOTICE));
+    view.wait_until("its card", |t| card_placed(t, "\"lilypond\" for this file"));
     let before = view.text().len();
     view.press("A");
     view.wait_until("approved", |t| t.get(before..).is_some_and(|t| t.contains("LilyPond approved for this file")));
@@ -7738,7 +7731,7 @@ fn approve_tool_a_link_given_a_new_target_asks_again() {
     repoint(&link, "a.ly");
     let command = format!("exec '{BIN}' '{}' --pager", link.display());
     let mut view = Session::start_command(terminal, &command, 100, 40);
-    view.wait_until("its card", |t| t.contains("\"lilypond\" for this file") && corners(t).last() == Some(&NOTICE));
+    view.wait_until("its card", |t| card_placed(t, "\"lilypond\" for this file"));
     let before = view.text().len();
     view.press("A");
     view.wait_until("a.ly", |t| t.get(before..).is_some_and(|t| corners(t).last() == Some(&[255, 0, 0])));
@@ -7747,7 +7740,7 @@ fn approve_tool_a_link_given_a_new_target_asks_again() {
     view.wait_until("the change said", |t| t.get(before..).is_some_and(|t| t.contains("changed on disk, r reloads")));
     let before = view.text().len();
     view.press("r");
-    view.wait_until("b.ly's card", |t| t.get(before..).is_some_and(|t| corners(t).last() == Some(&NOTICE)));
+    view.wait_until("b.ly's card", |t| t.get(before..).is_some_and(|t| card_placed(t, "\"lilypond\" for this file")));
     std::thread::sleep(Duration::from_millis(500));
     assert!(!corners(view.text().get(before..).unwrap_or_default()).contains(&[0, 0, 255]), "b.ly drawn unapproved");
     let before = view.text().len();
@@ -7804,7 +7797,7 @@ fn approve_tool_a_lilypond_file_approved_for_itself_is_no_documents_picture() {
     view.wait_until("the list", |t| drawn(t, "1/2 · 2 per row") && transmitted(t) >= 2);
     let before = view.text().len();
     view.press("\r");
-    view.wait_until("its card", |t| t.get(before..).is_some_and(|t| t.contains("\"lilypond\" for this file") && corners(t).last() == Some(&NOTICE)));
+    view.wait_until("its card", |t| t.get(before..).is_some_and(|t| card_placed(t, "\"lilypond\" for this file")));
     let before = view.text().len();
     view.press("A");
     view.wait_until("the score drawn", |t| t.get(before..).is_some_and(|t| corners(t).last() == Some(&[255, 0, 0])));
@@ -7836,7 +7829,7 @@ fn approve_tool_a_lilypond_file_in_a_zip_through_a_pipe_is_approved_on_its_card(
     view.wait_until("the list", |t| drawn(t, "1/2 · 2 per row") && transmitted(t) >= 2);
     let before = view.text().len();
     view.press("\r");
-    view.wait_until("its card", |t| t.get(before..).is_some_and(|t| t.contains("\"lilypond\" for this file") && corners(t).last() == Some(&NOTICE)));
+    view.wait_until("its card", |t| t.get(before..).is_some_and(|t| card_placed(t, "\"lilypond\" for this file")));
     let before = view.text().len();
     view.press("A");
     view.wait_until("approved", |t| t.get(before..).is_some_and(|t| t.contains("LilyPond approved for this file")));
