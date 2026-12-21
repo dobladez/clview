@@ -2068,7 +2068,10 @@ impl<'o, 'a> Opener<'o, 'a> {
                 if let Some((container, prefix, recurse)) = making.waiting.take() {
                     match self.begin(container, &prefix, recurse, making.old.clone()) {
                         Ok(opening) => making.opening = Some(opening),
-                        Err(left) => making.found.left_out.push(left),
+                        Err(left) => {
+                            making.found.unlisted = Some(left.1.clone());
+                            making.found.left_out.push(left);
+                        }
                     }
                 }
                 continue;
@@ -2416,6 +2419,9 @@ pub(super) struct Found {
     pub(super) unreopened: Vec<String>,
     /// Whether more directories were read than are looked at, which is said once.
     unwatched: bool,
+    /// Why a container couldn't be listed at all, the last one that couldn't: apart from one that
+    /// holds nothing to show.
+    pub(super) unlisted: Option<String>,
 }
 
 impl Found {

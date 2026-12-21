@@ -842,7 +842,9 @@ A tar archive, plain or compressed with gzip, bzip2 or xz (`.tar.gz`, `.tgz`, `.
 it is compressed, whatever its name. A compressed tar has no list of its files and can't be
 read from the middle, so its files are found by reading it through, once, when it is given or gone
 into: the status line says how far (`reading photos.tar.xz/… 40%`), then how many of its files are
-opened, and Esc stops it (`q` still quits). Given on the command line, it says so on stderr
+opened, and Esc stops it (`q` still quits). When `clv` can't read the archive, such as one that is
+still being downloaded, the status line says why, and `clv` reads it again when you go into it again.
+Given on the command line, it says so on stderr
 instead, where Ctrl-C stops it. That reading takes as long as unpacking the archive does: on an M3
 Max, gzip unpacks some 2,500 MB a second, xz 260 to 420, and bzip2 only 30 to 110. It unpacks the
 archive into a temporary file that nothing names, removed as soon as it is made, which goes when

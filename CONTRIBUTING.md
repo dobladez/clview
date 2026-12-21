@@ -404,8 +404,9 @@ CodeQL's default setup scans the Rust and the workflows.
   `src/source/mermaid.rs`.
 - **`tests/it/zip.rs`** and **`tests/it/tar.rs`**: archives through the viewer, as lists and as
   folders to go into; for tar, read on a thread of its own, a file compressed alone, and that nothing
-  else names its decompressors. A zip's list not looked at on disk, and Esc stopping a list made
-  again while a tar given reads itself. A Markdown document in a zip and in a tar drawing the pictures
+  else names its decompressors. A tar that couldn't be read, read again when gone into again. A
+  zip's list not looked at on disk, and Esc stopping a list made again while a tar given reads
+  itself. A Markdown document in a zip and in a tar drawing the pictures
   beside it, by `..` too, never from above the archive's top or from disk, in its list's tile and
   opened from the list, still after a relayout; and a picture measured from its first bytes, its
   rest failing the zip's checksum. What a held file's first bytes and neighbours are is unit-tested

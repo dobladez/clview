@@ -677,14 +677,15 @@ impl Shared {
     }
 
     /// Let go of all that reading it keeps, the reader having left it: the spill, the
-    /// decompressor, and what the pass found, which a reader back in it reads again.
+    /// decompressor, and what the pass found, or why it failed, which a reader back in it reads
+    /// again: the archive may be whole by then.
     fn release(&self) {
         self.released.store(true, Ordering::Relaxed);
         let mut state = lock(&self.state);
         match &*state {
             State::Reading { stop, .. } => stop.store(true, Ordering::Relaxed),
-            State::Read(_) => {}
-            State::Idle | State::Failed(_) => return self.forget(),
+            State::Read(_) | State::Failed(_) => {}
+            State::Idle => return self.forget(),
         }
         *state = State::Idle;
         self.changed.notify_all();

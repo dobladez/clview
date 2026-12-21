@@ -3641,11 +3641,20 @@ impl Pager<'_> {
             self.level.as_of = as_of;
             return Ok(changed);
         }
-        let Found { items, left_out, warnings, directories, .. } = found;
+        let Found { items, left_out, warnings, directories, unlisted, .. } = found;
         self.later.extend(warnings.into_iter().chain(left_out.iter().map(|(_, why)| why.clone())));
         if items.is_empty() {
             self.arriving = None;
-            self.level.nav.message = Some(format!("nothing in {name} that {} shows", crate::NAME));
+            // Not gone into: it lets go of what it read, and is read again the next time.
+            let mut path = String::new();
+            if let Recipe::Container(container) = &recipe {
+                container.release();
+                path = format!("{}: ", container.path());
+            }
+            self.level.nav.message = Some(match unlisted {
+                Some(why) => format!("{name}: {}", printable(why.strip_prefix(&path).unwrap_or(&why))),
+                None => format!("nothing in {name} that {} shows", crate::NAME),
+            });
             return Ok(true);
         }
         self.level.nav.message = None;

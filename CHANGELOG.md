@@ -44,6 +44,9 @@ works today. A version's section becomes the notes of its
 - When a file that you opened through a link gets a new target, the status line says that the file
   changed, and `r` and auto-reload show the new target. Before this release, clv went on with the
   link's old target. In a list, a tile's link does the same.
+- A compressed tar that clv couldn't read, such as one that was still being downloaded, is read
+  again when you go into it again. The status line says why clv couldn't read it. Before this
+  release, it said `nothing in … that clv shows`, even once the archive was whole.
 - A change of the width, the font size, the margin or the window shows on a file that a program is
   still writing. Before this release, clv read such a file again and again until the writes stopped.
 - A page number that you are typing stays when a new layout of the document shows. Before this

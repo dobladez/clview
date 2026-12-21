@@ -6,10 +6,10 @@
 
 use std::io::{Cursor, Write};
 use std::path::{Path, PathBuf};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use crate::view::{images, names, png_size, text, tmp, view};
-use crate::view_pager::{Session, bar, chosen, pty_works};
+use crate::view_pager::{Session, bar, chosen, last_bar, pty_works};
 
 /// A `width` × `height` PNG.
 fn png(width: u32, height: u32) -> Vec<u8> {
@@ -189,6 +189,47 @@ fn a_tar_being_read_says_how_far_it_has_got_and_esc_stops_it() {
     view.wait_until("in small", |t| bar(t).contains(" small.tar.gz/b.png 1/2 ") && chosen(t).as_deref() == Some("b.png"));
     view.press("\x7f");
     view.wait_until("back", |t| bar(t).contains(" small.tar.gz/ 2/2 ") && chosen(t).as_deref() == Some("small.tar.gz/"));
+    view.press("q");
+    assert!(view.finish().success());
+}
+
+/// A tar gone into before it is all there, as one still being downloaded, says why it can't be
+/// listed, and is read again when it is gone into again: whole by then, it lists.
+#[test]
+fn a_tar_that_could_not_be_read_is_read_again_when_gone_into_again() {
+    if !pty_works() {
+        return;
+    }
+    let dir = tmp("tar-half", "shelf");
+    std::fs::create_dir_all(&dir).unwrap();
+    // Pixels that don't compress, so that half the archive stops within its first file.
+    let mut noise = 1u32;
+    let mut next = || {
+        noise = noise.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+        (noise >> 24) as u8
+    };
+    let noisy = image::RgbaImage::from_fn(200, 200, |_, _| image::Rgba([next(), next(), next(), 255]));
+    let mut picture = Cursor::new(Vec::new());
+    noisy.write_to(&mut picture, image::ImageFormat::Png).unwrap();
+    let whole = gzip(&tar(&[("b.png", picture.into_inner()), ("c.png", png(40, 30))]));
+    let archive = write(dir.join("photos.tar.gz"), &whole[..whole.len() / 2]);
+    write(dir.join("z.png"), &png(60, 80));
+    let mut view = Session::start(&dir, &["--protocol", "kitty"], 100, 48);
+    view.wait_until("the list", |t| bar(t).contains(" photos.tar.gz/ ") && bar(t).contains(" 1/2 "));
+    view.press("\r");
+    view.wait_until("not listed", |t| bar(t).contains("photos.tar.gz") && !last_bar(t).contains("opening") && !last_bar(t).contains("reading"));
+    std::thread::sleep(Duration::from_millis(500));
+    let said = last_bar(&view.text());
+    write(archive, &whole);
+    let before = view.text().len();
+    view.press("\r");
+    let deadline = Instant::now() + Duration::from_secs(10);
+    let listed = |t: &str| bar(t.get(before..).unwrap_or_default()).contains(" photos.tar.gz/b.png 1/2 ");
+    while !listed(&view.text()) && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert!(listed(&view.text()), "whole now, and still not listed: {}", last_bar(&view.text()));
+    assert!(!said.contains("nothing in"), "said to be empty: {said}");
     view.press("q");
     assert!(view.finish().success());
 }
