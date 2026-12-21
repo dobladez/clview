@@ -293,7 +293,9 @@ CodeQL's default setup scans the Rust and the workflows.
 - **A shell writes the programs that a test runs.** Write a fake `dot` or `lilypond` with
   `program()` in `tests/it/bin.rs`, never with `std::fs::write`. The tests run on threads. A
   process that another test starts holds, for a moment, each file that the test binary has open.
-  Linux refuses to run a program that a process holds open to write ("Text file busy").
+  Linux refuses to run a program that a process holds open to write ("Text file busy"). The shell
+  writes the program under another name and renames it, so a test can write a program again while
+  another test runs it.
 - **`tests/it/view.rs`**: printing, through a pipe with `--protocol kitty`, and text cells, which a
   pipe takes as they are. A list's files opened as they are reached, too: at their true size, and a
   broken one costing only its tile. The config (`config_…`): an option that it sets, the command

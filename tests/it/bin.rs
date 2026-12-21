@@ -93,10 +93,11 @@ pub(crate) fn config_home(test: &str, text: &str) -> PathBuf {
 /// The program `path`, which runs `script`, for a test to run. A shell writes it, never this
 /// process: the tests run on threads, and a process that another test starts holds, for a moment,
 /// every file open here. Linux refuses to run a program that any process holds open to write ("Text
-/// file busy").
+/// file busy"). The shell writes it under a name of its own, then renames it: tests that share a
+/// directory write the same program again while another of them runs it.
 pub(crate) fn program(path: &Path, script: &str) {
     let mut shell = Command::new("/bin/sh");
-    shell.args(["-c", "cat > \"$1\" && chmod 755 \"$1\"", "sh"]).arg(path).env("PATH", SYSTEM_PATH);
+    shell.args(["-c", "cat > \"$1.$$\" && chmod 755 \"$1.$$\" && mv -f \"$1.$$\" \"$1\"", "sh"]).arg(path).env("PATH", SYSTEM_PATH);
     let mut shell = shell.stdin(Stdio::piped()).spawn().unwrap();
     shell.stdin.take().unwrap().write_all(script.as_bytes()).unwrap();
     assert!(shell.wait().unwrap().success(), "{} not written", path.display());
