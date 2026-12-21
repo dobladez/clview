@@ -385,7 +385,10 @@ pub(super) fn run(
                     Step::Follow => pager.follow(opener)?,
                     Step::Contents => pager.go_to_contents(),
                     Step::Return => pager.jump_back(),
-                    Step::Reload => pager.reload(opener),
+                    Step::Reload => {
+                        pager.retry(None);
+                        pager.reload(opener);
+                    }
                     Step::AutoReload => pager.toggle_auto_reload(),
                 }
                 // A key may change the screen (the zoom, `?`) with no draw yet: the last draw isn't
@@ -3582,6 +3585,8 @@ impl Pager<'_> {
     /// list of its own, once read ([`Pager::read_on`]). What was on screen stops rendering, and
     /// waits to be gone back to.
     fn open(&mut self, at: usize, opener: &Opener<'_, '_>) -> Result<(), String> {
+        // One that did not open is tried again, in the list too.
+        self.retry(Some(at));
         // A file changed on disk since the list opened it is opened again first, and so is one that
         // asked for what is allowed now.
         let again = self.level.items.get(at).and_then(|item| opener.again(item));
@@ -4699,6 +4704,23 @@ impl Pager<'_> {
         let Some(recipe) = self.level.recipe.clone().filter(|_| disk == Disk::Changed) else { return };
         self.relist_by(opener.make(recipe, super::old(&self.level.items)));
         self.level.nav.message = Some(RELOADING.into());
+    }
+
+    /// The files of the list on screen that did not open, or the one at `only` if it did not, to be
+    /// opened again once their tiles are wanted ([`crate::source::Later::retry`]), changed on disk or
+    /// not. The reader asks for it (`r`, Enter), never auto-reload: a tool that fails may write beside
+    /// its file each time, which is a change that auto-reload would run it again for.
+    fn retry(&mut self, only: Option<usize>) {
+        let items = &self.level.items;
+        let mut retried = false;
+        for (_, item) in items.iter().enumerate().filter(|(at, _)| only.is_none_or(|only| only == *at)) {
+            retried |= matches!(item, Item::Later { later, .. } if later.retry());
+        }
+        if retried {
+            // Every tile of a file retried, since a path given twice may have two.
+            let anew = |tile: usize| matches!(items.get(tile), Some(Item::Later { later, .. }) if later.peek().is_none());
+            self.failed.retain(|(view, _)| view.level != self.level.id || !anew(view.page));
+        }
     }
 
     /// Take the file opened again by `r` ([`Pager::reload`]), once it is: its pages in place of these,

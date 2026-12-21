@@ -1711,7 +1711,19 @@ level no longer on screen is dropped. An empty result keeps the old level and sa
 that couldn't be opened again keeps its old item, and its reason goes in `Found::unreopened`: the
 list shows, but has not reloaded, and says why.
 What the relists leave out goes in `Pager::later`, each reason once (`Pager::say_later`).
-Esc stops the relist (`Pager::stop_reading`), and `back` stops it and goes back. `Pager::open` asks
+Esc stops the relist (`Pager::stop_reading`), and `back` stops it and goes back.
+
+A file that did not open keeps its error in its `Later`. The cause may pass with nothing changed on
+disk: a worker that couldn't start, or the pause after three workers killed. The pager can't tell
+those errors from the others, so `r` and Enter try every kind again. `Pager::retry` puts the files that
+failed back as not opened, in place (`Later::retry`): all of them for `r`, or the one gone into. The
+list keeps its place. With Enter, the other tiles keep their images too; `r` renders every tile again. `Later::retry` first tells the backend
+(`Backend::forget_failures`), since the converters keep what a tool failed on. Auto-reload never
+retries: a tool that fails may write beside its file each time, and auto-reload would run it again for
+that change. `L`, `H` and the page keys still pass over such a file: they would open each one again on
+the way.
+
+`Pager::open` asks
 `Opener::again` for a tile whose file changed since it was opened, or asked for what is allowed
 now, and goes into the file opened again.
 

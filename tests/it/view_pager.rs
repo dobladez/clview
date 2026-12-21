@@ -525,6 +525,109 @@ fn a_screen_of_files_that_dont_open_is_drawn_and_then_left_alone() {
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
+/// A file that couldn't be opened when its tile was wanted, and can be now, with nothing changed on
+/// disk since: `r` on the list opens it again, and so does Enter on its tile, which the list then
+/// shows too. `r` and Enter on one that still doesn't open say why again.
+#[test]
+fn r_and_enter_open_again_a_file_of_a_list_that_did_not_open() {
+    if !pty_works() {
+        return;
+    }
+    let dir = pdfs("retried", &["z.pdf"]);
+    let (z, away) = (dir.join("z.pdf"), dir.join("z.away"));
+    // Files given, whose directory isn't looked at: a file put back as it was changes nothing.
+    let first: Vec<PathBuf> = (1..=40).map(|n| dir.join(format!("{n:02}.pdf"))).collect();
+    for path in &first {
+        std::fs::write(path, crate::fixtures::letter("Page", 1)).unwrap();
+    }
+    let rest: Vec<&str> = first[1..].iter().chain([&z]).map(|p| p.to_str().unwrap()).chain(["--protocol", "kitty", "--per-row", "2"]).collect();
+    for key in ["r", "\r"] {
+        let mut view = Session::start(&first[0], &rest, 100, 30);
+        view.wait_until("the list", |t| bar(t).contains(" 1/41 · 2 per row "));
+        std::fs::rename(&z, &away).unwrap();
+        view.press("G");
+        view.wait_until("the failure said", |t| last_bar(t).contains(" 41/41 ") && last_bar(t).contains("z.pdf: "));
+        // Still away: tried again, and said again.
+        let before = view.text().len();
+        view.press(key);
+        view.wait_until("said again", |t| last_bar(t.get(before..).unwrap_or_default()).contains("z.pdf: "));
+        std::fs::rename(&away, &z).unwrap();
+        std::thread::sleep(Duration::from_millis(1200));
+        let before = view.text().len();
+        view.press(key);
+        if key == "\r" {
+            view.wait_until("in the file", |t| last_bar(t.get(before..).unwrap_or_default()).contains(" page 1/1 "));
+            view.press("\x1b");
+        }
+        view.wait_until("its tile", |t| {
+            let t = t.get(before..).unwrap_or_default();
+            bar(&last_bar(t)).contains(" 41/41 · 2 per row ") && !last_bar(t).contains("z.pdf: ") && !last_bar(t).contains('…')
+        });
+        view.press("q");
+        assert!(view.finish().success(), "{key:?}");
+    }
+    // Its directory given: a file moved away and back changes the directory, so `r` makes the list
+    // again, which keeps the files that are as they were, but not one that did not open.
+    let mut view = Session::start(&dir, &["--protocol", "kitty", "--per-row", "2"], 100, 30);
+    view.wait_until("the list", |t| bar(t).contains(" 1/41 · 2 per row "));
+    std::fs::rename(&z, &away).unwrap();
+    view.press("G");
+    view.wait_until("the failure said", |t| last_bar(t).contains(" 41/41 ") && last_bar(t).contains("z.pdf: "));
+    std::fs::rename(&away, &z).unwrap();
+    view.wait_until("the change said", |t| last_bar(t).contains("changed on disk"));
+    let before = view.text().len();
+    view.press("r");
+    view.wait_until("its tile", |t| {
+        let bar = last_bar(t.get(before..).unwrap_or_default());
+        bar.contains(" 41/41 ") && !["z.pdf: ", "changed on disk", "reloading", "…"].iter().any(|said| bar.contains(said))
+    });
+    view.press("q");
+    assert!(view.finish().success());
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+/// A tile whose tool failed for something beside the file, since put right: `r` on the list runs
+/// the tool again, and so does Enter on the tile. Auto-reload doesn't: only the reader asks again.
+#[cfg(all(feature = "convert", feature = "svg"))]
+#[test]
+fn r_and_enter_run_again_a_tool_that_failed_on_a_tile() {
+    if !pty_works() {
+        return;
+    }
+    let (bin, path) = nothing_installed("tool-tile-again");
+    let (runs, fixed) = (bin.join("runs"), bin.join("fixed"));
+    let sed = ["/usr/bin/sed", "/bin/sed"].into_iter().find(|sed| Path::new(sed).is_file()).unwrap();
+    let script = format!(
+        "#!/bin/sh\necho run >> '{}'\n[ -f '{}' ] || {{ echo 'no chapter' >&2; exit 1; }}\nexec {sed} '/^digraph$/d'\n",
+        runs.display(),
+        fixed.display()
+    );
+    crate::bin::program(&bin.join("dot"), &script);
+    let runs = || std::fs::read_to_string(&runs).map_or(0, |runs| runs.lines().count());
+    let dir = crate::view::tmp("tool-tile-again", "list");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("a.dot"), dot_text("red")).unwrap();
+    std::fs::write(dir.join("c.dot"), dot_text("blue")).unwrap();
+    for (n, key) in ["r", "\r"].into_iter().enumerate() {
+        let _ = std::fs::remove_file(&fixed);
+        let command = format!("exec '{BIN}' '{}' --pager --approve-tools graphviz --auto-reload", dir.display());
+        let mut view = Session::start_command(Terminal { path: Some(path), ..KITTY }, &command, 100, 40);
+        view.wait_until("the failure said", |t| last_bar(t).contains(" 1/2 ") && last_bar(t).contains("no chapter"));
+        let ran = runs();
+        // The list made again by itself: the tool isn't run again.
+        std::fs::write(dir.join(format!("notes{n}.txt")), "").unwrap();
+        view.wait_until("made again", |t| last_bar(t).contains(" reloaded "));
+        std::thread::sleep(Duration::from_millis(500));
+        assert_eq!(runs(), ran, "run again by itself");
+        std::fs::write(&fixed, "").unwrap();
+        let before = view.text().len();
+        view.press(key);
+        view.wait_until("drawn", |t| t.get(before..).is_some_and(|t| corners(t).contains(&[255, 0, 0])));
+        view.press("q");
+        assert!(view.finish().success(), "{key:?}");
+    }
+}
+
 /// With `-r`, a file added to a subdirectory is said: each directory read is looked at.
 #[test]
 fn a_list_given_with_r_warns_of_a_file_added_to_a_subdirectory() {

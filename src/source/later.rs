@@ -289,7 +289,10 @@ struct Inner {
     slot: Arc<Slot>,
     openers: Rc<Openers>,
     /// Its opening, once asked for after it finished: this never changes again.
-    outcome: OnceCell<Result<Rc<dyn Source>, String>>,
+    opened: OnceCell<Rc<dyn Source>>,
+    /// Why it didn't open, once asked for after it finished: until the reader tries it again
+    /// ([`Later::retry`]).
+    failed: RefCell<Option<String>>,
 }
 
 impl Later {
@@ -305,7 +308,7 @@ impl Later {
         room: Room,
     ) -> Self {
         let slot = Arc::new(Slot { file: Arc::new(file), backend, options, room, stage: Mutex::new(Stage::Idle) });
-        Self(Rc::new(Inner { path, settings, slot, openers, outcome: OnceCell::new() }))
+        Self(Rc::new(Inner { path, settings, slot, openers, opened: OnceCell::new(), failed: RefCell::default() }))
     }
 
     /// The same file, not opened yet: opened anew when it is wanted, as a list opens it. For one that
@@ -314,7 +317,22 @@ impl Later {
         let Inner { path, settings, slot, openers, .. } = &*self.0;
         let Slot { file, backend, options, room, .. } = &**slot;
         let slot = Slot { file: file.clone(), backend: *backend, options: options.clone(), room: *room, stage: Mutex::new(Stage::Idle) };
-        Self(Rc::new(Inner { path: path.clone(), settings, slot: Arc::new(slot), openers: openers.clone(), outcome: OnceCell::new() }))
+        let (path, openers) = (path.clone(), openers.clone());
+        Self(Rc::new(Inner { path, settings, slot: Arc::new(slot), openers, opened: OnceCell::new(), failed: RefCell::default() }))
+    }
+
+    /// One that did not open, as if it was never asked for: it opens again when it is next wanted, as
+    /// what kept it from opening may have passed (a worker that couldn't be started, or that rests
+    /// after it was killed too often). Whether it was one.
+    pub(crate) fn retry(&self) -> bool {
+        let inner = &*self.0;
+        if !matches!(inner.known(), Some(Err(_))) {
+            return false;
+        }
+        inner.slot.backend.forget_failures();
+        *lock(&inner.slot.stage) = Stage::Idle;
+        *inner.failed.borrow_mut() = None;
+        true
     }
 
     /// Its pages, or why it can't be shown, if it has been opened. Otherwise `None`, and it opens
@@ -337,7 +355,7 @@ impl Later {
 
     pub(crate) fn outcome(&self) -> Option<Result<Rc<dyn Source>, String>> {
         let inner = &*self.0;
-        let known = inner.known().cloned();
+        let known = inner.known();
         if known.is_none() {
             inner.openers.want(&inner.slot, true);
         }
@@ -347,7 +365,7 @@ impl Later {
     /// What opening it came to, if it has, as [`Later::outcome`] says it, but asking for nothing:
     /// a file not yet opened stays as it was, unopened or waiting its turn.
     pub(crate) fn peek(&self) -> Option<Result<Rc<dyn Source>, String>> {
-        self.0.known().cloned()
+        self.0.known()
     }
 
     /// Whether it is being opened, or waits its turn to be: what it opens to may have read what the
@@ -359,19 +377,32 @@ impl Later {
 
 impl Inner {
     /// What opening it came to, if it has.
-    fn known(&self) -> Option<&Result<Rc<dyn Source>, String>> {
-        if self.outcome.get().is_none() {
+    fn known(&self) -> Option<Result<Rc<dyn Source>, String>> {
+        if self.opened.get().is_none() && self.failed.borrow().is_none() {
             let done = match &mut *lock(&self.slot.stage) {
                 Stage::Done(done) => done.take(),
                 _ => None,
             };
             if let Some(done) = done {
-                // Why a file can't be shown names it by its path, where the list names it itself.
-                let done = done.map(Rc::<dyn Source + Send>::from).map(|source| -> Rc<dyn Source> { source }).map_err(|why| self.unnamed(why));
-                let _ = self.outcome.set(done);
+                self.keep(done);
             }
         }
-        self.outcome.get()
+        match self.opened.get() {
+            Some(source) => Some(Ok(source.clone())),
+            None => self.failed.borrow().clone().map(Err),
+        }
+    }
+
+    /// `done`, what opening it came to, kept.
+    fn keep(&self, done: Outcome) {
+        match done {
+            Ok(source) => {
+                let source = Rc::<dyn Source + Send>::from(source);
+                let _ = self.opened.set(source);
+            }
+            // Why a file can't be shown names it by its path, where the list names it itself.
+            Err(why) => *self.failed.borrow_mut() = Some(self.unnamed(why)),
+        }
     }
 
     /// `why`, without the file's path at its start: [`super::Joined`] names the file.
@@ -381,22 +412,21 @@ impl Inner {
 
     /// Whether it has finished opening, whether or not that is known here yet.
     fn finished(&self) -> bool {
-        self.outcome.get().is_some() || matches!(*lock(&self.slot.stage), Stage::Done(_))
+        self.opened.get().is_some() || self.failed.borrow().is_some() || matches!(*lock(&self.slot.stage), Stage::Done(_))
     }
 
     /// Opened, here on this thread, if it isn't yet: for pages printed, which wait in any case.
-    fn settled(&self) -> &Result<Rc<dyn Source>, String> {
-        self.outcome.get_or_init(|| {
-            // Taken from the queue, or finished: printing asks for nothing else, so it can't be
-            // under way, but should it be, it is opened here too and the other result dropped.
+    fn settled(&self) -> Result<&dyn Source, String> {
+        if self.known().is_none() {
+            // Taken from the queue: printing asks for nothing else, so it can't be under way, but should
+            // it be, it is opened here too and the other result dropped.
             self.openers.forget(&self.slot);
-            let done = match &mut *lock(&self.slot.stage) {
-                Stage::Done(done) => done.take(),
-                _ => None,
-            };
-            let opened = done.unwrap_or_else(|| self.slot.open());
-            opened.map(Rc::<dyn Source + Send>::from).map(|source| -> Rc<dyn Source> { source }).map_err(|why| self.unnamed(why))
-        })
+            self.keep(self.slot.open());
+        }
+        match self.opened.get() {
+            Some(source) => Ok(&**source),
+            None => Err(self.failed.borrow().clone().unwrap_or_default()),
+        }
     }
 }
 
@@ -409,22 +439,19 @@ impl Source for Later {
     /// Its true size, once known; until then only a stand-in, at which nothing is drawn. This only
     /// looks: a thread finishing can't change what a layout under way reads (module docs).
     fn size(&self, page: usize) -> Option<(f32, f32)> {
-        match self.0.outcome.get() {
-            Some(Ok(source)) => source.size(page),
+        match self.0.opened.get() {
+            Some(source) => source.size(page),
             _ => (page == 0).then_some(UNKNOWN),
         }
     }
 
     fn natural(&self, page: usize) -> bool {
-        matches!(self.0.outcome.get(), Some(Ok(source)) if source.natural(page))
+        self.0.opened.get().is_some_and(|source| source.natural(page))
     }
 
     /// Its own, once known, as its size is.
     fn largest_scale(&self, page: usize) -> Option<f32> {
-        match self.0.outcome.get() {
-            Some(Ok(source)) => source.largest_scale(page),
-            _ => None,
-        }
+        self.0.opened.get()?.largest_scale(page)
     }
 
     fn settings(&self) -> Vec<&'static str> {
@@ -432,11 +459,11 @@ impl Source for Later {
     }
 
     fn settle(&self, _page: usize) {
-        self.0.settled();
+        let _ = self.0.settled();
     }
 
     fn renderer(&self) -> Result<Box<dyn Render + '_>, String> {
-        self.0.settled().as_ref().map_err(Clone::clone)?.renderer()
+        self.0.settled()?.renderer()
     }
 
     fn pool(&self, threads: usize) -> Box<dyn Pool> {
@@ -469,7 +496,7 @@ impl Pool for LaterPool {
         let wanted = requests.iter().filter(|r| !told.contains(&r.tag)).copied();
         // Only looks, so that what is listed is from the size the viewer last saw: known, it has laid
         // this list out with the true one (module docs).
-        if let Some(Ok(source)) = later.outcome.get() {
+        if let Some(source) = later.opened.get() {
             self.pool.get_or_init(|| source.pool(self.threads)).set_queue(wanted.collect());
             self.held.borrow_mut().clear();
             return;
@@ -494,7 +521,7 @@ impl Pool for LaterPool {
             // Now it is known, with no layout under way. Failed, this is the answer, whatever size it
             // was asked at; otherwise the viewer is to ask again, at the true one.
             return Some(match later.known() {
-                Some(Err(why)) => Frame::failed(request, why.clone()),
+                Some(Err(why)) => Frame::failed(request, why),
                 _ => Frame::asked_again(request),
             });
         }
@@ -625,6 +652,29 @@ mod tests {
             assert!(start.elapsed() < Duration::from_secs(5), "no frame");
             std::thread::sleep(Duration::from_millis(1));
         }
+    }
+
+    /// One that did not open is opened again once the reader asks for it, in the same pool, and only
+    /// then; one that opened stays open.
+    #[test]
+    fn one_that_did_not_open_is_opened_again_when_it_is_retried() {
+        static BROKEN: Test = Test { opened: AtomicUsize::new(0), millis: 0, size: (100.0, 50.0), broken: true };
+        let broken = later(&BROKEN);
+        assert!(!broken.retry(), "not opened yet");
+        let pool = broken.pool(1);
+        for (tag, opened) in [(1, 1), (2, 2)] {
+            pool.set_queue(vec![request(tag)]);
+            assert_eq!(next(&*pool).error.as_deref(), Some("broken"));
+            assert!(matches!(broken.peek(), Some(Err(_))));
+            assert_eq!(BROKEN.opened.load(Ordering::Relaxed), opened);
+            pool.set_queue(Vec::new());
+            assert!(broken.retry() && broken.peek().is_none() && !broken.opening());
+        }
+        static WHOLE: Test = Test { opened: AtomicUsize::new(0), millis: 0, size: (100.0, 50.0), broken: false };
+        let whole = later(&WHOLE);
+        whole.settle(0);
+        assert!(!whole.retry() && matches!(whole.peek(), Some(Ok(_))));
+        assert_eq!(WHOLE.opened.load(Ordering::Relaxed), 1);
     }
 
     #[test]

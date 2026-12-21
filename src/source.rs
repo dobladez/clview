@@ -353,6 +353,9 @@ pub(crate) trait Backend: Sync {
     fn not_run(&self) -> Vec<String> {
         Vec::new()
     }
+    /// What it keeps of the files that it couldn't show, let go of: the reader asks for one again, and
+    /// what was wrong may have passed. Nothing by default.
+    fn forget_failures(&self) {}
     /// What it still runs for the viewer, stopped as clv exits, with what it left on disk: a
     /// converter's program, which has a session of its own and would outlive clv, and its temporary
     /// files. Nothing by default.

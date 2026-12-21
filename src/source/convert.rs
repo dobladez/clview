@@ -1349,6 +1349,12 @@ impl Backend for Converters {
         }
         said
     }
+
+    /// Its command runs again on a file that it failed on: the cause may be in another file, such as a
+    /// chapter that a LaTeX document includes.
+    fn forget_failures(&self) {
+        CACHE.forget_failures();
+    }
 }
 
 /// Whether `program`, a name or an absolute path, is there to run.

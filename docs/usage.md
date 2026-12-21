@@ -783,7 +783,9 @@ Pictures and archives are opened as the list is listed, as that costs little.
 
 One of those that turns out not to open (a broken file, a PDF that needs a password) keeps its tile,
 empty, so that nothing moves, its name marked `! notes.pdf`. The status line says why when it is
-chosen, and Enter says so and stays in the list. Printed, the rest are printed and the error at the end
+chosen. What was wrong may have passed, so Enter opens the file again, and stays in the list if it
+fails again. `r` does the same for every such file in the list, and runs an external tool that failed
+again. Auto-reload does not. Printed, the rest are printed and the error at the end
 names it. One never reached says nothing, as nothing has opened it.
 
 Files are rendered only when their tiles are wanted, and let go of once you are elsewhere, so hundreds
