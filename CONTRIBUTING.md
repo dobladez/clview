@@ -338,11 +338,12 @@ CodeQL's default setup scans the Rust and the workflows.
   a copy, and in text cells' colours. Files and lists changed on disk: the warning for a file, a
   directory, a subdirectory with `-r` and a tile's file; `r` reloading a file, and making a list
   again with its tile, its filter and a file named on the command line kept, and an emptied list
-  kept; a tile gone into opened again; a file that did not open opened again by `r` and by Enter,
-  with nothing changed on disk, a tile's tool that failed run again too, but not by auto-reload; a
-  screen of files that don't open drawn, then left alone; a file left out said once at the end,
-  however often the list was made again; a layout asked for while the file is still written; a
-  number typed kept when a layout lands; a link given a new target, a file's and a tile's, reloaded
+  kept; a tile gone into opened again; a file that did not open opened again by `r` and by Enter, with
+  nothing changed on disk, a tile's tool that failed run again too, but not by auto-reload; a list that
+  stays where it was on screen then, and when it is made again; an approval given while a list is
+  made again, kept when Esc stops that; a screen of files that don't open drawn, then left alone; a file left out
+  said once at the end, however often the list was made again; a layout asked for while the file is
+  still written, and a number typed kept when a layout lands; a link given a new target, a file's and a tile's, reloaded
   as its new file, watched and opened with `o` as that file; `R` and `--auto-reload` (a config's too), reloading once the
   writes pause, waiting while a search is typed, and not trying a failed reload again until the file
   changes. `L` and `H` in a file opened from a list (`next_file_…`): past a folder, among a
@@ -406,9 +407,11 @@ CodeQL's default setup scans the Rust and the workflows.
   `src/source/mermaid.rs`.
 - **`tests/it/zip.rs`** and **`tests/it/tar.rs`**: archives through the viewer, as lists and as
   folders to go into; for tar, read on a thread of its own, a file compressed alone, and that nothing
-  else names its decompressors. A tar that couldn't be read, read again when gone into again. A
-  zip's list not looked at on disk, and Esc stopping a list made again while a tar given reads
-  itself. A Markdown document in a zip and in a tar drawing the pictures
+  else names its decompressors. A tar that couldn't be read, read again when gone into again. A zip's
+  list not looked at on disk, and Esc stopping a list made
+  again while a tar given reads itself, for good with auto-reload on; the keys for the reader
+  meanwhile, a filter among them, the list made again waiting until it is typed, and what a key said
+  kept once the list shows. A Markdown document in a zip and in a tar drawing the pictures
   beside it, by `..` too, never from above the archive's top or from disk, in its list's tile and
   opened from the list, still after a relayout; and a picture measured from its first bytes, its
   rest failing the zip's checksum. What a held file's first bytes and neighbours are is unit-tested

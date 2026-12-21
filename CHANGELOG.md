@@ -44,9 +44,14 @@ works today. A version's section becomes the notes of its
 - When a file that you opened through a link gets a new target, the status line says that the file
   changed, and `r` and auto-reload show the new target. Before this release, clv went on with the
   link's old target. In a list, a tile's link does the same.
+- While clv makes a list again, by `r` or by auto-reload, your keys go on working. Before this
+  release, clv dropped them, so `/q` typed at that moment quit clv.
+- `esc` stops auto-reload from making a list again until something changes on disk. Before this
+  release, it started again about a second later.
 - `r` in a list, or Enter on the tile, opens again a file that didn't open, and runs again an
   external tool that failed on it. Before this release, a tile that failed once, such as a Mermaid
   diagram while its worker was paused, failed until you quit clv.
+- A list that clv makes again stays where it was on screen. Before this release, it could scroll.
 - A compressed tar that clv couldn't read, such as one that was still being downloaded, is read
   again when you go into it again. The status line says why clv couldn't read it. Before this
   release, it said `nothing in … that clv shows`, even once the archive was whole.

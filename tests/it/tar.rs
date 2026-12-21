@@ -12,7 +12,7 @@ use crate::view::{images, names, png_size, text, tmp, view};
 use crate::view_pager::{Session, bar, chosen, last_bar, pty_works};
 
 /// A `width` × `height` PNG.
-fn png(width: u32, height: u32) -> Vec<u8> {
+pub(crate) fn png(width: u32, height: u32) -> Vec<u8> {
     let picture = image::RgbaImage::from_fn(width, height, |x, y| image::Rgba([(x % 251) as u8, (y % 251) as u8, 64, 255]));
     let mut bytes = Cursor::new(Vec::new());
     picture.write_to(&mut bytes, image::ImageFormat::Png).unwrap();
@@ -158,7 +158,7 @@ fn in_a_directory_a_tar_is_a_folder_with_a_plate() {
 /// A tar.gz of `zeros` GiB of zeros (fewer than 8, as an octal size goes), then a picture: small
 /// on disk, a while to read through. Gzip streams one after another read as one, so each GiB is
 /// the same stream again.
-fn slow(zeros: u64) -> Vec<u8> {
+pub(crate) fn slow(zeros: u64) -> Vec<u8> {
     let gib = gzip(&vec![0; 1 << 30]);
     let mut bytes = gzip(&header("zeros.bin", zeros << 30));
     for _ in 0..zeros {
@@ -230,6 +230,139 @@ fn a_tar_that_could_not_be_read_is_read_again_when_gone_into_again() {
     }
     assert!(listed(&view.text()), "whole now, and still not listed: {}", last_bar(&view.text()));
     assert!(!said.contains("nothing in"), "said to be empty: {said}");
+    view.press("q");
+    assert!(view.finish().success());
+}
+
+/// While auto-reload makes a list again, the reader's keys are for the list: here a tar given with
+/// `-r` that takes a while to read. `/q` types a filter and doesn't quit, and Esc puts the filter
+/// away. Enter goes into a file, and the list is made again once the reader is back. The next Esc
+/// stops that, for as long as nothing else changes on disk.
+#[test]
+fn auto_reload_leaves_the_keys_to_the_reader_while_it_makes_a_list_again() {
+    if !pty_works() {
+        return;
+    }
+    let dir = tmp("tar-auto-keys", "given");
+    std::fs::create_dir_all(&dir).unwrap();
+    let archive = write(dir.join("photos.tar.gz"), &gzip(&tar(&[("b.png", png(80, 60))])));
+    let picture = write(dir.join("a.png"), &png(60, 80));
+    let mut view = Session::start(&archive, &[picture.to_str().unwrap(), "-r", "--auto-reload", "--protocol", "kitty"], 80, 48);
+    view.wait_until("the list", |t| bar(t).contains(" 1/2 "));
+    write(dir.join("photos.tar.gz"), &slow(7));
+    write(dir.join("a.png"), &png(70, 70));
+    view.wait_until("reloading", |t| bar(t).contains(" reloading… "));
+    view.press("/q");
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while !bar(&view.text()).contains(" /q ⏎ keep") && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert!(bar(&view.text()).contains(" /q ⏎ keep"), "the keys went nowhere, or quit: {}", last_bar(&view.text()));
+    view.press("\x1b");
+    view.wait_until("the filter put away, reloading still", |t| last_bar(t).contains(" reloading… "));
+    view.press("l");
+    view.wait_until("the next tile", |t| last_bar(t).contains(" 2/2 "));
+    view.press("\r");
+    view.wait_until("in the picture", |t| last_bar(t).contains(" page 1/1 "));
+    let before = view.text().len();
+    view.press("\x7f");
+    view.wait_until("reloading again", |t| bar(t.get(before..).unwrap_or_default()).contains(" reloading… "));
+    view.press("\x1b");
+    view.wait_until("stopped", |t| bar(t).contains(" stopped reloading "));
+    let stopped = view.text().len();
+    std::thread::sleep(Duration::from_millis(3000));
+    let since = bar(view.text().get(stopped..).unwrap_or_default());
+    assert!(!since.contains("reloading… "), "started again by itself: {since:?}");
+    assert!(last_bar(&view.text()).contains("changed on disk"), "{}", last_bar(&view.text()));
+    view.press("q");
+    assert!(view.finish().success());
+}
+
+/// A list made again waits to show while the reader types a filter, and shows once the filter is
+/// kept, with the filter on it.
+#[test]
+fn a_list_made_again_waits_for_the_filter_being_typed() {
+    if !pty_works() {
+        return;
+    }
+    let dir = tmp("tar-auto-typing", "given");
+    std::fs::create_dir_all(&dir).unwrap();
+    let archive = write(dir.join("photos.tar.gz"), &gzip(&tar(&[("b.png", png(80, 60))])));
+    let picture = write(dir.join("a.png"), &png(60, 80));
+    let mut view = Session::start(&archive, &[picture.to_str().unwrap(), "-r", "--protocol", "kitty"], 140, 48);
+    view.wait_until("the list", |t| bar(t).contains(" 1/2 "));
+    // Read in a moment, but not at once.
+    let mut again = gzip(&header("zeros.bin", 256 << 20));
+    again.extend(gzip(&vec![0; 256 << 20]));
+    again.extend(gzip(&tar(&[("b.png", png(80, 60)), ("last.png", png(80, 60))])));
+    write(dir.join("photos.tar.gz"), &again);
+    write(dir.join("a.png"), &png(70, 70));
+    view.wait_until("the change said", |t| t.contains("changed on disk, r reloads"));
+    let before = view.text().len();
+    view.press("r/PN");
+    view.wait_until("typing", |t| bar(t.get(before..).unwrap_or_default()).contains(" /PN ⏎ keep"));
+    std::thread::sleep(Duration::from_secs(4));
+    view.press("G");
+    view.wait_until("typing still", |t| bar(t.get(before..).unwrap_or_default()).contains(" /PNG ⏎ keep · esc cancel 1/2 "));
+    view.press("\r");
+    view.wait_until("made again, the filter kept", |t| last_bar(t).contains(" /PNG ") && bar(&last_bar(t)).contains("/3 "));
+    view.press("q");
+    assert!(view.finish().success());
+}
+
+/// With auto-reload on, Esc stops a list that the reader's own `r` makes again as it stops one that
+/// auto-reload makes: it doesn't start again by itself.
+#[test]
+fn esc_stops_a_list_made_again_by_r_with_auto_reload_on_too() {
+    if !pty_works() {
+        return;
+    }
+    let dir = tmp("tar-auto-esc", "given");
+    std::fs::create_dir_all(&dir).unwrap();
+    let archive = write(dir.join("photos.tar.gz"), &gzip(&tar(&[("b.png", png(80, 60))])));
+    let picture = write(dir.join("a.png"), &png(60, 80));
+    let again = slow(7);
+    let mut view = Session::start(&archive, &[picture.to_str().unwrap(), "-r", "--auto-reload", "--protocol", "kitty"], 80, 48);
+    view.wait_until("the list", |t| bar(t).contains(" 1/2 "));
+    write(dir.join("a.png"), &png(70, 70));
+    write(dir.join("photos.tar.gz"), &again);
+    // Before auto-reload has waited for the writes to pause.
+    view.press("r");
+    view.wait_until("reloading", |t| bar(t).contains(" reloading… "));
+    view.press("\x1b");
+    view.wait_until("stopped", |t| bar(t).contains(" stopped reloading "));
+    let stopped = view.text().len();
+    std::thread::sleep(Duration::from_millis(3000));
+    let since = bar(view.text().get(stopped..).unwrap_or_default());
+    assert!(!since.contains("reloading… "), "started again by itself: {since:?}");
+    view.press("q");
+    assert!(view.finish().success());
+}
+
+/// What a key says while a list is made again stays on the status line once the list shows.
+#[test]
+fn what_a_key_says_while_a_list_is_made_again_stays() {
+    if !pty_works() {
+        return;
+    }
+    let dir = tmp("tar-said", "given");
+    std::fs::create_dir_all(&dir).unwrap();
+    let archive = write(dir.join("photos.tar.gz"), &gzip(&tar(&[("b.png", png(80, 60))])));
+    let picture = write(dir.join("a.png"), &png(60, 80));
+    let mut view = Session::start(&archive, &[picture.to_str().unwrap(), "-r", "--protocol", "kitty"], 140, 48);
+    view.wait_until("the list", |t| bar(t).contains(" 1/2 "));
+    let mut again = gzip(&header("zeros.bin", 1 << 30));
+    again.extend(gzip(&vec![0; 1 << 30]));
+    again.extend(gzip(&tar(&[("b.png", png(80, 60)), ("last.png", png(80, 60))])));
+    write(dir.join("photos.tar.gz"), &again);
+    write(dir.join("a.png"), &png(70, 70));
+    view.wait_until("the change said", |t| t.contains("changed on disk, r reloads"));
+    view.press("r");
+    view.wait_until("reloading", |t| bar(t).contains(" reloading… "));
+    view.press("R");
+    view.wait_until("said", |t| last_bar(t).contains(" auto-reload on ") && last_bar(t).contains(" 1/2 "));
+    view.wait_until("made again", |t| last_bar(t).contains(" 1/3 "));
+    assert!(last_bar(&view.text()).contains(" auto-reload on "), "{}", last_bar(&view.text()));
     view.press("q");
     assert!(view.finish().success());
 }

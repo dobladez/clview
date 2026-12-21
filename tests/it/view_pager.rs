@@ -586,6 +586,51 @@ fn r_and_enter_open_again_a_file_of_a_list_that_did_not_open() {
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
+/// Enter on a tile whose file doesn't open tries that file alone: no other tile is sent again, and
+/// the list stays where it was on screen. So does a list made again (`r`): the tile chosen is on the
+/// row it was on.
+#[test]
+fn a_list_stays_where_it_was_when_a_file_is_tried_again_and_when_it_is_made_again() {
+    if !pty_works() {
+        return;
+    }
+    let names: Vec<String> = (1..=40).map(|n| format!("{n:02}.pdf")).collect();
+    let dir = pdfs("in-place", &names.iter().map(String::as_str).collect::<Vec<_>>());
+    std::fs::write(dir.join("28.pdf"), "%PDF-1.7 broken").unwrap();
+    let mut view = Session::start(&dir, &["--protocol", "kitty", "--per-row", "4"], 100, 60);
+    view.wait_until("the list", |t| bar(t).contains(" 1/40 · 4 per row "));
+    // From the last row up to the first row on screen, whose last tile is the broken one.
+    view.press("G");
+    view.wait_until("the last tile", |t| last_bar(t).contains(" 40/40 "));
+    view.press("kkk");
+    view.wait_until("the broken one", |t| last_bar(t).contains(" 28/40 ") && last_bar(t).contains("28.pdf: "));
+    view.wait_until("every tile", |t| last_bar(t).contains(" 28/40 ") && !last_bar(t).contains("… 28/40 "));
+    std::thread::sleep(Duration::from_millis(300));
+    let row = chosen_row(&view.text()).expect("a tile chosen");
+    let before = view.text().len();
+    view.press("\r");
+    view.wait_until("said again", |t| last_bar(t.get(before..).unwrap_or_default()).contains("28.pdf: "));
+    std::thread::sleep(Duration::from_millis(500));
+    let text = view.text();
+    assert_eq!(text.get(before..).unwrap_or_default().matches("\x1b_Ga=t,").count(), 0, "tiles sent again");
+    assert_eq!(chosen_row(&text), Some(row), "moved by Enter");
+    std::fs::write(dir.join("99.pdf"), crate::fixtures::letter("Page", 1)).unwrap();
+    view.wait_until("the change said", |t| last_bar(t).contains("changed on disk"));
+    view.press("r");
+    view.wait_until("made again", |t| last_bar(t).contains(" 28/41 ") && !last_bar(t).contains("… 28/41 "));
+    assert_eq!(chosen_row(&view.text()), Some(row), "moved by r");
+    view.press("q");
+    assert!(view.finish().success());
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+/// The row of the screen that the name of the tile chosen last is on ([`chosen`]).
+fn chosen_row(text: &str) -> Option<u32> {
+    let labels = text.match_indices("\x1b[7m").filter(|(at, _)| !text[*at..].split("\x1b[0m").next().unwrap_or_default().contains("? help"));
+    let (at, _) = labels.last()?;
+    text[..at].rsplit("\x1b[").next()?.split(';').next()?.parse().ok()
+}
+
 /// A tile whose tool failed for something beside the file, since put right: `r` on the list runs
 /// the tool again, and so does Enter on the tile. Auto-reload doesn't: only the reader asks again.
 #[cfg(all(feature = "convert", feature = "svg"))]
@@ -626,6 +671,48 @@ fn r_and_enter_run_again_a_tool_that_failed_on_a_tile() {
         view.press("q");
         assert!(view.finish().success(), "{key:?}");
     }
+}
+
+/// `A` on a tile while the list is made again, then Esc, which stops that: the tile approved is
+/// opened all the same.
+#[cfg(all(feature = "convert", feature = "svg"))]
+#[test]
+fn approve_tool_then_esc_while_a_list_is_made_again_draws_the_tile() {
+    use crate::tar::{gzip, slow, tar};
+    if !pty_works() {
+        return;
+    }
+    let dir = crate::view::tmp("tar-approve", "given");
+    std::fs::create_dir_all(&dir).unwrap();
+    let archive = dir.join("photos.tar.gz");
+    std::fs::write(&archive, gzip(&tar(&[("b.png", crate::tar::png(80, 60))]))).unwrap();
+    let graph = dir.join("g.dot");
+    std::fs::write(&graph, dot_text("red")).unwrap();
+    // Its file is looked at on disk, unlike a picture in the archive.
+    let picture = dir.join("a.png");
+    std::fs::write(&picture, crate::tar::png(60, 80)).unwrap();
+    let terminal = Terminal { path: Some(fake_dot("tar-approve")), ..KITTY };
+    let again = slow(4);
+    let command = format!("exec '{BIN}' '{}' '{}' '{}' -r --pager", archive.display(), graph.display(), picture.display());
+    let mut view = Session::start_command(terminal, &command, 100, 48);
+    view.wait_until("the list", |t| bar(t).contains(" 1/3 "));
+    view.press("l");
+    view.wait_until("the graph's tile, which asks", |t| last_bar(t).contains(" 2/3 ") && corners(t).contains(&NOTICE));
+    std::fs::write(&archive, &again).unwrap();
+    std::fs::write(&picture, crate::tar::png(70, 70)).unwrap();
+    view.press("h");
+    view.wait_until("the change said", |t| t.contains("changed on disk, r reloads"));
+    view.press("r");
+    view.wait_until("reloading", |t| bar(t).contains(" reloading… "));
+    let before = view.text().len();
+    view.press("l");
+    view.wait_until("the graph's tile", |t| last_bar(t).contains(" 2/3 "));
+    view.press("A");
+    view.wait_until("approved", |t| bar(t.get(before..).unwrap_or_default()).contains(" approved"));
+    view.press("\x1b");
+    view.wait_until("drawn", |t| corners(t).contains(&[255, 0, 0]));
+    view.press("q");
+    assert!(view.finish().success());
 }
 
 /// With `-r`, a file added to a subdirectory is said: each directory read is looked at.

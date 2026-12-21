@@ -1913,6 +1913,11 @@ impl Making {
     pub(super) fn is_opening(&self) -> bool {
         self.opening.is_some()
     }
+
+    /// Whether it waits for a container that reads itself on a thread of its own.
+    pub(super) fn is_waiting(&self) -> bool {
+        self.waiting.is_some()
+    }
 }
 
 /// How far making a list has got ([`Opener::make_on`]).

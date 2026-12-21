@@ -1352,8 +1352,8 @@ checked to name one file in `{outdir}`, the directory `out` of the `Private` dir
     document whose block was refused.
   - A list is made again (`Pager::relist_allowed`). It keeps its tiles, except those that asked,
     those opened without the tool, and those that are opening now (`Later::opening`): these open
-    anew. The same pass reads the new list on (`Pager::read_on`), before it draws. A list on screen
-    that is still being read drops the reader's keys. `L` and `H` pass over the list, which isn't made again then, and its item still holds
+    anew. The same pass reads the new list on (`Pager::read_on`), before it draws, so that a list
+    quickly made shows at once. `L` and `H` pass over the list, which isn't made again then, and its item still holds
     the page that asked. So `Opener::again` gives them the item anew (`Later::anew`).
   - A document knows what its pictures were refused for. `Pictures` opens each one with a list
     (`Input::refusing_into`), and `asked` adds the consent to it (`Input::refuse`). The document keeps the list
@@ -1710,8 +1710,19 @@ was opened by, where it has them, and its name, the second of two tiles alike in
 level no longer on screen is dropped. An empty result keeps the old level and says so. A path given
 that couldn't be opened again keeps its old item, and its reason goes in `Found::unreopened`: the
 list shows, but has not reloaded, and says why.
+The relist runs behind the list, since auto-reload starts it with no key. So the keys go to the old
+list meanwhile, and only a container gone into (`Reading::relist` empty), `Pager::going_into` and
+`Pager::to_file` take them. `Pager::read_on` gives `Opener::make_on` 100 ms (`PROGRESS_EVERY`) at
+first, and then `POLL` on each pass, so that the keys are read between two steps. One step can take
+longer: a container lists its files in one call (`Container::list`). A list made while the reader is
+`Pager::occupied` (`?`, the links' labels, a number, a search or a filter being typed), or while a
+tile renders for a copy, stays in `Pager::reading` until they are done (`Reading::held`), since
+`Pager::relist` makes a new `Nav`. The new `Nav` starts the screen at the same tile (`Nav::top`), and
+keeps what a key said meanwhile. Esc stops the relist (`Pager::stop_reading`), unless the reader is
+occupied. The level then keeps the count of approvals that the relist began with, so an approval
+given meanwhile still opens its tiles. `Pager::open` and `Pager::back` let go of it
+(`Pager::drop_relist`): the list is as it was, so the next look at the disk sees the change again.
 What the relists leave out goes in `Pager::later`, each reason once (`Pager::say_later`).
-Esc stops the relist (`Pager::stop_reading`), and `back` stops it and goes back.
 
 A file that did not open keeps its error in its `Later`. The cause may pass with nothing changed on
 disk: a worker that couldn't start, or the pause after three workers killed. The pager can't tell
@@ -1734,7 +1745,8 @@ what is on screen (`Pager::stamps_now`), and a time `SETTLE` (500 ms) later. `Pa
 stats them again at that time. When they moved, or the reader is busy (`Pager::busy`: `?`, the
 links' labels, a number, a search or a filter being typed, or a file or a list being opened), the
 wait starts over. When they held still, it calls `Pager::reload`, as `r` does. The run loop wakes at
-the time. `Pager::auto_reloaded` ends it: `reloaded` as the level's message, which
+the time. A relist that Esc stops counts as a reload that failed. For one that `r` began, `auto_failed`
+keeps what had changed by the Esc. `Pager::auto_reloaded` ends it: `reloaded` as the level's message, which
 `Pager::reloaded_on` takes back after `RELOADED_FOR` (1.5 s). A reload that failed, a list left
 empty, or a list with a path given that couldn't be opened again keeps in `Pager::auto_failed` what
 had changed when the reload started, by path, with its stamp (`Pager::auto_tried`, from

@@ -616,8 +616,10 @@ through the paths given on the command line again, with `-r` if it was given. A 
 its place, and a file removed goes. `clv` opens again only the files that changed. The tile you
 were on stays chosen, by its name; if its file is gone, the tile now at its place is chosen. The
 filter, the tiles that `--pages` picked, the zoom and the count to a row stay. Until the list is
-made, the old tiles stay, the status line says `reloading…`, and `esc` stops it. A file named on the
-command line stays in the list when it is gone. A list with nothing left in it stays as it was, and
+made, the old tiles stay, the status line says `reloading…`, and `esc` stops it. Your keys work on
+the old tiles meanwhile. The new list waits while the keys (`?`), a number or a filter that you type
+are on screen, and while `clv` renders a tile that you copy. When you go into a file, `clv` drops the new list, and sees the change again when you
+come back. A file named on the command line stays in the list when it is gone. A list with nothing left in it stays as it was, and
 the status line says `nothing left in … that clv shows`. When you go into a tile whose file changed,
 `clv` reads the file again first.
 
@@ -629,7 +631,8 @@ auto-reload is on, the right side of the status line says `auto`, which a narrow
 first, before the file's place in its list. `clv` waits while the keys (`?`), the links' labels, a number, a search or a filter that you
 type are on screen. A file or a directory that is gone is never reloaded: the status line says
 `gone from disk`. A reload that fails says why, and `clv` doesn't try it again by itself until the
-file changes again. `r` still tries it. In a list, a file named on the command line that can't be
+file changes again. `r` still tries it. A list that you stopped with `esc` waits for the next change
+in the same way. In a list, a file named on the command line that can't be
 read again keeps its tile, and that counts as a reload that failed.
 
 A key that changes how a file looks (`D`, `[`, `{`, `s`), pressed on a file that has no such thing,

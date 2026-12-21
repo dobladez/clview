@@ -262,10 +262,10 @@ pub(super) fn run(
     loop {
         let wait = if !pending.is_empty() {
             ESCAPE_WAIT
-        } else if pager.reading.as_ref().is_some_and(|r| r.making.is_opening()) {
+        } else if pager.reading.as_ref().is_some_and(Reading::is_working) {
             // Opening a container's files: only a look for keys between them.
             Duration::ZERO
-        } else if pager.reading.is_some() {
+        } else if pager.reading.is_some() && !pager.relisting() {
             PROGRESS_EVERY.min(TICK)
         } else if pager.going_into.is_some() || pager.to_file.is_some() || pager.relayout.is_under_way() || pager.reloading.is_some() {
             POLL
@@ -284,6 +284,8 @@ pub(super) fn run(
         } else {
             TICK
         };
+        // A list made again behind the one on screen, whose tiles and copies go on, is looked at too.
+        let wait = if pager.relisting() { wait.min(PROGRESS_EVERY) } else { wait };
         // A room that changed is laid out for once it has held: wake then.
         let wait = pager.hold.due().map_or(wait, |at| wait.min(at.saturating_duration_since(Instant::now())));
         let wait = pager.tmux_check.map_or(wait, |at| wait.min(at.saturating_duration_since(Instant::now())));
@@ -339,21 +341,22 @@ pub(super) fn run(
                 pager.stop_seeking();
                 // Reading a container gone into, or waiting for a file to open: the keys that leave
                 // or go back stop it, and the keys that quit, quit. Nothing else moves meanwhile.
-                if pager.reading.is_some() || pager.going_into.is_some() || pager.to_file.is_some() {
-                    let relisting = pager.reading.as_ref().is_some_and(|reading| reading.relist.is_some());
+                let relisting = pager.relisting();
+                if (pager.reading.is_some() && !relisting) || pager.going_into.is_some() || pager.to_file.is_some() {
                     match pager.level.nav.command(key) {
                         Some(Command::Quit) => quit = true,
-                        // A list made again: `back` goes back too, Esc keeps the list as it was.
-                        Some(Command::Back) if relisting => {
-                            pager.stop_reading();
-                            pager.back()?;
-                        }
                         Some(Command::Back | Command::Leave) => pager.stop_reading(),
                         _ => {}
                     }
                     if quit {
                         break;
                     }
+                    continue;
+                }
+                // The list on screen made again meanwhile, maybe by itself: the keys are for the list as
+                // it is. Esc stops that, unless it is for what the reader is in the middle of.
+                if relisting && !pager.occupied() && pager.level.nav.command(key) == Some(Command::Leave) {
+                    pager.stop_reading();
                     continue;
                 }
                 let mut step = pager.level.nav.key(key);
@@ -2837,6 +2840,16 @@ struct Reading {
     relist: Option<u64>,
     /// How many approvals the reader had given as it began ([`Level::as_of`]).
     as_of: usize,
+    /// A list made again, whole, that waits to show until the reader is done ([`Pager::read_on`]).
+    held: bool,
+}
+
+impl Reading {
+    /// Whether it has work to do now: files of a container to open, or for a list made again, the next
+    /// path given. Not while it waits for a container that reads itself, or for the reader.
+    fn is_working(&self) -> bool {
+        self.making.is_opening() || (self.relist.is_some() && !self.held && !self.making.is_waiting())
+    }
 }
 
 /// The file on screen being opened again ([`Pager::reload`], [`Pager::reopen`]).
@@ -3411,7 +3424,7 @@ impl Pager<'_> {
                 self.level.nav.message = Some(format!("opening {name}…"));
                 self.draw()?;
                 let making = opener.make(Recipe::Container(container), HashMap::new());
-                self.reading = Some(Reading { name, making, since: Instant::now(), relist: None, as_of: self.settings.approvals.get() });
+                self.reading = Some(Reading { name, making, since: Instant::now(), relist: None, as_of: self.settings.approvals.get(), held: false });
                 self.read_on(opener)?;
             }
         }
@@ -3585,6 +3598,7 @@ impl Pager<'_> {
     /// list of its own, once read ([`Pager::read_on`]). What was on screen stops rendering, and
     /// waits to be gone back to.
     fn open(&mut self, at: usize, opener: &Opener<'_, '_>) -> Result<(), String> {
+        self.drop_relist();
         // One that did not open is tried again, in the list too.
         self.retry(Some(at));
         // A file changed on disk since the list opened it is opened again first, and so is one that
@@ -3608,7 +3622,7 @@ impl Pager<'_> {
                 self.level.nav.message = Some(format!("opening {name}…"));
                 self.draw()?;
                 let making = opener.make(Recipe::Container(container), HashMap::new());
-                self.reading = Some(Reading { name, making, since: Instant::now(), relist: None, as_of: self.settings.approvals.get() });
+                self.reading = Some(Reading { name, making, since: Instant::now(), relist: None, as_of: self.settings.approvals.get(), held: false });
                 self.read_on(opener)?;
                 return Ok(());
             }
@@ -3623,15 +3637,27 @@ impl Pager<'_> {
     /// made again ([`Pager::relist`]). A list made again for a level no longer on screen is dropped.
     /// Whether the screen changed.
     fn read_on(&mut self, opener: &Opener<'_, '_>) -> Result<bool, String> {
+        // In the middle of something, or with a tile being rendered to be copied, which the new list
+        // would stop.
+        let occupied = self.occupied() || self.copier.request(self.level.id).is_some();
         let Some(gone_into) = self.reading.as_mut() else { return Ok(false) };
         if gone_into.relist.is_some_and(|level| level != self.level.id) {
-            self.reading = None;
-            self.auto_reloading = false;
+            self.drop_relist();
             return Ok(false);
         }
-        let said = match opener.make_on(&mut gone_into.making, Some(Instant::now() + PROGRESS_EVERY)) {
+        let relisting = gone_into.relist.is_some();
+        // A list made again leaves the keys to the reader: past a first look, a moment at a time.
+        let slice = if relisting && gone_into.since.elapsed() >= PROGRESS_EVERY { POLL } else { PROGRESS_EVERY };
+        let said = match opener.make_on(&mut gone_into.making, Some(Instant::now() + slice)) {
+            // Made again while the reader types, or reads the keys: it shows once they are done.
+            Made::Done if relisting && occupied => {
+                gone_into.held = true;
+                return Ok(false);
+            }
             Made::Done => None,
-            _ if gone_into.relist.is_some() => Some(RELOADING.to_owned()),
+            // What a key said meanwhile stays, until the next one.
+            _ if relisting && self.level.nav.message.is_some() => return Ok(false),
+            _ if relisting => Some(RELOADING.to_owned()),
             Made::Reading { read, of } => Some(reading(&gone_into.name, read, of)),
             Made::Opening(done) if gone_into.since.elapsed() >= PROGRESS_AFTER => Some(opened(&gone_into.name, done)),
             Made::Opening(_) => Some(format!("opening {}…", gone_into.name)),
@@ -3691,9 +3717,11 @@ impl Pager<'_> {
     /// count to a row stay. A list with nothing left in it keeps this one, and says so. Whether the
     /// screen changed.
     fn relist(&mut self, found: Found, recipe: Recipe) -> Result<bool, String> {
-        if self.level.nav.message.as_deref() == Some(RELOADING) {
-            self.level.nav.message = None;
-        }
+        // What a key said while it was made stays, but not what the draw says of a tile, which it says
+        // again if it is still so.
+        let noted =
+            |said: &String| self.failed.iter().any(|(_, why)| why == said) || self.sent.iter().any(|sent| sent.warning.as_ref() == Some(said));
+        let said = self.level.nav.message.take().filter(|said| said != RELOADING && !noted(said));
         let Found { items, left_out, warnings, directories, unreopened, .. } = found;
         self.say_later(warnings, &left_out);
         if items.is_empty() {
@@ -3711,6 +3739,8 @@ impl Pager<'_> {
         });
         let picked = picked.filter(|picked| !picked.is_empty());
         let last = items.len().saturating_sub(1);
+        // Where the screen starts: at the same tile, or if it is gone, at the one now at its place.
+        let (top, top_at) = (place(old.nav.pages.get(old.nav.top).copied()), old.nav.top);
         // Gone, the tile now at its place.
         let chosen = old.nav.chosen().map(|tile| place(Some(tile)).unwrap_or(tile.min(last)));
         let filter = old
@@ -3730,7 +3760,10 @@ impl Pager<'_> {
         level.from = from;
         level.depth = depth;
         level.nav.hint = hint;
-        level.nav.message = left_out_note(&left_out);
+        level.nav.message = said.or_else(|| left_out_note(&left_out));
+        level.nav.notice = self.level.nav.notice.take();
+        // `r` not drawn yet, for a list made within its pass: all of the screen is still to be written.
+        level.nav.rerender = self.level.nav.rerender;
         let nav = &mut level.nav;
         match filter {
             Some((text, typing, before, last, chosen_before)) => {
@@ -3743,6 +3776,7 @@ impl Pager<'_> {
                 nav.at = position.unwrap_or(at).min(nav.pages.len().saturating_sub(1));
             }
         }
+        nav.top = top.and_then(|top| nav.pages.iter().position(|tile| *tile == top)).unwrap_or(top_at);
         self.relayout.forget();
         let gone = std::mem::replace(&mut self.level, level);
         let id = gone.id;
@@ -3991,19 +4025,26 @@ impl Pager<'_> {
     /// file to go into, which, begun, goes on opening for its tile.
     fn stop_reading(&mut self) {
         self.arriving = None;
-        self.auto_reloading = false;
+        let auto = std::mem::take(&mut self.auto_reloading);
         if let Some(GoingInto { name, .. }) = self.going_into.take() {
             self.level.nav.message = Some(format!("stopped opening {name}"));
         }
         if let Some(ToFile { name, .. }) = self.to_file.take() {
             self.level.nav.message = Some(format!("stopped opening {name}"));
         }
-        if let Some(Reading { name, making, relist, .. }) = self.reading.take() {
+        if let Some(Reading { name, making, relist, as_of, .. }) = self.reading.take() {
             making.release();
             self.level.nav.message = match relist {
                 Some(_) => {
-                    // Stopped by the reader: not made again until something else is allowed.
-                    self.level.as_of = self.settings.approvals.get();
+                    // Stopped by the reader: not made again until something else is allowed, since it
+                    // began too, or for auto-reload, until something changes on disk, as after a reload
+                    // that failed.
+                    self.level.as_of = as_of;
+                    if self.settings.auto_reload.get() {
+                        let tried = if auto { std::mem::take(&mut self.auto_tried) } else { self.changes(true) };
+                        self.auto_failed = Some(tried);
+                        self.settle = None;
+                    }
                     Some("stopped reloading".into())
                 }
                 None => {
@@ -4013,6 +4054,22 @@ impl Pager<'_> {
                     Some(format!("stopped opening {name}"))
                 }
             };
+        }
+    }
+
+    /// Whether the list on screen is being made again ([`Pager::relist_by`]).
+    fn relisting(&self) -> bool {
+        self.reading.as_ref().is_some_and(|reading| reading.relist.is_some())
+    }
+
+    /// The list being made again, if one is, let go of: the reader leaves the list. What it was made
+    /// again for is seen again once they come back to it.
+    fn drop_relist(&mut self) {
+        let Some(Reading { making, .. }) = self.reading.take_if(|reading| reading.relist.is_some()) else { return };
+        making.release();
+        self.auto_reloading = false;
+        if self.level.nav.message.as_deref() == Some(RELOADING) {
+            self.level.nav.message = None;
         }
     }
 
@@ -4065,6 +4122,7 @@ impl Pager<'_> {
     /// terminal: going back to it opens it anew.
     fn back(&mut self) -> Result<(), String> {
         let Some(parent) = self.parents.pop() else { return Ok(()) };
+        self.drop_relist();
         self.relayout.forget();
         let left = std::mem::replace(&mut self.level, parent);
         // What it read its files with goes; what they render with, with its pool.
@@ -4378,20 +4436,18 @@ impl Pager<'_> {
         !now.is_empty() && now.iter().all(|change| failed.contains(change))
     }
 
-    /// Whether the reader is in the middle of something that a reload would get in the way of: the
-    /// keys on screen, the links' labels, a number, a search or a filter being typed, or a file or a
-    /// list being opened.
-    fn busy(&self) -> bool {
+    /// Whether the reader is in the middle of something that takes their keys: the keys on screen, the
+    /// links' labels, a number, a search or a filter being typed.
+    fn occupied(&self) -> bool {
         let nav = &self.level.nav;
         let typing = nav.search.as_ref().is_some_and(Search::typing) || nav.filter.as_ref().is_some_and(|filter| filter.typing);
-        nav.help
-            || nav.hints.is_some()
-            || !nav.typed.is_empty()
-            || typing
-            || self.reading.is_some()
-            || self.going_into.is_some()
-            || self.to_file.is_some()
-            || self.reloading.is_some()
+        nav.help || nav.hints.is_some() || !nav.typed.is_empty() || typing
+    }
+
+    /// Whether a reload would get in the way of something: of what the reader is in the middle of
+    /// ([`Pager::occupied`]), or of a file or a list being opened.
+    fn busy(&self) -> bool {
+        self.occupied() || self.reading.is_some() || self.going_into.is_some() || self.to_file.is_some() || self.reloading.is_some()
     }
 
     /// Auto-reload, once the change it holds is due: the stamps looked at again, and if they held
@@ -4532,6 +4588,10 @@ impl Pager<'_> {
         if let Some(consent) = own.as_ref().filter(|consent| (consent.given)()) {
             self.level.nav.message = Some(self.approved(consent));
             self.level.as_of = 0;
+            // After a list being made again too, which would take the count it began with.
+            if let Some(reading) = &mut self.reading {
+                reading.as_of = 0;
+            }
             return;
         }
         // A refusal only as the status line said it when `A` came, so that `A` allows what the
@@ -4586,8 +4646,7 @@ impl Pager<'_> {
             // Asked first: a tile that opens between the two questions is looked at on the next pass.
             let opening = self.level.items.iter().any(opening);
             if self.level.items.iter().any(allowed_since) {
-                // Read on now, before the list is drawn: once it is on screen, the reader's keys are
-                // for it, and none moves a list being read.
+                // Read on now, before the list is drawn, so that one quickly made shows at once.
                 return Ok(self.relist_allowed(opener) && self.read_on(opener)?);
             }
             if !opening {
@@ -4622,7 +4681,8 @@ impl Pager<'_> {
     /// ([`Pager::read_on`]).
     fn relist_by(&mut self, making: Making) {
         let as_of = self.settings.approvals.get();
-        self.reading = Some(Reading { name: self.level.name.clone(), making, since: Instant::now(), relist: Some(self.level.id), as_of });
+        self.reading =
+            Some(Reading { name: self.level.name.clone(), making, since: Instant::now(), relist: Some(self.level.id), as_of, held: false });
     }
 
     /// `job`, which opens the file on screen again, begun: what it opens takes this one's place
