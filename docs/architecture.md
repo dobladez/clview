@@ -1710,6 +1710,7 @@ was opened by, where it has them, and its name, the second of two tiles alike in
 level no longer on screen is dropped. An empty result keeps the old level and says so. A path given
 that couldn't be opened again keeps its old item, and its reason goes in `Found::unreopened`: the
 list shows, but has not reloaded, and says why.
+What the relists leave out goes in `Pager::later`, each reason once (`Pager::say_later`).
 Esc stops the relist (`Pager::stop_reading`), and `back` stops it and goes back. `Pager::open` asks
 `Opener::again` for a tile whose file changed since it was opened, or asked for what is allowed
 now, and goes into the file opened again.

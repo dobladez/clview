@@ -991,6 +991,30 @@ fn auto_reload_waits_while_a_search_is_typed() {
     assert!(view.finish().success());
 }
 
+/// A file left out of a list each time auto-reload makes the list again is said once at the end, not
+/// once for each time.
+#[test]
+fn auto_reload_says_a_file_left_out_of_a_list_once_however_often_it_is_made_again() {
+    if !pty_works() {
+        return;
+    }
+    let dir = pdfs("auto-left-out", &["a.pdf", "aa.pdf"]);
+    std::fs::write(dir.join("bad.png"), b"\x89PNG\r\n\x1a\nno picture").unwrap();
+    let mut view = Session::start(&dir, &["--protocol", "kitty", "--auto-reload"], 100, 60);
+    view.wait_until("the list", |t| drawn(t, "1/2"));
+    for (n, name) in ["b.pdf", "c.pdf", "d.pdf"].into_iter().enumerate() {
+        std::fs::write(dir.join(name), crate::fixtures::letter(name, 1)).unwrap();
+        view.wait_until("made again", |t| last_bar(t).contains(&format!(" 1/{} ", n + 3)));
+    }
+    view.press("q");
+    assert!(view.finish().success());
+    // Once the screen is back: the status line names the file too, while the list is on screen.
+    let text = view.text();
+    let end = text.rsplit("\x1b[?1049l").next().unwrap_or_default();
+    assert_eq!(end.matches("bad.png").count(), 1, "{end:?}");
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
 /// An auto-reload that fails says why, and the change, and isn't tried again by itself until the
 /// file changes again.
 #[test]

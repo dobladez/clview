@@ -24,7 +24,7 @@
 //! inside tmux, the pager asks tmux after writing whether everything reached the terminal.
 //! `docs/architecture.md` has the details.
 
-use std::collections::{HashMap, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::atomic::Ordering;
@@ -3642,7 +3642,7 @@ impl Pager<'_> {
             return Ok(changed);
         }
         let Found { items, left_out, warnings, directories, unlisted, .. } = found;
-        self.later.extend(warnings.into_iter().chain(left_out.iter().map(|(_, why)| why.clone())));
+        self.say_later(warnings, &left_out);
         if items.is_empty() {
             self.arriving = None;
             // Not gone into: it lets go of what it read, and is read again the next time.
@@ -3672,6 +3672,14 @@ impl Pager<'_> {
         Ok(true)
     }
 
+    /// `warnings`, and why each of the files `left_out` was, to say once the screen is back: each once,
+    /// however many times a list is made again.
+    fn say_later(&mut self, warnings: Vec<String>, left_out: &[(String, String)]) {
+        let mut known: HashSet<String> = self.later.iter().cloned().collect();
+        let said = warnings.into_iter().chain(left_out.iter().map(|(_, why)| why.clone()));
+        self.later.extend(said.filter(|said| known.insert(said.clone())));
+    }
+
     /// The list on screen made again (`r`), from what `found`, in place of this one: its tiles sent
     /// again. The tile the reader is on, the filter and the tiles `--pages` picked are kept by their
     /// names; a tile gone leaves the reader on the one now at its place, or the last. The zoom and the
@@ -3682,7 +3690,7 @@ impl Pager<'_> {
             self.level.nav.message = None;
         }
         let Found { items, left_out, warnings, directories, unreopened, .. } = found;
-        self.later.extend(warnings.into_iter().chain(left_out.iter().map(|(_, why)| why.clone())));
+        self.say_later(warnings, &left_out);
         if items.is_empty() {
             self.level.nav.message = Some(format!("nothing left in {} that {} shows", recipe.name(), crate::NAME));
             self.auto_reloaded(false);

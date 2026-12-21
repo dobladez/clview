@@ -53,6 +53,7 @@ works today. A version's section becomes the notes of its
   release, `12` then `g` could go to the first page.
 - A list with more than 16 files on screen that don't open, such as PDFs with a password, is no
   longer drawn over and over.
+- When you quit, clv says once why it left a file out of a list, not once for each reload.
 - `clv --print-config` writes the external tools that clv ships, commented out, among the tables
   of your own config, which keep their order. Before this release, a config with one table of its
   own hid them all. A table of yours with a tool's name takes that tool's place among them.
