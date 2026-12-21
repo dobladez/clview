@@ -60,7 +60,7 @@ fails while it disagrees with them.
 | 0022 | [Show a format through a command from the config](0022-show-a-format-through-a-command-from-the-config.md) | Done |
 | 0023 | [Choose a file's backend by what its claim rests on, and say why](0023-choose-a-files-backend-by-what-its-claim-rests-on.md) | Done |
 | 0024 | [Ship more external tools: pandoc, Weavon and D2](0024-ship-more-external-tools-pandoc-and-d2.md) | Done |
-| 0025 | [Name an external tool's output, and ship LilyPond and LaTeX to PDF as presets](0025-external-tools-without-a-shell.md) | Implementing |
+| 0025 | [Name an external tool's output, and ship LilyPond and LaTeX to PDF as presets](0025-external-tools-without-a-shell.md) | Done |
 | 0026 | [Lay a list's Markdown, HTML and Org tile out from the start of its file](0026-lay-a-lists-document-tile-out-from-the-start-of-its-file.md) | Draft |
 | 0027 | [Show a document's first page before its whole layout](0027-show-a-documents-first-page-before-its-whole-layout.md) | Draft |
 

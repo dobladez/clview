@@ -219,6 +219,10 @@ ignored), 13 of the docs, 519 integration tests.
 
 ## The owner's check in kitty (2026-12-21)
 
+- The owner checked the manual items with two scores and an article written for it: the scores in a
+  list, the article through Tectonic and through pandoc, the card without `lilypond`, and `f` from
+  a Markdown file to both. The config was the owner's own, which approves neither preset, not a
+  fresh one. Its autosave file named neither after the checks.
 - In a list of two LaTeX files, the owner approved the first on its card, went to the next with
   `→`, and back with `←`. The first showed its card again, and `A` said that nothing asked to be
   approved. The list's item kept the page that asked: only `Esc` makes the list again

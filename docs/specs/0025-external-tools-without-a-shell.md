@@ -1,6 +1,6 @@
 # Spec-0025: Name an external tool's output, and ship LilyPond and LaTeX to PDF as presets
 
-- **Status:** Implementing
+- **Status:** Done
 - **Date:** 2026-12-18
 - **Related:** [Spec-0022](0022-show-a-format-through-a-command-from-the-config.md), which made
   external tools; [Spec-0024](0024-ship-more-external-tools-pandoc-and-d2.md), which found the need
@@ -318,14 +318,14 @@ LilyPond's Scheme. A LaTeX document can make Tectonic write any file that the re
 - [x] The quality gates in [`CONTRIBUTING.md`](../../CONTRIBUTING.md#quality-gates) pass.
 - [x] Tests added, each seen failing without the change: name them. The implementation notes name
   each, with the revert that failed it.
-- [ ] Manual: in kitty, with Homebrew's LilyPond and a fresh `XDG_CONFIG_HOME`, open a directory of
+- [x] Manual: in kitty, with Homebrew's LilyPond and a fresh `XDG_CONFIG_HOME`, open a directory of
   two scores. Each tile asks. Go into one: the card warns, and `A` shows its pages and says
   `LilyPond approved for this file`. `f` says `no links on screen`. Back in the list, the other
   tile still asks. The autosave file names no `lilypond`.
-- [ ] Manual: in kitty, with `tectonic` and `pandoc` on `PATH` and neither approved, open a `.tex`.
+- [x] Manual: in kitty, with `tectonic` and `pandoc` on `PATH` and neither approved, open a `.tex`.
   The card warns and asks for `tectonic`, and `A` shows TeX's PDF. With
   `approve-tools = ["pandoc"]` alone, the HTML shows without a card.
-- [ ] Manual: with `lilypond` off `PATH`, `clv --help` names `lilypond` in its row, and a `.ly`
+- [x] Manual: with `lilypond` off `PATH`, `clv --help` names `lilypond` in its row, and a `.ly`
   shows the card `"lilypond" is not installed`.
 - [x] Manual: with `TECTONIC_CACHE_DIR` set to an empty directory, and the network, `sample2e.tex`
   shows within 120 s. Else the cause is known, and the manual says what to do. A document of 5
