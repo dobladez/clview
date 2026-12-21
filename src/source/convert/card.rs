@@ -1,8 +1,9 @@
 //! The notice cards that the external tools show in place of a file: a blue-gray band with a notice
 //! sign and a title, over a light gray card that says why. A card must never look like a document.
 //! Each is an SVG drawing, for the backend that shows drawings. The sign is drawn with shapes,
-//! never a glyph, which a font may not have. A program's name, and what the config keeps, are code
-//! ([`code`]): written in a monospace font, as code looks, with no backticks.
+//! never a glyph, which a font may not have. A program's name, what it says when it fails, and what
+//! the config keeps, are code ([`code`]): written in a monospace font, as code looks, with no
+//! backticks.
 
 /// The band's blue-gray, which the card's border shares.
 const BAND_COLOR: &str = "#dde6f0";
@@ -53,7 +54,7 @@ pub(super) fn words(text: impl Into<String>) -> Run {
     Run { text: text.into(), code: false }
 }
 
-/// `text` as code, in a monospace font: a program's name, a path, what the config keeps.
+/// `text` as code, in a monospace font: a program's name and what it says, a path, what the config keeps.
 pub(super) fn code(text: impl Into<String>) -> Run {
     Run { text: text.into(), code: true }
 }

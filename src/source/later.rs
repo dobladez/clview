@@ -53,7 +53,7 @@ impl Reopen {
             Self::Held { path, head, again, bounded, start, beside } => {
                 let rest = Rest::Held { again: again.clone(), bounded: bounded.clone(), start: start.clone(), beside: beside.clone() };
                 // A list's file, never a document's fenced block.
-                Ok(Input { path: path.clone(), head: head.clone(), rest, fence: None, made: false })
+                Ok(Input { path: path.clone(), head: head.clone(), rest, fence: None, made: false, refusals: None })
             }
         }
     }
@@ -70,10 +70,10 @@ impl Input {
     /// is a regular file, but on macOS opening its path again goes on from where this has read to.
     /// The file comes back boxed, since it is larger than a `Reopen`.
     pub(crate) fn later(self) -> Result<Reopen, Box<Self>> {
-        let Self { path, head, rest, fence, made } = self;
+        let Self { path, head, rest, fence, made, refusals } = self;
         match rest {
             Rest::File(file) if file.metadata().is_ok_and(|m| m.is_file()) && has_a_path_of_its_own(&path) => Ok(Reopen::Disk(path)),
-            Rest::File(file) => Err(Box::new(Self { path, head, rest: Rest::File(file), fence, made })),
+            Rest::File(file) => Err(Box::new(Self { path, head, rest: Rest::File(file), fence, made, refusals })),
             Rest::Held { again, bounded, start, beside } => Ok(Reopen::Held { path, head, again, bounded, start, beside }),
         }
     }
@@ -348,6 +348,12 @@ impl Later {
     /// a file not yet opened stays as it was, unopened or waiting its turn.
     pub(crate) fn peek(&self) -> Option<Result<Rc<dyn Source>, String>> {
         self.0.known().cloned()
+    }
+
+    /// Whether it is being opened, or waits its turn to be: what it opens to may have read what the
+    /// reader allowed before a key changed it.
+    pub(crate) fn opening(&self) -> bool {
+        matches!(*lock(&self.0.slot.stage), Stage::Queued | Stage::Opening)
     }
 }
 

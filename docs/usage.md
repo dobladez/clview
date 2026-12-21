@@ -2080,6 +2080,14 @@ again approves it. The [autosave file](#the-config-file) keeps the choice, as `a
 saved. `approve-tools = ["graphviz", "pandoc"]` in the config, or `--approve-tools graphviz,pandoc`,
 approves them too. clv takes either with any file, since any document's blocks may need a tool.
 
+An approval reaches the pages that you left too. When you go back to a page or a list that waited
+for the external tool, clv opens it again with the tool.
+
+If the external tool then fails, the card says so in place of its question: the band says `"dot"
+can't show this file`, and the gray card gives the reason, with what the program wrote to its
+stderr. Correct the file, then press `r`. `r` runs the tool again, though the file did not change:
+the error may be in another file that this one includes.
+
 **A tool that a file can turn against you.** Two presets run a program that a file can turn
 against you:
 

@@ -36,6 +36,11 @@ works today. A version's section becomes the notes of its
 - A file from a list whose external tool you approved shows its pages when you come to it with `→`,
   `←`, `L` or `H`. Before this release, clv showed the card that asks again, and `A` said that
   nothing asked to be approved. The status line there also names the key that approves the tool.
+- After you approve an external tool with `A`, clv draws again every page and tile that waited for
+  the tool, when you come back to it. Before this release, a Markdown page that you left through a
+  link kept its block as code. So did a page that clv was reloading when you pressed `A`.
+- When an external tool that you approved can't show a file, the card says why. `r` tries again.
+  Before this release, the card went on asking for `A`, which did nothing.
 - When a file that you opened through a link gets a new target, the status line says that the file
   changed, and `r` and auto-reload show the new target. Before this release, clv went on with the
   link's old target. In a list, a tile's link does the same.

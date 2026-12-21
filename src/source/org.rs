@@ -484,6 +484,10 @@ impl Source for Shown {
         self.0.find(anchor)
     }
 
+    fn allowed_since(&self) -> bool {
+        self.0.allowed_since()
+    }
+
     fn texts(&self) -> Option<Box<dyn Texts>> {
         self.0.texts()
     }

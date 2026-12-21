@@ -426,8 +426,10 @@ by default, otherwise a `Consent`. It holds the name to show, the option and the
 the choice, and two closures: `allow`, which approves it in the backend, and `given`, which says
 whether it is approved now. `once` says that it approves the file alone: the viewer then keeps
 nothing for the autosave file. The viewer names nothing that it approves: the `approve-tool`
-command calls `allow`, puts the option's value in the autosave file unless `once`, and opens the
-file again ([External tools](#external-tools-convertrs)).
+command calls `allow`, and puts the option's value in the autosave file unless `once`.
+`Source::allowed_since` says whether the reader has approved, since the source was opened, something
+that it was opened without. By default, that is its own consent. A document answers for its pictures and
+blocks. The pager then opens the file again ([External tools](#external-tools-convertrs)).
 
 A source may name its pages too: `Source::label`, `None` by default, which a presentation's steps
 give (`slide 7, step 2 of 3`). The pager asks it of each page once, when it makes a level
@@ -1334,15 +1336,34 @@ checked to name one file in `{outdir}`, the directory `out` of the `Private` dir
   first one not yet approved, for the next `A`. The words name the external tool first
   (`Graphviz not run: A approves it`), so a status line cut at 80 columns keeps the name. It calls
   the consent's `allow`, keeps the value for the autosave file
-  (`Settings::allowed`), and opens the file again: by its path, or for a file held in another, by
-  the consent's `again` (`reopener`, which reads it again from its holder through `Reopen`, as a
-  list's tile is), or by the list's tile it was opened from (`Level::later`, `Later::again`), for a
-  document whose block was refused. In a list, `asked_again` makes the list
-  again, with the tiles that asked left out of the old ones, so that they open anew. `L` and `H`
-  pass over the list, which isn't made again then, and its item still holds the page that asked.
-  So `Opener::again` gives them the item anew (`Later::anew`) once its consent is given
-  (`allowed_since`). The conversion comes from the converters' cache. Through a
-  pipe, `view` refuses a source that has a consent, and names the option.
+  (`Settings::allowed`), and counts one more approval (`Settings::approvals`). Through a pipe,
+  `view` refuses a source that has a consent, and names the option.
+- **What an approval makes again.** `A` opens nothing itself. On every pass of the pager's loop,
+  `Pager::allowed_on` compares the count of approvals with the count that the level on screen was
+  made with (`Level::as_of`). Where they differ, it asks `Source::allowed_since`, and opens again
+  what was opened without the tool. So the way back to a page doesn't matter: `Backspace`, a link
+  or a file opened again. The check waits for what is under way (a reload, a layout, a list being
+  read, a file waited for), since that may have read the old answer. A job takes the count when it
+  starts, and gives it to the level only when it ends. So the check runs again for a job that was
+  dropped, and never runs twice for one that ended, even in an error.
+  - A file opens again (`Pager::reopen`) by its path, or for a file held in another, by the
+    consent's `again` (`reopener`, which reads it again from its holder through `Reopen`, as a list's
+    tile is), or by the list's tile it was opened from (`Level::later`, `Later::again`), for a
+    document whose block was refused.
+  - A list is made again (`Pager::relist_allowed`). It keeps its tiles, except those that asked,
+    those opened without the tool, and those that are opening now (`Later::opening`): these open
+    anew. The same pass reads the new list on (`Pager::read_on`), before it draws. A list on screen
+    that is still being read drops the reader's keys. `L` and `H` pass over the list, which isn't made again then, and its item still holds
+    the page that asked. So `Opener::again` gives them the item anew (`Later::anew`).
+  - A document knows what its pictures were refused for. `Pictures` opens each one with a list
+    (`Input::refusing_into`), and `asked` adds the consent to it (`Input::refuse`). The document keeps the list
+    from its last layout, and the Org and epub backends ask the document that they wrap.
+  - The conversion comes from the converters' cache.
+- **A tool that fails once it is approved.** The file can't take the card's place, and the card has
+  nothing left to ask. `Source::unopened` gives the page to show then, from the reason: a `Carded`
+  gives a card that says it (`Card::failed`), unless its consent isn't given yet. `reload_by` calls
+  it where the job fails. The converters' cache forgets its failures then (`Cache::forget_failures`),
+  so that `r` runs the tool again.
 - **A preset with a warning** (`Converter::warning`, from `WARNINGS` by program: LilyPond's and
   Tectonic's)
   is approved for one file at a time

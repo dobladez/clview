@@ -52,7 +52,7 @@ use std::io::{Read, Seek};
 use std::ops::{Deref, Range};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, PoisonError};
 
 use crate::args::{OptionSpec, OwnedOptions, Parsed};
 pub(crate) use dir::Directory;
@@ -389,6 +389,13 @@ pub(crate) struct Consent {
     /// None where nothing holds it.
     pub(crate) again: Option<Reopener>,
 }
+
+/// What opens the page that says why a file wasn't opened, given that ([`Source::unopened`]).
+pub(crate) type Unopened = Box<dyn FnOnce(&str) -> Result<Box<dyn Source + Send>, String> + Send>;
+
+/// Where what a file's pictures are refused for want of the reader's consent is said, for the
+/// document that refers to them ([`Input::refusing_into`]).
+pub(crate) type Refusals = Arc<Mutex<Vec<Consent>>>;
 
 /// How a file that asked is opened again ([`Consent::again`]).
 pub(crate) type Reopener = Arc<dyn Fn(&Parsed<'_>, Room) -> Result<Box<dyn Source + Send>, String> + Send + Sync>;
@@ -754,6 +761,9 @@ pub(crate) struct Input {
     /// Whether a program of the machine made it, or made the file it was made from
     /// ([`Backend::runs_programs`]).
     made: bool,
+    /// For a document's picture, where the backend that refuses it for want of the reader's consent
+    /// says for what ([`Input::refuse`]).
+    refusals: Option<Refusals>,
 }
 
 /// The rest of a file being opened.
@@ -800,7 +810,7 @@ impl Input {
         let mut rest = File::open(path).map_err(error)?;
         let mut head = Vec::new();
         Read::by_ref(&mut rest).take(HEAD).read_to_end(&mut head).map_err(error)?;
-        Ok(Self { path: path.to_owned(), head, rest: Rest::File(rest), fence: None, made: false })
+        Ok(Self { path: path.to_owned(), head, rest: Rest::File(rest), fence: None, made: false, refusals: None })
     }
 
     /// The file at `path` in another, which starts with `head` (its first [`HEAD`] bytes, or all
@@ -810,7 +820,7 @@ impl Input {
         expect(dead_code, reason = "only what a backend hands another is held so")
     )]
     fn held(path: String, head: Vec<u8>, again: Again) -> Self {
-        Self { path, head, rest: Rest::Held { again, bounded: None, start: None, beside: None }, fence: None, made: false }
+        Self { path, head, rest: Rest::Held { again, bounded: None, start: None, beside: None }, fence: None, made: false, refusals: None }
     }
 
     /// [`Input::held`], for a holder that can stop reading the file at a bound ([`Bounded`]).
@@ -819,7 +829,7 @@ impl Input {
         expect(dead_code, reason = "only archives, books and documents' pictures are held so")
     )]
     fn held_bounded(path: String, head: Vec<u8>, again: Again, bounded: Bounded) -> Self {
-        Self { path, head, rest: Rest::Held { again, bounded: Some(bounded), start: None, beside: None }, fence: None, made: false }
+        Self { path, head, rest: Rest::Held { again, bounded: Some(bounded), start: None, beside: None }, fence: None, made: false, refusals: None }
     }
 
     /// This file, made by a program of the machine if `made`, or from a file that was
@@ -840,6 +850,24 @@ impl Input {
     )]
     pub(crate) fn made(&self) -> bool {
         self.made
+    }
+
+    /// This file, a document's picture: what it is refused for is said in `refusals`.
+    #[cfg_attr(not(feature = "word"), expect(dead_code, reason = "only documents show pictures"))]
+    pub(crate) fn refusing_into(self, refusals: &Refusals) -> Self {
+        Self { refusals: Some(refusals.clone()), ..self }
+    }
+
+    /// Say that this file, a document's picture, is refused until the reader gives `consent`: the
+    /// document is opened again once it is given ([`Source::allowed_since`]).
+    #[cfg_attr(not(feature = "convert"), expect(dead_code, reason = "only external tools ask for a consent"))]
+    pub(crate) fn refuse(&self, consent: Consent) {
+        let Some(refusals) = &self.refusals else { return };
+        let mut refusals = refusals.lock().unwrap_or_else(PoisonError::into_inner);
+        // Once for each, however many pictures ask for it.
+        if !refusals.iter().any(|known| known.option == consent.option && known.value == consent.value) {
+            refusals.push(consent);
+        }
     }
 
     /// This held file, a document's fenced block in `language` ([`Input::fence`]).
@@ -995,13 +1023,13 @@ impl Input {
         expect(dead_code, reason = "only images, drawings, documents and archives read their file again")
     )]
     pub(crate) fn reopenable(self) -> Result<Reopenable, String> {
-        let Self { path, head, rest, fence, made } = self;
+        let Self { path, head, rest, fence, made, refusals } = self;
         match rest {
             Rest::File(mut file) if file.metadata().is_ok_and(|m| m.is_file()) => {
                 file.rewind().map_err(|e| format!("{path}: {e}"))?;
                 Ok(Reopenable::Disk(file))
             }
-            Rest::File(file) => Self { path, head, rest: Rest::File(file), fence, made }.bytes().map(Reopenable::Bytes),
+            Rest::File(file) => Self { path, head, rest: Rest::File(file), fence, made, refusals }.bytes().map(Reopenable::Bytes),
             Rest::Held { again, .. } => Ok(Reopenable::Again(again)),
         }
     }
@@ -1493,6 +1521,18 @@ pub(crate) trait Source {
     /// What the reader must allow before it shows the file, where it is a page that asks for that
     /// ([`Consent`]) and not the file. None by default.
     fn consent(&self) -> Option<Consent> {
+        None
+    }
+    /// Whether the reader has allowed, since it was opened, what it was opened without: what its page
+    /// asks for ([`Source::consent`]), or what a document's picture was refused for. It is no longer
+    /// what its file shows, and the viewer opens it again.
+    fn allowed_since(&self) -> bool {
+        self.consent().is_some_and(|consent| (consent.given)())
+    }
+    /// For a page in place of the file ([`Source::stands_in`]), what opens another in its place, laid
+    /// out for `room`, once the file can't be opened: one that says why, where this one would go on
+    /// asking for what is allowed. None by default: this one stays, and the status line says why.
+    fn unopened(&self, _room: Room) -> Option<Unopened> {
         None
     }
     /// Why it shows a page in place of the file, where it does (a card that asks for a consent, or
@@ -2111,7 +2151,7 @@ pub(crate) mod tests {
         let mut head = Vec::new();
         let mut rest = File::from(std::os::fd::OwnedFd::from(stdout));
         Read::by_ref(&mut rest).take(HEAD).read_to_end(&mut head).unwrap();
-        let piped = Input { path: "yes".into(), head, rest: Rest::File(rest), fence: None, made: false };
+        let piped = Input { path: "yes".into(), head, rest: Rest::File(rest), fence: None, made: false, refusals: None };
         assert_eq!(piped.at_most(1 << 20).unwrap().map(|b| b.len()), None);
         yes.kill().unwrap();
         yes.wait().unwrap();

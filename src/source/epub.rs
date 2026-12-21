@@ -1630,6 +1630,10 @@ impl Source for Book {
         self.pages.find(anchor)
     }
 
+    fn allowed_since(&self) -> bool {
+        self.pages.allowed_since()
+    }
+
     fn texts(&self) -> Option<Box<dyn Texts>> {
         self.pages.texts()
     }

@@ -7918,6 +7918,239 @@ fn approve_tool_the_next_file_of_a_tool_approved_is_drawn() {
     assert!(view.finish().success());
 }
 
+/// How many pixels of the last page sent in `text` are `colour` exactly: whether a document's block
+/// that draws [`filled`] is drawn on it, or is code.
+#[cfg(all(feature = "convert", feature = "word"))]
+fn drawn_in(text: &str, colour: [u8; 3]) -> usize {
+    pages_sent(text).last().map_or(0, |page| page.pixels().filter(|pixel| pixel.0 == colour).count())
+}
+
+/// A page whose block stayed code is drawn when the reader comes back to it, where its external tool
+/// was approved meanwhile in a file that a link led to. The reader presses nothing more.
+#[cfg(all(feature = "convert", feature = "word"))]
+#[test]
+fn approve_tool_in_a_file_a_link_leads_to_draws_the_block_gone_back_to() {
+    if !pty_works() {
+        return;
+    }
+    let terminal = Terminal { path: Some(fake_dot("allow-linked")), ..KITTY };
+    let md = crate::view::tmp("approve-tool-linked", "a.md");
+    std::fs::write(&md, format!("# A graph\n\n[its file](g.dot)\n\n```dot\n{}\n```\n", filled("red"))).unwrap();
+    std::fs::write(md.with_file_name("g.dot"), dot_text("blue")).unwrap();
+    let mut view = Session::start_command(terminal, &format!("exec '{BIN}' '{}' --pager", md.display()), 80, 40);
+    view.wait_until("said", |t| t.contains("Graphviz not run: press \"A\" to allow \"dot\"") && drawn(t, "page 1/1"));
+    assert_eq!(drawn_in(&view.text(), [255, 0, 0]), 0, "code");
+    let before = follow(&mut view, 1, "s");
+    view.wait_until("its card", |t| t.get(before..).is_some_and(|t| card_placed(t, "\"dot\"")));
+    view.press("A");
+    view.wait_until("the linked graph", |t| t.get(before..).is_some_and(|t| corners(t).last() == Some(&[0, 0, 255])));
+    let before = view.text().len();
+    view.press("\x7f");
+    view.wait_until("the block drawn", |t| t.get(before..).is_some_and(|t| drawn_in(t, [255, 0, 0]) > 100));
+    // Drawn, and at rest: it isn't opened again and again.
+    view.wait_until("at rest", |t| t.get(before..).is_some_and(|t| drawn(t, "page 1/1") && !last_bar(t).contains("reloading")));
+    let (sent, wrote) = (transmitted(&view.text()), view.text().len());
+    std::thread::sleep(Duration::from_millis(600));
+    assert_eq!(transmitted(&view.text()), sent, "sent again");
+    assert!(!view.text().get(wrote..).unwrap_or_default().contains("reloading"), "opened again");
+    view.press("q");
+    assert!(view.finish().success());
+}
+
+/// A block whose external tool was approved is drawn when the reader comes back to its page, though
+/// a link was followed before the tool had drawn it. The tool waits for a file that the test writes.
+#[cfg(all(feature = "convert", feature = "word"))]
+#[test]
+fn approve_tool_then_a_link_before_it_is_drawn_draws_the_block_gone_back_to() {
+    if !pty_works() {
+        return;
+    }
+    let (bin, path) = nothing_installed("approve-tool-left");
+    let (go, started) = (bin.join("go"), bin.join("started"));
+    gated(&bin.join("dot"), &go, &started);
+    let terminal = Terminal { path: Some(path), ..KITTY };
+    let md = crate::view::tmp("approve-tool-left", "a.md");
+    std::fs::write(&md, format!("# A graph\n\n[another](b.md)\n\n```dot\n{}\n```\n", filled("red"))).unwrap();
+    std::fs::write(md.with_file_name("b.md"), "# Another\n\nWords.\n").unwrap();
+    let mut view = Session::start_command(terminal, &format!("exec '{BIN}' '{}' --pager", md.display()), 80, 40);
+    view.wait_until("said", |t| t.contains("Graphviz not run: press \"A\" to allow \"dot\"") && drawn(t, "page 1/1"));
+    view.press("A");
+    view.wait_until("the tool running", |t| t.contains("Graphviz approved") && started.exists());
+    let before = follow(&mut view, 1, "s");
+    view.wait_until("the other file", |t| t.get(before..).is_some_and(|t| last_bar(t).contains("b.md") && drawn(t, "page 1/1")));
+    std::fs::write(&go, "").unwrap();
+    let before = view.text().len();
+    view.press("\x7f");
+    view.wait_until("the block drawn", |t| t.get(before..).is_some_and(|t| drawn_in(t, [255, 0, 0]) > 100));
+    view.press("q");
+    assert!(view.finish().success());
+}
+
+/// The program `path`, a fake external tool that draws what it is fed, as [`fake_dot`]'s does: once
+/// the file `go` is there. It writes `started` as it starts.
+#[cfg(all(feature = "convert", feature = "word"))]
+fn gated(path: &Path, go: &Path, started: &Path) {
+    let sed = ["/usr/bin/sed", "/bin/sed"].into_iter().find(|sed| Path::new(sed).is_file()).unwrap();
+    let wait = format!("while [ ! -e '{}' ]; do /bin/sleep 0.05; done", go.display());
+    crate::bin::program(path, &format!("#!/bin/sh\n: > '{}'\n{wait}\nexec {sed} '/^digraph$/d'\n", started.display()));
+}
+
+/// An external tool approved while `r` opens the file again is approved for what `r` shows: the
+/// file, read in part before the approval, is opened once more. Its second block is drawn by a
+/// tool of the config, which waits for a file that the test writes, so that `A` comes once the first
+/// block was refused.
+#[cfg(all(feature = "convert", feature = "word"))]
+#[test]
+fn approve_tool_while_the_file_is_reloaded_draws_its_block() {
+    if !pty_works() {
+        return;
+    }
+    let bin = crate::view::tmp("approve-tool-reloaded", "bin");
+    std::fs::create_dir_all(&bin).unwrap();
+    let (slow, go, started) = (bin.join("slow"), bin.join("go"), bin.join("started"));
+    gated(&slow, &go, &started);
+    std::fs::write(&go, "").unwrap();
+    let config = bin.with_file_name("config.toml");
+    let table = format!("[tool.slow]\nextensions = [\"slow\"]\nfences = [\"slow\"]\nrun = [\"{}\"]\n", slow.display());
+    std::fs::write(&config, table).unwrap();
+    let terminal = Terminal { path: Some(fake_dot("allow-reloaded")), ..KITTY };
+    let md = bin.with_file_name("a.md");
+    let text = |fill: &str| format!("# Two\n\n```dot\n{}\n```\n\n```slow\n{}\n```\n", filled("red"), filled(fill));
+    std::fs::write(&md, text("blue")).unwrap();
+    let command = format!("exec '{BIN}' '{}' --pager --config '{}'", md.display(), config.display());
+    let mut view = Session::start_command(terminal, &command, 140, 40);
+    view.wait_until("said", |t| t.contains("Graphviz not run: press \"A\" to allow \"dot\"") && drawn(t, "page 1/1"));
+    let _ = std::fs::remove_file(&go);
+    let _ = std::fs::remove_file(&started);
+    std::fs::write(&md, text("#00ff00")).unwrap();
+    view.wait_until("changed", |t| last_bar(t).contains("changed on disk"));
+    view.press("r");
+    view.wait_until("the second block's tool running", |t| last_bar(t).contains("reloading…") && started.exists());
+    let before = view.text().len();
+    view.press("A");
+    view.wait_until("asked again", |t| t.get(before..).is_some_and(|t| last_bar(t).contains("press \"A\" to allow \"dot\"")));
+    view.press("A");
+    view.wait_until("approved", |t| t.get(before..).is_some_and(|t| last_bar(t).contains("Graphviz approved")));
+    std::fs::write(&go, "").unwrap();
+    view.wait_until("both blocks drawn", |t| t.get(before..).is_some_and(|t| drawn_in(t, [255, 0, 0]) > 100 && drawn_in(t, [0, 255, 0]) > 100));
+    view.press("q");
+    assert!(view.finish().success());
+}
+
+/// An external tool approved that then fails on the file: a card says so in place of the one that
+/// asked, and `A` has nothing to approve on it. `r` runs the tool again, and once the file is
+/// mended, shows its graph.
+#[cfg(all(feature = "convert", feature = "svg"))]
+#[test]
+fn approve_tool_that_fails_shows_a_card_that_says_so() {
+    if !pty_works() {
+        return;
+    }
+    let (bin, path) = nothing_installed("approve-tool-fails");
+    let runs = bin.join("runs");
+    let script = "in=$(/bin/cat)\ncase \"$in\" in *broken*) echo 'syntax error near line 1' >&2; exit 1;; esac";
+    let sed = ["/usr/bin/sed", "/bin/sed"].into_iter().find(|sed| Path::new(sed).is_file()).unwrap();
+    crate::bin::program(
+        &bin.join("dot"),
+        &format!("#!/bin/sh\necho run >> '{}'\n{script}\nprintf '%s\\n' \"$in\" | {sed} '/^digraph$/d'\n", runs.display()),
+    );
+    let runs = || std::fs::read_to_string(&runs).map_or(0, |runs| runs.lines().count());
+    let terminal = Terminal { path: Some(path), ..KITTY };
+    let graph = crate::view::tmp("approve-tool-fails", "g.dot");
+    std::fs::write(&graph, "digraph { broken\n").unwrap();
+    let mut view = Session::start_command(terminal, &format!("exec '{BIN}' '{}' --pager", graph.display()), 80, 40);
+    assert_eq!(last_corner(&view, 1), NOTICE, "the card that asks");
+    let asks = pages_sent(&view.text()).pop().unwrap();
+    view.press("A");
+    assert_eq!(last_corner(&view, 2), NOTICE, "a card");
+    let failed = pages_sent(&view.text()).pop().unwrap();
+    assert!(failed != asks, "the card that asks, again");
+    assert_eq!(runs(), 1, "run again by itself");
+    let before = view.text().len();
+    view.press("A");
+    view.wait_until("nothing", |t| t.get(before..).is_some_and(|t| t.contains("nothing here asks to be approved")));
+    // Not changed on disk: the tool runs again all the same, and fails again.
+    view.press("r");
+    view.wait_until("run again", |_| runs() == 2);
+    std::thread::sleep(Duration::from_millis(400));
+    assert_eq!(runs(), 2, "run again by itself");
+    std::fs::write(&graph, dot_text("red")).unwrap();
+    view.wait_until("changed", |t| last_bar(t).contains("changed on disk"));
+    let before = view.text().len();
+    view.press("r");
+    view.wait_until("the graph", |t| t.get(before..).is_some_and(|t| corners(t).last() == Some(&[255, 0, 0])));
+    view.press("q");
+    assert!(view.finish().success());
+}
+
+/// `A` in a folder's list, then Backspace in the same write, before its tiles are made again: the
+/// list gone back to shows its own tile that asked, drawn.
+#[cfg(all(feature = "convert", feature = "svg"))]
+#[test]
+fn approve_tool_then_back_at_once_draws_the_tiles_of_the_list_gone_back_to() {
+    if !pty_works() {
+        return;
+    }
+    let terminal = Terminal { path: Some(fake_dot("allow-folder")), ..KITTY };
+    let top = crate::view::tmp("approve-tool-folder", "top");
+    std::fs::create_dir_all(top.join("sub")).unwrap();
+    std::fs::write(top.join("sub/a.dot"), dot_text("blue")).unwrap();
+    std::fs::write(top.join("sub/b.dot"), dot_text("blue")).unwrap();
+    std::fs::write(top.join("x.dot"), dot_text("red")).unwrap();
+    let mut view = Session::start_command(terminal, &format!("exec '{BIN}' '{}' --pager", top.display()), 100, 40);
+    view.wait_until("the list", |t| drawn(t, "1/2 · 2 per row") && corners(t).contains(&NOTICE));
+    let before = view.text().len();
+    view.press("\r");
+    view.wait_until("the folder's list", |t| {
+        t.get(before..).is_some_and(|t| last_bar(t).contains("sub/a.dot") && drawn(t, "1/2 · 2 per row") && corners(t).len() >= 2)
+    });
+    let before = view.text().len();
+    view.press("A\x7f");
+    view.wait_until("its tile drawn", |t| t.get(before..).is_some_and(|t| corners(t).contains(&[255, 0, 0])));
+    view.press("q");
+    assert!(view.finish().success());
+}
+
+/// A list's documents whose blocks stayed code are drawn once their external tool is approved in one
+/// of them: gone back to, the list shows the other's tile with its block drawn.
+#[cfg(all(feature = "convert", feature = "word"))]
+#[test]
+fn approve_tool_in_a_document_draws_the_blocks_of_its_lists_other_tiles() {
+    if !pty_works() {
+        return;
+    }
+    let terminal = Terminal { path: Some(fake_dot("allow-tiles")), ..KITTY };
+    let red = crate::view::tmp("approve-tool-tiles", "a.md");
+    let blue = red.with_file_name("b.md");
+    for (path, fill) in [(&red, "red"), (&blue, "blue")] {
+        std::fs::write(path, format!("# A graph\n\n```dot\n{}\n```\n", filled(fill))).unwrap();
+    }
+    let command = format!("exec '{BIN}' '{}' '{}' --pager", red.display(), blue.display());
+    let mut view = Session::start_command(terminal, &command, 100, 40);
+    view.wait_until("the list", |t| drawn(t, "1/2 · 2 per row") && transmitted(t) >= 2);
+    let before = view.text().len();
+    view.press("\r");
+    view.wait_until("the first", |t| {
+        t.get(before..).is_some_and(|t| last_bar(t).contains("file 1/2") && last_bar(t).contains("is shown as its code"))
+    });
+    let mut before = view.text().len();
+    // The first `A` may only name the tool, where the line said something else since.
+    view.press("A");
+    view.wait_until("said", |t| t.get(before..).is_some_and(|t| last_bar(t).contains("Graphviz")));
+    if !view.text().get(before..).is_some_and(|t| t.contains("Graphviz approved")) {
+        view.press("A");
+    }
+    view.wait_until("the first drawn", |t| t.get(before..).is_some_and(|t| drawn_in(t, [255, 0, 0]) > 100));
+    before = view.text().len();
+    view.press("\x1b");
+    view.wait_until("the other tile drawn", |t| {
+        let blue = |page: &::image::RgbImage| page.pixels().filter(|pixel| pixel.0 == [0, 0, 255]).count() > 100;
+        t.get(before..).is_some_and(|t| pages_sent(t).iter().any(blue))
+    });
+    view.press("q");
+    assert!(view.finish().success());
+}
+
 /// A score as a Markdown document's picture is not drawn, and the status line says once the option
 /// that runs it. `A` approves nothing: the reader never saw the score.
 #[cfg(all(feature = "convert", feature = "svg", feature = "word"))]

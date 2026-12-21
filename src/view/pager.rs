@@ -38,7 +38,7 @@ use super::launch;
 use super::link;
 use crate::encode::{self, PngEffort};
 use crate::source::{
-    Anchor, Ask, Bounds, Consent, Container, Effect, Frame, Handle, Keys, Landmark, Later, Link, Links, MAX_NAME, Named, Numbers, Openers, Pool,
+    Anchor, Ask, Bounds, Consent, Container, Effect, Frame, Handle, Job, Keys, Landmark, Later, Link, Links, MAX_NAME, Named, Numbers, Openers, Pool,
     Request, Room, Setting, Source, Target, Texts, Told, Value, Values,
 };
 
@@ -371,10 +371,7 @@ pub(super) fn run(
                     // Esc at the top, where there is nothing to go back to, quits.
                     Step::Quit => quit = true,
                     Step::Leave if pager.parents.is_empty() => quit = true,
-                    Step::Leave | Step::Back => {
-                        pager.back()?;
-                        pager.asked_again(opener);
-                    }
+                    Step::Leave | Step::Back => pager.back()?,
                     Step::Allow(tile) => pager.allow(tile, opener),
                     Step::Open(at) => pager.open(at, opener)?,
                     Step::File(forward) => pager.go_to_file(forward, false, opener)?,
@@ -427,6 +424,7 @@ pub(super) fn run(
         redraw |= pager.reload_on()?;
         pager.refresh_bounds();
         redraw |= pager.relayout(opener)?;
+        redraw |= pager.allowed_on(opener)?;
         // A layout that failed put the count to a row back: the bounds follow it before the draw.
         pager.refresh_bounds();
         redraw |= pager.copy_on()?;
@@ -725,6 +723,9 @@ struct Settings {
     auto_turned: std::cell::Cell<bool>,
     /// What the reader allowed in this run (`A`): each option of names, with the name it took on.
     allowed: std::cell::RefCell<Vec<(&'static str, String)>>,
+    /// How many times the reader allowed something in this run, for one file alone or not: what a
+    /// level made before the last of them may be made again for ([`Pager::allowed_on`]).
+    approvals: std::cell::Cell<usize>,
     /// Whether what the reader sets is saved at quit, to the autosave file.
     saves: std::cell::Cell<bool>,
     /// What a document's pictures were refused for, said once each on the status line, by name.
@@ -756,10 +757,19 @@ fn asking(item: &Item) -> Option<Consent> {
     }
 }
 
-/// Whether `item` opened as a page that asked the reader to allow what is allowed now: that page is
-/// no longer what its file shows.
+/// Whether the reader has allowed what `item` opened without ([`Source::allowed_since`]): what it
+/// shows is no longer what its file shows.
 pub(super) fn allowed_since(item: &Item) -> bool {
-    asking(item).is_some_and(|consent| (consent.given)())
+    match item {
+        Item::File(pages) => pages.source.allowed_since(),
+        Item::Later { later, .. } => later.peek().and_then(Result::ok).is_some_and(|source| source.allowed_since()),
+        Item::Container { .. } => false,
+    }
+}
+
+/// Whether `item` is a list's file being opened now, maybe from before the reader allowed something.
+fn opening(item: &Item) -> bool {
+    matches!(item, Item::Later { later, .. } if later.opening())
 }
 
 /// What a draw put on screen, for [`seen`]: whether every page on screen is ready, and placed with
@@ -2567,6 +2577,9 @@ struct Level {
     /// For a file opened from a list's tile that was opened later, that tile's file: how a file
     /// held in another is opened again ([`Pager::reopen`]).
     later: Option<Rc<Later>>,
+    /// How many approvals the reader had given ([`Settings::approvals`]) when what it shows was last
+    /// opened to take them in: at the count now, there is nothing to make it again for.
+    as_of: usize,
 }
 
 impl Level {
@@ -2630,6 +2643,7 @@ impl Level {
             directories,
             recipe,
             later: None,
+            as_of: 0,
         }
     }
 
@@ -2752,10 +2766,8 @@ struct Pager<'a> {
     labels: Option<Labels>,
     /// A link to another file being followed, until its level shows: where in that file it leads.
     arriving: Option<Arrival>,
-    /// The file on screen being opened again (`r`, [`Pager::reload`]): the level it is for, the job,
-    /// where the path it was opened by led before the job read it, and where the job found it on
-    /// disk, for the level that shows it ([`Opener::reload`]; none for a file opened from its holder).
-    reloading: Option<(u64, Handle, LeadsTo, Option<Placed>)>,
+    /// The file on screen being opened again.
+    reloading: Option<Reloading>,
     /// The refusal the status line said last ([`Pager::refused_on`]), as it said it: what `A`
     /// allows while that is drawn on screen ([`Nav::was`]).
     prompt: Option<(String, Consent)>,
@@ -2821,6 +2833,22 @@ struct Reading {
     making: Making,
     since: Instant,
     relist: Option<u64>,
+    /// How many approvals the reader had given as it began ([`Level::as_of`]).
+    as_of: usize,
+}
+
+/// The file on screen being opened again ([`Pager::reload`], [`Pager::reopen`]).
+struct Reloading {
+    /// The level it is for.
+    level: u64,
+    handle: Handle,
+    /// Where the path it was opened by led before the job read it.
+    target: LeadsTo,
+    /// Where the job found it on disk, for the level that shows it ([`Opener::reload`]): none for a
+    /// file opened from its holder.
+    placed: Option<Placed>,
+    /// How many approvals the reader had given as the job began ([`Level::as_of`]).
+    as_of: usize,
 }
 
 /// A file of a list the reader chose to go into, waited for until it is opened.
@@ -3381,7 +3409,7 @@ impl Pager<'_> {
                 self.level.nav.message = Some(format!("opening {name}…"));
                 self.draw()?;
                 let making = opener.make(Recipe::Container(container), HashMap::new());
-                self.reading = Some(Reading { name, making, since: Instant::now(), relist: None });
+                self.reading = Some(Reading { name, making, since: Instant::now(), relist: None, as_of: self.settings.approvals.get() });
                 self.read_on(opener)?;
             }
         }
@@ -3576,7 +3604,7 @@ impl Pager<'_> {
                 self.level.nav.message = Some(format!("opening {name}…"));
                 self.draw()?;
                 let making = opener.make(Recipe::Container(container), HashMap::new());
-                self.reading = Some(Reading { name, making, since: Instant::now(), relist: None });
+                self.reading = Some(Reading { name, making, since: Instant::now(), relist: None, as_of: self.settings.approvals.get() });
                 self.read_on(opener)?;
                 return Ok(());
             }
@@ -3607,10 +3635,12 @@ impl Pager<'_> {
         if let Some(said) = said {
             return self.say(said).map(|()| false);
         }
-        let Some(Reading { name, making, relist, .. }) = self.reading.take() else { return Ok(false) };
+        let Some(Reading { name, making, relist, as_of, .. }) = self.reading.take() else { return Ok(false) };
         let (found, recipe) = opener.made(making);
         if relist.is_some() {
-            return self.relist(found, recipe);
+            let changed = self.relist(found, recipe)?;
+            self.level.as_of = as_of;
+            return Ok(changed);
         }
         let Found { items, left_out, warnings, directories, .. } = found;
         self.later.extend(warnings.into_iter().chain(left_out.iter().map(|(_, why)| why.clone())));
@@ -3950,7 +3980,11 @@ impl Pager<'_> {
         if let Some(Reading { name, making, relist, .. }) = self.reading.take() {
             making.release();
             self.level.nav.message = match relist {
-                Some(_) => Some("stopped reloading".into()),
+                Some(_) => {
+                    // Stopped by the reader: not made again until something else is allowed.
+                    self.level.as_of = self.settings.approvals.get();
+                    Some("stopped reloading".into())
+                }
                 None => {
                     if let Recipe::Container(container) = making.recipe() {
                         container.release();
@@ -4435,7 +4469,7 @@ impl Pager<'_> {
                     return;
                 };
                 let (job, placed) = opener.reload(path, self.room_for());
-                self.reloading = Some((self.level.id, self.openers.run(job), stamp, Some(placed)));
+                self.reload_by(job, stamp, Some(placed));
                 self.level.nav.message = Some(RELOADING.into());
             }
         }
@@ -4443,8 +4477,8 @@ impl Pager<'_> {
 
     /// `A`: what the file on screen asks the reader to allow, or the tile `tile`'s, or else what a
     /// document's pictures were refused for ([`Opener::refused`]), allowed, and kept for the
-    /// autosave file, unless it is for its file alone ([`Consent::once`]); then the file opened
-    /// again, or the list's tiles that ask made again. The status line says what was allowed, and
+    /// autosave file, unless it is for its file alone ([`Consent::once`]); [`Pager::allowed_on`] then
+    /// makes again what asked for it. The status line says what was allowed, and
     /// that it holds for this file, or for this run only where nothing is saved. A consent for its
     /// file alone is allowed only once the file's card is on screen ([`Pager::seen`]): never on a
     /// tile, which shows less than the card, nor on a file whose card the last draw didn't place, as
@@ -4464,6 +4498,12 @@ impl Pager<'_> {
                 None => String::new(),
             };
             self.level.nav.message = Some(format!("read its card before you approve {}{opens}", printable(&consent.subject)));
+            return;
+        }
+        // Given already, and what asked for it not opened again: it is, on the next pass.
+        if let Some(consent) = own.as_ref().filter(|consent| (consent.given)()) {
+            self.level.nav.message = Some(self.approved(consent));
+            self.level.as_of = 0;
             return;
         }
         // A refusal only as the status line said it when `A` came, so that `A` allows what the
@@ -4487,29 +4527,86 @@ impl Pager<'_> {
             allowed.push((consent.option, consent.value.clone()));
         }
         drop(allowed);
+        self.settings.approvals.set(self.settings.approvals.get().saturating_add(1));
+        self.level.nav.message = Some(self.approved(&consent));
+    }
+
+    /// What the status line says once `consent` is given: for its file alone, or not saved.
+    fn approved(&self, consent: &Consent) -> String {
         let name = printable(&consent.name);
-        self.level.nav.message = Some(match self.settings.saves.get() {
+        match self.settings.saves.get() {
             _ if consent.once => format!("{name} approved for this file"),
             true => format!("{name} approved"),
             false => format!("{name} approved, not saved"),
-        });
-        match self.level.nav.list {
-            true => self.asked_again(opener),
-            false => self.reopen(opener),
         }
     }
 
-    /// A list on screen whose tiles ask for what is now allowed made again, those tiles opened anew
-    /// and the others kept, as `r` makes it ([`Pager::relist_from_disk`]).
-    fn asked_again(&mut self, opener: &Opener<'_, '_>) {
-        if !self.level.nav.list || self.reading.is_some() || !self.level.items.iter().any(allowed_since) {
-            return;
+    /// What is on screen, where it was opened without something that the reader has allowed since
+    /// ([`Source::allowed_since`]), opened again: the file, or the list's tiles. Asked on every pass,
+    /// and not by the keys that may call for it: `A` on this page, or on another one that the reader
+    /// came back from, whatever the way back. What is under way ends first, since it may have been
+    /// read before the key: a reload, a layout, a list, a file waited for. Once for each approval
+    /// ([`Level::as_of`]), so that what can't be opened again isn't tried on every pass. Whether the
+    /// screen changed.
+    fn allowed_on(&mut self, opener: &Opener<'_, '_>) -> Result<bool, String> {
+        let approvals = self.settings.approvals.get();
+        let waiting = self.reading.is_some() || self.going_into.is_some() || self.to_file.is_some() || self.reloading.is_some();
+        if self.level.as_of == approvals || waiting || self.relayout.is_under_way() {
+            return Ok(false);
         }
-        let Some(recipe) = self.level.recipe.clone() else { return };
+        if self.level.nav.list {
+            // Asked first: a tile that opens between the two questions is looked at on the next pass.
+            let opening = self.level.items.iter().any(opening);
+            if self.level.items.iter().any(allowed_since) {
+                // Read on now, before the list is drawn: once it is on screen, the reader's keys are
+                // for it, and none moves a list being read.
+                return Ok(self.relist_allowed(opener) && self.read_on(opener)?);
+            }
+            if !opening {
+                self.level.as_of = approvals;
+            }
+            return Ok(false);
+        }
+        let since = self.level.source.allowed_since();
+        if since {
+            self.reopen(opener);
+            if self.reloading.is_some() {
+                self.level.nav.message.get_or_insert_with(|| RELOADING.into());
+                return Ok(true);
+            }
+        }
+        self.level.as_of = approvals;
+        Ok(since)
+    }
+
+    /// The list on screen made again as `r` makes it ([`Pager::relist_from_disk`]), the tiles that
+    /// ask, or that may have opened without what is allowed now, opened anew, and the others kept.
+    /// Whether it is being made.
+    fn relist_allowed(&mut self, opener: &Opener<'_, '_>) -> bool {
+        let Some(recipe) = self.level.recipe.clone() else { return false };
         let mut old = super::old(&self.level.items);
-        old.retain(|_, item| asking(item).is_none());
-        let making = opener.make(recipe, old);
-        self.reading = Some(Reading { name: self.level.name.clone(), making, since: Instant::now(), relist: Some(self.level.id) });
+        old.retain(|_, item| asking(item).is_none() && !allowed_since(item) && !opening(item));
+        self.relist_by(opener.make(recipe, old));
+        true
+    }
+
+    /// `making`, the list on screen made again, begun: it takes this one's place once it is made
+    /// ([`Pager::read_on`]).
+    fn relist_by(&mut self, making: Making) {
+        let as_of = self.settings.approvals.get();
+        self.reading = Some(Reading { name: self.level.name.clone(), making, since: Instant::now(), relist: Some(self.level.id), as_of });
+    }
+
+    /// `job`, which opens the file on screen again, begun: what it opens takes this one's place
+    /// ([`Pager::reload_on`]). Where a page stands in for the file and `job` fails, the page that says
+    /// why does ([`Source::unopened`]).
+    fn reload_by(&mut self, job: Job, target: LeadsTo, placed: Option<Placed>) {
+        let job: Job = match self.level.source.unopened(self.room_for()) {
+            Some(unopened) => Box::new(move || job().or_else(|why| unopened(&why))),
+            None => job,
+        };
+        let as_of = self.settings.approvals.get();
+        self.reloading = Some(Reloading { level: self.level.id, handle: self.openers.run(job), target, placed, as_of });
     }
 
     /// The file on screen opened again, changed on disk or not, as `r` opens one that changed; one
@@ -4521,14 +4618,12 @@ impl Pager<'_> {
         let Some((_, path, stamp)) = self.on_disk_now() else {
             // A file held in another, opened again from it.
             if let Some(again) = self.level.source.consent().and_then(|consent| consent.again) {
-                let job = opener.reopen(again, self.room_for());
-                self.reloading = Some((self.level.id, self.openers.run(job), (None, None), None));
+                self.reload_by(opener.reopen(again, self.room_for()), (None, None), None);
                 return;
             }
             // Or from the list's tile it was opened from: a document's block refused.
             if let Some(later) = &self.level.later {
-                let job = later.again(self.room_for());
-                self.reloading = Some((self.level.id, self.openers.run(job), (None, None), None));
+                self.reload_by(later.again(self.room_for()), (None, None), None);
                 return;
             }
             let said = self.level.nav.message.take().filter(|said| !said.is_empty());
@@ -4538,7 +4633,7 @@ impl Pager<'_> {
         };
         let Some(path) = path.to_str().map(str::to_owned) else { return };
         let (job, placed) = opener.reload(path, self.room_for());
-        self.reloading = Some((self.level.id, self.openers.run(job), stamp, Some(placed)));
+        self.reload_by(job, stamp, Some(placed));
     }
 
     /// What a document's pictures were refused for since the last look, said once each on the
@@ -4579,9 +4674,8 @@ impl Pager<'_> {
     /// from disk, is only rendered again.
     fn relist_from_disk(&mut self, disk: Disk, opener: &Opener<'_, '_>) {
         let Some(recipe) = self.level.recipe.clone().filter(|_| disk == Disk::Changed) else { return };
-        let making = opener.make(recipe, super::old(&self.level.items));
+        self.relist_by(opener.make(recipe, super::old(&self.level.items)));
         self.level.nav.message = Some(RELOADING.into());
-        self.reading = Some(Reading { name: self.level.name.clone(), making, since: Instant::now(), relist: Some(self.level.id) });
     }
 
     /// Take the file opened again by `r` ([`Pager::reload`]), once it is: its pages in place of these,
@@ -4590,14 +4684,14 @@ impl Pager<'_> {
     /// the job on to it ([`Pager::replace_with`]); leaving the level forgets the job, which runs to its
     /// end for nobody. Whether the screen changed.
     fn reload_on(&mut self) -> Result<bool, String> {
-        let Some((level, handle, ..)) = &self.reloading else { return Ok(false) };
+        let Some(Reloading { level, handle, .. }) = &self.reloading else { return Ok(false) };
         if *level != self.level.id {
             self.reloading = None;
             self.auto_reloading = false;
             return Ok(false);
         }
         let Some(done) = handle.try_take() else { return Ok(false) };
-        let Some((.., target, placed)) = self.reloading.take() else { return Ok(false) };
+        let Some(Reloading { target, placed, as_of, .. }) = self.reloading.take() else { return Ok(false) };
         if self.level.nav.message.as_deref() == Some(RELOADING) {
             self.level.nav.message = None;
         }
@@ -4620,6 +4714,7 @@ impl Pager<'_> {
                 self.auto_reloaded(false);
             }
         }
+        self.level.as_of = as_of;
         Ok(true)
     }
 
@@ -4656,6 +4751,7 @@ impl Pager<'_> {
         level.nav.in_list = self.level.nav.in_list;
         // The same file, opened again from where it was.
         level.later.clone_from(&self.level.later);
+        level.as_of = self.level.as_of;
         let last = level.nav.pages.len().saturating_sub(1);
         match place {
             // Gone into from its end, and no key since: its last screen, at the bottom, whatever the
@@ -4707,10 +4803,10 @@ impl Pager<'_> {
         }
         self.relayout.forget();
         // A reload asked for the level this replaces is for the new one, the same file.
-        if let Some((reloaded, ..)) = &mut self.reloading
-            && *reloaded == self.level.id
+        if let Some(reloading) = &mut self.reloading
+            && reloading.level == self.level.id
         {
-            *reloaded = level.id;
+            reloading.level = level.id;
         }
         let gone = std::mem::replace(&mut self.level, level);
         let id = gone.id;

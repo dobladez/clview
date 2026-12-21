@@ -28,7 +28,7 @@ use card::{Run, code, words};
 use super::later::Reopen;
 use super::{
     Again, BACKENDS, Backend, Basis, Beside, Claim, Consent, Data, Deferred, Format, HEAD, Input, Item, Opened, Pool, Render, Reopener, Room, Source,
-    Stamp, Table, Tabled, Values, opener,
+    Stamp, Table, Tabled, Unopened, Values, opener,
 };
 use crate::args::{OptionSpec, OwnedOptions, Parsed, Settable, Shape};
 
@@ -1433,6 +1433,9 @@ fn converted(input: Input, options: &Parsed<'_>, how: Open) -> Result<Opened, St
         return missing(&path, converter, options, how);
     }
     if !converter.allowed(place.as_deref()) {
+        if matches!(how, Open::Whole) {
+            input.refuse(converter.consent(None, None));
+        }
         return asked(&path, converter, place.as_deref(), reopener(input), options, how);
     }
     // What a document made of it reads its pictures from: what is beside the file, never what is
@@ -1475,7 +1478,7 @@ fn asked(
         }
         return Err(format!("{path}: {}", notice.line));
     }
-    carded(path, notice, asks.then(|| converter.consent(reopen, place)), options, how)
+    carded(path, converter, notice, asks.then(|| converter.consent(reopen, place)), options, how)
 }
 
 /// A file of `converter`'s, whose program isn't there: a card that says so, shown as a file or a
@@ -1487,20 +1490,21 @@ fn missing(path: &str, converter: &Converter, options: &Parsed<'_>, how: Open) -
         noted(&MISSING, converter.id());
         return Err(format!("{path}: {}", notice.line));
     }
-    carded(path, notice, None, options, how)
+    carded(path, converter, notice, None, options, how)
 }
 
-/// `notice` drawn as a card ([`card`]) in place of the file at `path`, as a page or a list's tile, by
-/// the backend that shows drawings; with `consent`, what it asks for, if anything ([`Carded`]). A
+/// `notice` drawn as a card ([`card`]) in place of `converter`'s file at `path`, as a page or a list's
+/// tile, by the backend that shows drawings; with `consent`, what it asks for, if anything ([`Carded`]). A
 /// tile's card keeps the page's, for the file gone into from its tile ([`Source::tile`]).
-fn carded(path: &str, notice: Notice, consent: Option<Consent>, options: &Parsed<'_>, how: Open) -> Result<Opened, String> {
+fn carded(path: &str, converter: &Converter, notice: Notice, consent: Option<Consent>, options: &Parsed<'_>, how: Open) -> Result<Opened, String> {
     let refused = format!("{path}: {}", notice.line);
     let others: Vec<&'static dyn Backend> = BACKENDS.iter().copied().filter(|backend| backend.name() != Converters.name()).collect();
     let name = format!("{path} (card)");
+    let (path, tool) = (path.to_owned(), converter.quoted());
     let page = card::page(&notice.title, &notice.paragraphs);
     let head = |drawing: &[u8]| drawing.get(..HEAD as usize).unwrap_or(drawing).to_vec();
     let Some(backend) = opener(&others, &name, &head(&page)) else { return Err(refused) };
-    let card = Card { name, page, backend, options: Arc::new(options.owned()), consent, line: notice.line };
+    let card = Card { path, tool, name, page, backend, options: Arc::new(options.owned()), consent, line: notice.line };
     match how {
         Open::Tile(room) => {
             let tile = card::tile(&notice.tile);
@@ -1516,11 +1520,13 @@ fn carded(path: &str, notice: Notice, consent: Option<Consent>, options: &Parsed
     }
 }
 
-/// What a card in place of a file is made of: its page, as SVG, the backend that draws it with the
-/// options it was opened with, the [`Consent`] it asks for, if any, and the line that says it where
+/// What a card in place of a file is made of: the file's path, its external tool as the reader is
+/// told it, the card's page, as SVG, the backend that draws it with the options it was opened with, the [`Consent`] it asks for, if any, and the line that says it where
 /// no page is drawn ([`Source::stands_in`]).
 #[derive(Clone)]
 struct Card {
+    path: String,
+    tool: String,
     name: String,
     page: Vec<u8>,
     backend: &'static dyn Backend,
@@ -1530,6 +1536,16 @@ struct Card {
 }
 
 impl Card {
+    /// This card once the file couldn't be opened, for `why`: it says that, and asks for nothing.
+    fn failed(self, why: &str) -> Self {
+        // The file is the one on screen: what names it is left out.
+        let why = why.strip_prefix(&format!("{}: ", self.path)).unwrap_or(why);
+        let title = [code(self.tool.clone()), words(" can't show this file")];
+        // The key bound by default, as for `A`.
+        let page = card::page(&title, &[vec![code(why)], vec![words("Press \"r\" to try again.")]]);
+        Self { page, consent: None, line: why.to_owned(), ..self }
+    }
+
     /// The card's page, opened for `room`, or as the backend opens a file without one.
     fn opened(self, room: Option<Room>) -> Result<Carded, String> {
         let page = self.page.clone();
@@ -1582,6 +1598,19 @@ impl Source for Carded {
 
     fn stands_in(&self) -> Option<String> {
         Some(self.card.line.clone())
+    }
+
+    /// Not while it asks for what isn't allowed yet: it goes on asking.
+    fn unopened(&self, room: Room) -> Option<Unopened> {
+        let card = self.card.clone();
+        card.consent.as_ref().is_none_or(|consent| (consent.given)()).then(|| -> Unopened {
+            Box::new(move |why| {
+                // `r` runs the tool again on the file as it is: what it failed on may be in another
+                // file, such as a chapter that a LaTeX document includes.
+                CACHE.forget_failures();
+                card.failed(why).opened(Some(room)).map(|carded| Box::new(carded) as Box<dyn Source + Send>)
+            })
+        })
     }
 
     /// A tile's card, gone into: the card's page, opened for `room`.
@@ -2156,6 +2185,14 @@ fn size(key: &Key, made: &Result<Arc<Vec<u8>>, String>) -> usize {
 }
 
 impl Cache {
+    /// Let go of what failed, so that it is run again when it is next asked for.
+    fn forget_failures(&self) {
+        let mut kept = self.kept.lock().unwrap_or_else(PoisonError::into_inner);
+        let failed: usize = kept.entries.iter().filter(|(_, made)| made.is_err()).map(|(key, made)| size(key, made)).sum();
+        kept.entries.retain(|(_, made)| made.is_ok());
+        kept.bytes = kept.bytes.saturating_sub(failed);
+    }
+
     /// What `key` came to: kept, or `make` run now, and kept.
     fn made(&self, key: Key, make: impl FnOnce() -> Result<Arc<Vec<u8>>, String>) -> Result<Arc<Vec<u8>>, String> {
         let mut kept = self.kept.lock().unwrap_or_else(PoisonError::into_inner);
@@ -2786,10 +2823,38 @@ mod tests {
         };
         let room = Room { cols: 80, rows: 24, cell_w: 10.0, cell_h: 20.0, gap: 2, per_row: None };
         let options = OwnedOptions::default();
+        let presets = presets();
+        let Some(graphviz) = presets.first() else { panic!("Graphviz") };
         for how in [Open::At(room), Open::Tile(room), Open::Whole] {
-            if let Err(why) = carded("a.dot", notice(), None, &options.parsed(), how) {
+            if let Err(why) = carded("a.dot", graphviz, notice(), None, &options.parsed(), how) {
                 panic!("{why}");
             }
+        }
+    }
+
+    /// A card that asks for nothing turns into one that says why its file didn't open, the file's
+    /// path left out, and what the program said as code; one that asks for what isn't allowed yet
+    /// goes on asking.
+    #[cfg(feature = "svg")]
+    #[test]
+    fn a_card_says_why_its_file_did_not_open_unless_it_still_asks() {
+        let room = Room { cols: 80, rows: 24, cell_w: 10.0, cell_h: 20.0, gap: 2, per_row: None };
+        let options = OwnedOptions::default();
+        let presets = presets();
+        let Some(graphviz) = presets.first() else { panic!("Graphviz") };
+        let shown = |given: Option<bool>| {
+            let consent = given.map(|given| Consent { given: Arc::new(move || given), ..graphviz.consent(None, None) });
+            match carded("a.dot", graphviz, graphviz.unapproved(true), consent, &options.parsed(), Open::At(room)) {
+                Ok(Opened::Pages(source)) => source,
+                _ => panic!("no card"),
+            }
+        };
+        assert!(shown(Some(false)).unopened(room).is_none(), "it still asks");
+        for given in [None, Some(true)] {
+            let Some(unopened) = shown(given).unopened(room) else { panic!("no card for {given:?}") };
+            let failed = unopened("a.dot: dot failed: syntax error in line 1").unwrap();
+            assert!(failed.consent().is_none());
+            assert_eq!(failed.stands_in().as_deref(), Some("dot failed: syntax error in line 1"));
         }
     }
 

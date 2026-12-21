@@ -21,7 +21,7 @@ use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::path::Path;
 use std::sync::{Arc, Mutex, PoisonError};
 
-use super::{Again, BACKENDS, Backend, Beside, Bounded, HEAD, Input, Near, Opened, Request, Source, guarded, shown_by};
+use super::{Again, BACKENDS, Backend, Beside, Bounded, Consent, HEAD, Input, Near, Opened, Refusals, Request, Source, guarded, shown_by};
 use crate::args::Parsed;
 use crate::encode::{PngEffort, encode_png};
 
@@ -142,6 +142,8 @@ pub(super) struct Pictures<'a> {
     promises: RefCell<HashMap<Png, Promise>>,
     /// How many it refers to on this machine aren't shown.
     left_out: Cell<usize>,
+    /// What those not drawn were refused for, where it was for want of the reader's consent.
+    refusals: Refusals,
 }
 
 impl<'a> Pictures<'a> {
@@ -169,6 +171,7 @@ impl<'a> Pictures<'a> {
             coded: Cell::new(0),
             promises: RefCell::default(),
             left_out: Cell::new(0),
+            refusals: Refusals::default(),
         }
     }
 
@@ -270,7 +273,7 @@ impl<'a> Pictures<'a> {
     /// The stand-in for the picture drawn from `origin`, and the promise to draw it.
     fn promised(&self, origin: Origin, fit: (f32, f32)) -> Option<Png> {
         let (size, natural, dark_form) = caught(|| {
-            let source = origin.opened()?;
+            let source = origin.opened(Some(&self.refusals))?;
             let size = source.size(0).ok_or("it has no first page")?;
             Ok((size, source.natural(0), source.dark_form()))
         })
@@ -294,7 +297,8 @@ impl<'a> Pictures<'a> {
         let promises = self.promises.into_inner();
         let by_key = media.iter().filter_map(|(key, held)| Some((key.clone(), promises.get(held)?.clone()))).collect();
         let (left_out, undrawn, fenced) = (self.left_out.get(), self.undrawn.get(), self.blocks.borrow().len());
-        Promised { by_key, left_out, undrawn, fenced, coded: coded_prefix(self.afresh), max_held: MAX_HELD, held: Mutex::default() }
+        let refused = std::mem::take(&mut *self.refusals.lock().unwrap_or_else(PoisonError::into_inner));
+        Promised { by_key, left_out, undrawn, refused, fenced, coded: coded_prefix(self.afresh), max_held: MAX_HELD, held: Mutex::default() }
     }
 }
 
@@ -326,11 +330,16 @@ enum Origin {
 }
 
 impl Origin {
-    /// The picture opened, by the backend that draws it.
-    fn opened(&self) -> Result<Box<dyn Source>, String> {
+    /// The picture opened, by the backend that draws it, which says in `refusals` what it refuses it
+    /// for, if it is for want of the reader's consent.
+    fn opened(&self, refusals: Option<&Refusals>) -> Result<Box<dyn Source>, String> {
+        let telling = |input: Input| match refusals {
+            Some(refusals) => input.refusing_into(refusals),
+            None => input,
+        };
         let (backend, name, language, text) = match self {
-            Self::Path { path, programs } => return opened(path, *programs),
-            Self::Near { near, path, programs } => return drawn_by(near(path)?, *programs),
+            Self::Path { path, programs } => return drawn_by(telling(opened(path)?), *programs),
+            Self::Near { near, path, programs } => return drawn_by(telling(near(path)?), *programs),
             Self::Block { backend, name, language, text } => (backend, name, language, text),
         };
         let head = text.get(..HEAD as usize).unwrap_or(text.as_slice()).to_vec();
@@ -338,7 +347,7 @@ impl Origin {
         let again: Again = Arc::new(move || Ok(whole.to_vec()));
         // A backend that reads only so much of a file is given no copy of a longer text.
         let bounded: Bounded = Arc::new(move |most| Ok((u64::try_from(within.len()).unwrap_or(u64::MAX) <= most).then(|| within.to_vec())));
-        match backend.open(Input::held_bounded(name.clone(), head, again, bounded).fenced_in(language), &Parsed::default())? {
+        match backend.open(telling(Input::held_bounded(name.clone(), head, again, bounded).fenced_in(language)), &Parsed::default())? {
             Opened::Pages(source) => Ok(source),
             Opened::Files(_) => Err("it holds files".into()),
         }
@@ -373,7 +382,7 @@ impl Promise {
     /// where the page is on it and the picture follows its paper.
     fn draw(&self, tile: bool, dark: Option<[u8; 3]>) -> Result<Vec<u8>, String> {
         caught(|| {
-            let source = self.origin.opened()?;
+            let source = self.origin.opened(None)?;
             let mut renderer = source.renderer()?;
             let dark = dark.filter(|_| self.follows_paper());
             let request = Request { page: 0, scale: self.scale, tile, on_dark: dark.is_some(), dark: dark.unwrap_or_default(), ..Default::default() };
@@ -396,6 +405,7 @@ pub(super) struct Promised {
     by_key: HashMap<String, Promise>,
     left_out: usize,
     undrawn: usize,
+    refused: Vec<Consent>,
     /// How many fenced blocks the document shows as pictures.
     fenced: usize,
     /// What the markers of its blocks shown as code start with ([`Pictures::coded`]).
@@ -447,6 +457,12 @@ impl Promised {
     /// their backend couldn't open, or past the most pictures a document has.
     pub(super) fn undrawn(&self) -> usize {
         self.undrawn
+    }
+
+    /// What its pictures were refused for want of the reader's consent, blocks and pictures by path
+    /// alike ([`Input::refuse`]).
+    pub(super) fn refused(&self) -> Vec<Consent> {
+        self.refused.clone()
     }
 
     /// How many fenced blocks the document shows as pictures, where it would have shown their code:
@@ -622,14 +638,13 @@ fn on_white(rgba: &[u8]) -> Vec<u8> {
         .collect()
 }
 
-/// The picture at `path` opened, by the backend whose claim on it is the strongest among those
-/// whose files may be pictures. Only a regular
-/// file: a pipe or a device would never end, and a directory is no picture.
-fn opened(path: &str, programs: bool) -> Result<Box<dyn Source>, String> {
+/// The picture at `path`, to be opened. Only a regular file: a pipe or a device would never end,
+/// and a directory is no picture.
+fn opened(path: &str) -> Result<Input, String> {
     if !std::fs::metadata(path).map_err(|e| e.to_string())?.is_file() {
         return Err("not a file".into());
     }
-    drawn_by(Input::open(path)?, programs)
+    Input::open(path)
 }
 
 /// The picture `input` opened, by the backend whose claim on it is the strongest among those whose
@@ -963,6 +978,7 @@ mod tests {
             by_key: keys.iter().map(promise).collect(),
             left_out: 0,
             undrawn: 0,
+            refused: Vec::new(),
             fenced: 0,
             coded: String::new(),
             max_held,

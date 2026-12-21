@@ -44,7 +44,7 @@ use super::slug::slugged;
 use super::texts::{Answer, Queue};
 use super::threads::Threads;
 use super::{
-    Again, Anchor, Ask, Auto, Backend, Basis, Beside, Bounds, Claim, Deferred, Effect, Format, Frame, Got, Input, Job, Keys, Link, Links,
+    Again, Anchor, Ask, Auto, Backend, Basis, Beside, Bounds, Claim, Consent, Deferred, Effect, Format, Frame, Got, Input, Job, Keys, Link, Links,
     MAX_ADDRESS, MAX_LINK_RECTS, MAX_LINKS, MAX_NAME, Named, Numbers, Opened, Pixels, Pool, Render, Reopenable, Request, Room, Setting, Source,
     Target, Texts, Told, Value, Values, Want, guarded,
 };
@@ -533,6 +533,7 @@ fn opened(input: Input, options: &Parsed<'_>, room: Room, keep: bool) -> Result<
     let (sizes, paras) = (sizes_of(&laid), paras_of(&laid, kind));
     let mut document = Document::new(stored, kind, password, path, sizes, (at, room), paras);
     document.fingerprint = fingerprint;
+    document.refused = laid.pictures.refused();
     if keep {
         document.opened = Mutex::new(Some(Arc::new(laid)));
     }
@@ -702,6 +703,9 @@ struct Document {
     /// A hash of the bytes it was laid out from, here and in a relayout: what its text was read from
     /// ([`Texts::fingerprint`]).
     fingerprint: u64,
+    /// What its pictures were refused for want of the reader's consent, as it was laid out: once that
+    /// is given, they would be drawn ([`Source::allowed_since`]).
+    refused: Vec<Consent>,
     /// The layout a pool renders with and a search reads, while either holds it: laid out once for
     /// both, and let go of with the last ([`Document::shared`]).
     shared: Mutex<Weak<Cache>>,
@@ -1073,6 +1077,10 @@ impl Source for Paged {
         }
         let columns = |width| columns_of(&page_in(width, &room, font, margin));
         Some(Bounds { named_at: Some(columns(Width::Window)), most: Some(columns(Width::Columns(u32::MAX))) })
+    }
+
+    fn allowed_since(&self) -> bool {
+        self.0.refused.iter().any(|consent| (consent.given)())
     }
 
     /// The paragraph at `y` down `page`: the first that reaches below it, or the page's last.
@@ -1560,6 +1568,7 @@ impl Document {
             on,
             count,
             fingerprint: 0,
+            refused: Vec::new(),
             shared: Mutex::new(Weak::new()),
             opened: Mutex::new(None),
             #[cfg(test)]
@@ -1633,6 +1642,7 @@ impl Document {
         let (sizes, paras) = (sizes_of(&laid), paras_of(&laid, *kind));
         let mut document = Document::new(stored, *kind, password, path, sizes, (at, room), paras);
         document.fingerprint = fingerprint_of(&bytes, &laid);
+        document.refused = laid.pictures.refused();
         // Laid out again to be shown: its first render takes this layout.
         document.opened = Mutex::new(Some(Arc::new(laid)));
         Ok(Paged(Arc::new(document)))

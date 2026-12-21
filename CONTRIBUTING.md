@@ -509,7 +509,10 @@ CodeQL's default setup scans the Rust and the workflows.
   starts as a bitmap does taken. In `tests/it/view_pager.rs`, `r` running a
   command again once its file changed, a document laid out again running none, and `A`: from a
   page that asks, kept in the autosave file or for the run alone, on a tile, on a block that
-  stayed code, and before `L` and `H` go to the next file and back. The tests run `clv` with `PATH` set to `/bin:/usr/bin` (`bin::SYSTEM_PATH`), so a
+  stayed code, and before `L` and `H` go to the next file and back. What `A` makes again elsewhere:
+  the block of a page gone back to from a link, with the redraw begun or not, a block while its
+  file is reloaded, the tiles of a list gone back to at once, and the blocks of a list's other
+  documents; and the card of a tool that fails, tried again with `r`. The tests run `clv` with `PATH` set to `/bin:/usr/bin` (`bin::SYSTEM_PATH`), so a
   Graphviz of yours changes nothing. The runner (a placeholder, stdin and `{out}`, `sleep` killed
   at its time with its group and none left in `ps`, `yes` past its output, a failure's stderr
   made printable, four at once), the table's mistakes with their lines, the cache (once, never
