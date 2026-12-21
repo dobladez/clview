@@ -122,8 +122,6 @@ const MAX_SENT: usize = 12;
 const BUDGET: u64 = 256 << 20;
 /// The least the budget comes down to when the terminal drops images all the same.
 const MIN_BUDGET: u64 = 32 << 20;
-/// Failures remembered, so a page that fails isn't rendered again and again.
-const MAX_FAILED: usize = 16;
 /// Render threads: one can work ahead while the other renders what the reader asked for.
 const THREADS: usize = 2;
 /// Inside tmux, how long after the last write to ask tmux whether it reached the terminal.
@@ -2687,7 +2685,8 @@ struct Pager<'a> {
     effort: PngEffort,
     /// Pages in the terminal, ready to place, the most recently shown last.
     sent: Vec<Sent>,
-    /// The most pages kept in `sent`: [`MAX_SENT`], or the screen and the screens around it.
+    /// The most pages kept in `sent`, and the most failures in `failed`: [`MAX_SENT`], or the screen
+    /// and the screens around it.
     kept: usize,
     /// Renders asked for, the most urgent first: the pages on screen, then the ones around them.
     wanted: Vec<Wanted>,
@@ -5394,8 +5393,11 @@ impl Pager<'_> {
         Ok(true)
     }
 
+    /// `view` failed, for `why`: not asked for again while it is remembered. As many failures are
+    /// remembered as the pages a draw asks for (`kept`), the last ones: with fewer, a screen of pages
+    /// that all fail would push each other out, and be asked for again on every draw.
     fn fail(&mut self, view: View, why: String) {
-        if self.failed.len() >= MAX_FAILED {
+        while self.failed.len() >= self.kept.max(1) {
             self.failed.remove(0);
         }
         self.failed.push((view, why));

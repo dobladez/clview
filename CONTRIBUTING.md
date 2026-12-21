@@ -338,7 +338,8 @@ CodeQL's default setup scans the Rust and the workflows.
   a copy, and in text cells' colours. Files and lists changed on disk: the warning for a file, a
   directory, a subdirectory with `-r` and a tile's file; `r` reloading a file, and making a list
   again with its tile, its filter and a file named on the command line kept, and an emptied list
-  kept; a tile gone into opened again; a link given a new target, a file's and a tile's, reloaded
+  kept; a tile gone into opened again; a screen of files that don't open drawn, then left alone; a
+  link given a new target, a file's and a tile's, reloaded
   as its new file, watched and opened with `o` as that file; `R` and `--auto-reload` (a config's too), reloading once the
   writes pause, waiting while a search is typed, and not trying a failed reload again until the file
   changes. `L` and `H` in a file opened from a list (`next_file_…`): past a folder, among a

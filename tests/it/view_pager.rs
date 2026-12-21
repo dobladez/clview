@@ -499,6 +499,32 @@ fn a_list_warns_of_a_tile_rewritten_on_screen() {
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
+/// A list with a screen of files that don't open is drawn until each has failed, and then left
+/// alone, however many there are: no page that failed is asked for again to make room for another.
+#[test]
+fn a_screen_of_files_that_dont_open_is_drawn_and_then_left_alone() {
+    if !pty_works() {
+        return;
+    }
+    let dir = pdfs("many-broken", &[]);
+    for n in 1..=24 {
+        std::fs::write(dir.join(format!("{n:02}.pdf")), "%PDF-1.7\nno PDF\n").unwrap();
+    }
+    let mut view = Session::start(&dir, &["--protocol", "kitty", "--per-row", "6"], 120, 60);
+    view.wait_until("the list", |t| bar(t).contains(" 1/24 "));
+    // Until a second goes by with no draw.
+    let draws = |view: &Session| view.text().matches("\x1b[?2026h").count();
+    let quiet = (0..15).any(|_| {
+        let before = draws(&view);
+        std::thread::sleep(Duration::from_secs(1));
+        draws(&view) == before
+    });
+    assert!(quiet, "still drawing after {} draws", draws(&view));
+    view.press("q");
+    assert!(view.finish().success());
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
 /// With `-r`, a file added to a subdirectory is said: each directory read is looked at.
 #[test]
 fn a_list_given_with_r_warns_of_a_file_added_to_a_subdirectory() {
