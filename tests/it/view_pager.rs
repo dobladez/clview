@@ -64,6 +64,8 @@ pub(crate) struct Session {
     /// script's stdin: keys, and the terminal's answers to `clv`'s questions.
     keys: Arc<Mutex<Option<ChildStdin>>>,
     output: Arc<Mutex<Vec<u8>>>,
+    /// What script(1) itself says, on its stderr: why it could give no pseudo-terminal.
+    complaints: Arc<Mutex<Vec<u8>>>,
     /// The files taken, as a terminal on this machine takes them, or what was wrong with one.
     taken: Arc<Mutex<Vec<Result<PathBuf, String>>>>,
 }
@@ -154,11 +156,20 @@ impl Session {
         if terminal.ssh {
             script.env("SSH_CONNECTION", "192.0.2.1 50000 192.0.2.2 22");
         }
-        let mut child = script.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn().unwrap();
+        let mut child = script.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().unwrap();
         let output = Arc::new(Mutex::new(Vec::new()));
         let taken = Arc::new(Mutex::new(Vec::new()));
         let keys = Arc::new(Mutex::new(child.stdin.take()));
         let mut stdout = child.stdout.take().unwrap();
+        let mut stderr = child.stderr.take().unwrap();
+        let complaints = Arc::new(Mutex::new(Vec::new()));
+        let complained = complaints.clone();
+        std::thread::spawn(move || {
+            let mut buf = [0u8; 1024];
+            while let Ok(n @ 1..) = stderr.read(&mut buf) {
+                complained.lock().unwrap().extend_from_slice(&buf[..n]);
+            }
+        });
         let (collected, took, answers) = (output.clone(), taken.clone(), keys.clone());
         let background = terminal.background.map(str::to_owned);
         std::thread::spawn(move || {
@@ -210,7 +221,7 @@ impl Session {
                 }
             }
         });
-        Session { child, keys, output, taken }
+        Session { child, keys, output, complaints, taken }
     }
 
     pub(crate) fn text(&self) -> String {
@@ -227,9 +238,34 @@ impl Session {
     pub(crate) fn wait_until(&self, what: &str, done: impl Fn(&str) -> bool) {
         let deadline = Instant::now() + PATIENCE;
         while !done(&self.text()) {
-            assert!(Instant::now() < deadline, "{what} never happened: {:?}", self.text());
+            assert!(Instant::now() < deadline, "{what} never happened: {:?}\n{}", self.text(), self.state());
             std::thread::sleep(Duration::from_millis(20));
         }
+    }
+
+    /// What is left of the session, for a test that fails: each of its processes as `ps` has it, with
+    /// its state and its CPU time, and what script(1) said. A session that never wrote a thing says
+    /// nothing else of why.
+    fn state(&self) -> String {
+        let ps = Command::new("ps").args(["-axo", "pid=,ppid=,stat=,time=,command="]).output().unwrap();
+        let ps = String::from_utf8_lossy(&ps.stdout);
+        let mut family = vec![self.child.id().to_string()];
+        let mut lines: Vec<&str> = Vec::new();
+        // Its own line, then those of the processes it started, then theirs.
+        while let Some(pid) = family.pop() {
+            for line in ps.lines() {
+                let mut words = line.split_whitespace();
+                let (Some(of), Some(parent)) = (words.next(), words.next()) else { continue };
+                if of == pid && lines.is_empty() {
+                    lines.push(line);
+                } else if parent == pid {
+                    lines.push(line);
+                    family.push(of.to_owned());
+                }
+            }
+        }
+        let said = String::from_utf8_lossy(&self.complaints.lock().unwrap()).into_owned();
+        format!("its processes:\n{}\nscript(1) said: {said:?}", lines.join("\n"))
     }
 
     pub(crate) fn press(&mut self, keys: &str) {
@@ -254,7 +290,7 @@ impl Session {
             if let Some(status) = self.child.try_wait().unwrap() {
                 break status;
             }
-            assert!(Instant::now() < deadline, "view didn't exit: {:?}", self.text());
+            assert!(Instant::now() < deadline, "view didn't exit: {:?}\n{}", self.text(), self.state());
             std::thread::sleep(Duration::from_millis(20));
         };
         *self.keys.lock().unwrap() = None;
@@ -3675,20 +3711,28 @@ fn on_a_pdf_the_width_keys_say_only_markdown_and_html_reflow() {
 }
 
 /// A copy still rendering when the document is laid out again stops, and says so: it was of the old
-/// layout's pool.
-#[cfg(feature = "word")]
+/// layout's pool. The page copied is the last, gone to by the same write, so that nothing has drawn
+/// it. It holds a picture of 36 megapixels, which a render decodes, while a layout reads its size
+/// alone: the copy is still rendering when the layout is done.
+#[cfg(all(feature = "word", feature = "image"))]
 #[test]
 fn a_copy_still_rendering_stops_when_the_document_is_laid_out_again() {
     if !pty_works() {
         return;
     }
     let terminal = Terminal { clipboard: Some(true), ..KITTY };
-    let mut view = Session::start_on(terminal, &long_markdown("reflow-copy", "notes.md"), &["--pager"], 100, 60);
-    view.wait_until("page 1", |t| t.contains("  page 1/"));
-    view.press("c40]");
-    view.wait_until("stopped", |t| bar(t).contains("stopped copying page 1"));
+    let notes = long_markdown("reflow-copy", "notes.md");
+    let text = std::fs::read_to_string(&notes).unwrap();
+    std::fs::write(&notes, format!("{text}![large](large.png)\n")).unwrap();
+    ::image::RgbImage::from_pixel(6000, 6000, ::image::Rgb([200, 0, 0])).save(notes.with_file_name("large.png")).unwrap();
+    let mut view = Session::start_on(terminal, &notes, &["--pager"], 100, 60);
+    view.wait_until("page 1", |t| t.contains("  page 1/") && page_count(t).is_some());
+    let last = page_count(&view.text()).unwrap();
+    assert!(last > 2, "{last} pages: the last isn't rendered ahead");
+    view.press("Gc40]");
+    view.wait_until("stopped", |t| bar(t).contains(&format!("stopped copying page {last}")));
     view.wait_until("laid out again", |t| last_sent_shaped(t, NARROW, WINDOW.1));
-    assert!(!view.text().contains("copied page 1"));
+    assert!(!view.text().contains(&format!("copied page {last}")));
     view.press("q");
     assert!(view.finish().success());
 }
