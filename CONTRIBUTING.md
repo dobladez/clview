@@ -506,8 +506,8 @@ CodeQL's default setup scans the Rust and the workflows.
   (`approve_tool_a_preset_…`): a compound file named `.dot` left to Word, and a Typst file that
   starts as a bitmap does taken. In `tests/it/view_pager.rs`, `r` running a
   command again once its file changed, a document laid out again running none, and `A`: from a
-  page that asks, kept in the autosave file or for the run alone, on a tile, and on a block that
-  stayed code. The tests run `clv` with `PATH` set to `/bin:/usr/bin` (`bin::SYSTEM_PATH`), so a
+  page that asks, kept in the autosave file or for the run alone, on a tile, on a block that
+  stayed code, and before `L` and `H` go to the next file and back. The tests run `clv` with `PATH` set to `/bin:/usr/bin` (`bin::SYSTEM_PATH`), so a
   Graphviz of yours changes nothing. The runner (a placeholder, stdin and `{out}`, `sleep` killed
   at its time with its group and none left in `ps`, `yes` past its output, a failure's stderr
   made printable, four at once), the table's mistakes with their lines, the cache (once, never

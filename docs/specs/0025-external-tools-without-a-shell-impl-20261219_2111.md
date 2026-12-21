@@ -216,3 +216,17 @@ ignored), 13 of the docs, 519 integration tests.
   and so did the new `{outdir}/{stem}` case of `output_is_read_from_the_private_directory_by_the_stem`.
 - Gates: `cargo fmt --check`, clippy with `-D warnings`, and `cargo test -j 2 --
   --test-threads=4`: 831 unit tests passed (one ignored), 13 of the docs, 529 integration tests.
+
+## The owner's check in kitty (2026-12-21)
+
+- In a list of two LaTeX files, the owner approved the first on its card, went to the next with
+  `→`, and back with `←`. The first showed its card again, and `A` said that nothing asked to be
+  approved. The list's item kept the page that asked: only `Esc` makes the list again
+  (`asked_again`), and `L`, `H` and the keys that turn pages pass over the list. Fixed:
+  `Opener::again` opens such an item anew. 0.8.0 did the same with every preset: once Graphviz was
+  approved on one graph, `L` showed the next one's card.
+- The status line did not offer `A` on a card reached that way, since `go_into_file` cleared what
+  the file says as it opens. Fixed.
+- `approve_tool_a_score_approved_is_drawn_when_gone_back_to_from_the_next_file` (files on disk, and
+  a zip through a pipe) and `approve_tool_the_next_file_of_a_tool_approved_is_drawn` failed before
+  the fixes.

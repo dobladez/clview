@@ -756,6 +756,12 @@ fn asking(item: &Item) -> Option<Consent> {
     }
 }
 
+/// Whether `item` opened as a page that asked the reader to allow what is allowed now: that page is
+/// no longer what its file shows.
+pub(super) fn allowed_since(item: &Item) -> bool {
+    asking(item).is_some_and(|consent| (consent.given)())
+}
+
 /// What a draw put on screen, for [`seen`]: whether every page on screen is ready, and placed with
 /// none failed; whether help is over them; and whether they are a list's tiles, or the tile of a
 /// file gone into, shown until the file is laid out again ([`Source::tile`]).
@@ -3549,7 +3555,8 @@ impl Pager<'_> {
     /// list of its own, once read ([`Pager::read_on`]). What was on screen stops rendering, and
     /// waits to be gone back to.
     fn open(&mut self, at: usize, opener: &Opener<'_, '_>) -> Result<(), String> {
-        // A file changed on disk since the list opened it is opened again first.
+        // A file changed on disk since the list opened it is opened again first, and so is one that
+        // asked for what is allowed now.
         let again = self.level.items.get(at).and_then(|item| opener.again(item));
         let level = match again.as_ref().or_else(|| self.level.items.get(at)) {
             Some(Item::File(pages)) => {
@@ -3838,7 +3845,7 @@ impl Pager<'_> {
 
     /// On from the tile at `from` among those the list shows, `forward` or back, past its folders and
     /// the files that did not open (`skipped`): into the first file that is open, opened again first
-    /// if it changed on disk, as Enter opens it; or waiting for one still opening, over the file on
+    /// if it changed on disk or asked for what is allowed now, as Enter opens it; or waiting for one still opening, over the file on
     /// screen ([`Pager::file_on`]). Past the end of the list, the reader stays where they are, and the
     /// status line says what was skipped, and `last file` or `first file`.
     fn go_to_file_from(&mut self, to: To, from: usize, mut skipped: Skipped, opener: &Opener<'_, '_>) -> Result<(), String> {
@@ -3896,7 +3903,10 @@ impl Pager<'_> {
             level.nav.from_end = true;
         }
         let said: Vec<String> = [skipped.said(), copied].into_iter().flatten().collect();
-        level.nav.message = (!said.is_empty()).then(|| said.join(" · "));
+        // Else what the file itself says as it opens stays: the key that allows what it asks for.
+        if !said.is_empty() {
+            level.nav.message = Some(said.join(" · "));
+        }
         self.enter(level);
         Ok(())
     }
@@ -4492,8 +4502,7 @@ impl Pager<'_> {
     /// A list on screen whose tiles ask for what is now allowed made again, those tiles opened anew
     /// and the others kept, as `r` makes it ([`Pager::relist_from_disk`]).
     fn asked_again(&mut self, opener: &Opener<'_, '_>) {
-        let given = |item: &Item| asking(item).is_some_and(|consent| (consent.given)());
-        if !self.level.nav.list || self.reading.is_some() || !self.level.items.iter().any(given) {
+        if !self.level.nav.list || self.reading.is_some() || !self.level.items.iter().any(allowed_since) {
             return;
         }
         let Some(recipe) = self.level.recipe.clone() else { return };

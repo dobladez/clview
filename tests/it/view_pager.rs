@@ -7838,6 +7838,86 @@ fn approve_tool_a_lilypond_file_in_a_zip_through_a_pipe_is_approved_on_its_card(
     assert!(view.finish().success());
 }
 
+/// A file approved in a list stays approved for the keys that go through the list's files, which
+/// pass over the list and its tiles. From a score approved on its card, `L` goes to the next score,
+/// whose card asks for its own file, and `H` back to the first, drawn and not its card again. From
+/// a zip given through a pipe too, whose scores have no path on disk to be opened again by.
+#[cfg(all(feature = "convert", feature = "svg", feature = "zip"))]
+#[test]
+fn approve_tool_a_score_approved_is_drawn_when_gone_back_to_from_the_next_file() {
+    if !pty_works() {
+        return;
+    }
+    let terminal = Terminal { path: Some(fake_lilypond("allow-once-back")), ..KITTY };
+    let red = crate::view::tmp("approve-tool-once-back", "a.ly");
+    let blue = red.with_file_name("b.ly");
+    std::fs::write(&red, ly_text("red")).unwrap();
+    std::fs::write(&blue, ly_text("blue")).unwrap();
+    let scores = [("a.ly", ly_text("red").into_bytes()), ("b.ly", ly_text("blue").into_bytes())];
+    let zip = crate::zip::archive(&red.with_file_name("scores.zip"), &scores);
+    let on_disk = format!("exec '{BIN}' '{}' '{}' --pager", red.display(), blue.display());
+    let piped = format!("cat '{}' | exec '{BIN}' /dev/stdin --pager", zip.display());
+    for command in [on_disk, piped] {
+        let mut view = Session::start_command(terminal, &command, 100, 40);
+        // Both tiles opened, each as its card.
+        view.wait_until("the list", |t| drawn(t, "1/2 · 2 per row") && transmitted(t) >= 2);
+        let before = view.text().len();
+        view.press("\r");
+        view.wait_until("its card", |t| t.get(before..).is_some_and(|t| card_placed(t, "\"lilypond\" for this file")));
+        let before = view.text().len();
+        view.press("A");
+        view.wait_until("the first drawn", |t| t.get(before..).is_some_and(|t| corners(t).last() == Some(&[255, 0, 0])));
+        let before = view.text().len();
+        view.press("L");
+        view.wait_until("the next card", |t| {
+            t.get(before..).is_some_and(|t| last_bar(t).contains("file 2/2") && card_placed(t, "\"lilypond\" for this file"))
+        });
+        let before = view.text().len();
+        view.press("H");
+        view.wait_until("the first again", |t| {
+            t.get(before..).is_some_and(|t| last_bar(t).contains("file 1/2") && !last_bar(t).contains('…') && !corners(t).is_empty())
+        });
+        let shown = corners(view.text().get(before..).unwrap_or_default());
+        assert!(shown.iter().all(|corner| *corner == [255, 0, 0]), "{command}: its card again: {shown:?}");
+        view.press("q");
+        assert!(view.finish().success());
+    }
+}
+
+/// A tool approved on one file's card is approved for the next: from a graph approved in a list,
+/// `L` goes to the next graph, drawn, though its tile was opened as a card before.
+#[cfg(all(feature = "convert", feature = "svg"))]
+#[test]
+fn approve_tool_the_next_file_of_a_tool_approved_is_drawn() {
+    if !pty_works() {
+        return;
+    }
+    let terminal = Terminal { path: Some(fake_dot("allow-next-file")), ..KITTY };
+    let red = crate::view::tmp("approve-tool-next-file", "a.dot");
+    let blue = red.with_file_name("b.dot");
+    std::fs::write(&red, dot_text("red")).unwrap();
+    std::fs::write(&blue, dot_text("blue")).unwrap();
+    let command = format!("exec '{BIN}' '{}' '{}' --pager", red.display(), blue.display());
+    let mut view = Session::start_command(terminal, &command, 100, 40);
+    view.wait_until("the list", |t| drawn(t, "1/2 · 2 per row") && transmitted(t) >= 2);
+    assert_eq!(corners(&view.text()), [NOTICE, NOTICE], "two tiles that ask");
+    let before = view.text().len();
+    view.press("\r");
+    view.wait_until("its card", |t| t.get(before..).is_some_and(|t| card_placed(t, "\"dot\"")));
+    let before = view.text().len();
+    view.press("A");
+    view.wait_until("the first drawn", |t| t.get(before..).is_some_and(|t| corners(t).last() == Some(&[255, 0, 0])));
+    let before = view.text().len();
+    view.press("L");
+    view.wait_until("the next file", |t| {
+        t.get(before..).is_some_and(|t| last_bar(t).contains("file 2/2") && !last_bar(t).contains('…') && !corners(t).is_empty())
+    });
+    let shown = corners(view.text().get(before..).unwrap_or_default());
+    assert!(shown.iter().all(|corner| *corner == [0, 0, 255]), "its card: {shown:?}");
+    view.press("q");
+    assert!(view.finish().success());
+}
+
 /// A score as a Markdown document's picture is not drawn, and the status line says once the option
 /// that runs it. `A` approves nothing: the reader never saw the score.
 #[cfg(all(feature = "convert", feature = "svg", feature = "word"))]

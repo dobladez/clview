@@ -2131,12 +2131,20 @@ impl<'o, 'a> Opener<'o, 'a> {
         })
     }
 
-    /// `item` opened again, as a list opens a file, if its file changed on disk since it was opened:
-    /// for a tile gone into. `None` for one as it was, gone, or that can't be opened now, which is
-    /// gone into as it is.
+    /// `item` opened again, as a list opens a file, if its file changed on disk since it was opened,
+    /// or if it opened as a page that asked for what the reader has allowed since
+    /// ([`pager::allowed_since`]): for a tile gone into, whose list isn't made again before. `None`
+    /// for one as it was, gone, or that can't be opened now, which is gone into as it is.
     pub(super) fn again(&self, item: &Item) -> Option<Item> {
         if !Self::changed(item) {
-            return None;
+            if !pager::allowed_since(item) {
+                return None;
+            }
+            // From where the list had it, which a file held in another has no path for.
+            if let Item::Later { name, later, on_disk, why } = item {
+                let (name, on_disk, why) = (name.clone(), on_disk.clone(), why.clone());
+                return Some(Item::Later { name, later: Rc::new(later.anew()), on_disk, why });
+            }
         }
         let path = item.on_disk()?.path.to_str()?;
         match crate::source::choose(path, self.backends).and_then(|chosen| self.file(Some(chosen), item.name(), true)) {

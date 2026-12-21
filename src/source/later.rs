@@ -248,7 +248,8 @@ type Outcome = Result<Box<dyn Source + Send>, String>;
 
 /// How to open a file, and how far that has got: shared with the thread that opens it.
 struct Slot {
-    file: Reopen,
+    /// Shared with the same file to be opened anew ([`Later::anew`]).
+    file: Arc<Reopen>,
     backend: &'static dyn Backend,
     options: Arc<OwnedOptions>,
     /// The room it is laid out for: a list's preview page.
@@ -303,8 +304,17 @@ impl Later {
         openers: Rc<Openers>,
         room: Room,
     ) -> Self {
-        let slot = Arc::new(Slot { file, backend, options, room, stage: Mutex::new(Stage::Idle) });
+        let slot = Arc::new(Slot { file: Arc::new(file), backend, options, room, stage: Mutex::new(Stage::Idle) });
         Self(Rc::new(Inner { path, settings, slot, openers, outcome: OnceCell::new() }))
+    }
+
+    /// The same file, not opened yet: opened anew when it is wanted, as a list opens it. For one that
+    /// opened as a page that asked for what the reader has allowed since ([`super::Consent`]).
+    pub(crate) fn anew(&self) -> Self {
+        let Inner { path, settings, slot, openers, .. } = &*self.0;
+        let Slot { file, backend, options, room, .. } = &**slot;
+        let slot = Slot { file: file.clone(), backend: *backend, options: options.clone(), room: *room, stage: Mutex::new(Stage::Idle) };
+        Self(Rc::new(Inner { path: path.clone(), settings, slot: Arc::new(slot), openers: openers.clone(), outcome: OnceCell::new() }))
     }
 
     /// Its pages, or why it can't be shown, if it has been opened. Otherwise `None`, and it opens

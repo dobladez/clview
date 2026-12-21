@@ -1338,7 +1338,10 @@ checked to name one file in `{outdir}`, the directory `out` of the `Private` dir
   the consent's `again` (`reopener`, which reads it again from its holder through `Reopen`, as a
   list's tile is), or by the list's tile it was opened from (`Level::later`, `Later::again`), for a
   document whose block was refused. In a list, `asked_again` makes the list
-  again, with the tiles that asked left out of the old ones, so that they open anew. Through a
+  again, with the tiles that asked left out of the old ones, so that they open anew. `L` and `H`
+  pass over the list, which isn't made again then, and its item still holds the page that asked.
+  So `Opener::again` gives them the item anew (`Later::anew`) once its consent is given
+  (`allowed_since`). The conversion comes from the converters' cache. Through a
   pipe, `view` refuses a source that has a consent, and names the option.
 - **A preset with a warning** (`Converter::warning`, from `WARNINGS` by program: LilyPond's and
   Tectonic's)
@@ -1687,8 +1690,8 @@ level no longer on screen is dropped. An empty result keeps the old level and sa
 that couldn't be opened again keeps its old item, and its reason goes in `Found::unreopened`: the
 list shows, but has not reloaded, and says why.
 Esc stops the relist (`Pager::stop_reading`), and `back` stops it and goes back. `Pager::open` asks
-`Opener::again` for a tile whose file changed since it was opened, and goes into the file opened
-again.
+`Opener::again` for a tile whose file changed since it was opened, or asked for what is allowed
+now, and goes into the file opened again.
 
 Auto-reload (`--auto-reload`, `Command::ToggleAutoReload` on `R`) is `Settings::auto_reload`, which
 every level shares; `Pager::toggle_auto_reload` turns it. While it is on, `Pager::watch_disk` says

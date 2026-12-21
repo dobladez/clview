@@ -33,6 +33,9 @@ works today. A version's section becomes the notes of its
 
 ### Fixed
 
+- A file from a list whose external tool you approved shows its pages when you come to it with `→`,
+  `←`, `L` or `H`. Before this release, clv showed the card that asks again, and `A` said that
+  nothing asked to be approved. The status line there also names the key that approves the tool.
 - When a file that you opened through a link gets a new target, the status line says that the file
   changed, and `r` and auto-reload show the new target. Before this release, clv went on with the
   link's old target. In a list, a tile's link does the same.
