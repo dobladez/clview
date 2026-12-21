@@ -4152,18 +4152,25 @@ impl Pager<'_> {
             }
         }
         let Some((values, room)) = wanted.filter(|wanted| !self.relayout.refused(wanted)) else {
+            self.relayout.settled();
             self.level.nav.relaying = None;
             return Ok(changed);
         };
         // A file changed on disk is opened again first, and laid out once it is: some backends read
         // their file again for a layout and some don't, and the reader gets the new file either way.
+        // Once for each layout asked for: a file still being written has changed again by then.
         if self.reloading.is_some() {
             return Ok(changed);
         }
         if let Some((Disk::Changed, _, now)) = self.on_disk_now()
             && self.unreloaded.as_ref() != Some(&now)
+            && !self.relayout.has_reread(values, room)
         {
             self.reload(opener);
+            // Not if there was nothing to read after all: it is looked at again on the next pass.
+            if self.reloading.is_some() {
+                self.relayout.reread(values, room);
+            }
             return Ok(true);
         }
         let Some(job) = self.level.source.relayout(values, room) else {
@@ -4802,7 +4809,7 @@ impl Pager<'_> {
             let nav = &mut level.nav;
             nav.search = texts.map(|texts| search.relaid(texts, &nav.pages, nav.count, follow));
         }
-        self.relayout.forget();
+        self.relayout.replaced();
         // A reload asked for the level this replaces is for the new one, the same file.
         if let Some(reloading) = &mut self.reloading
             && reloading.level == self.level.id

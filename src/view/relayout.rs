@@ -120,10 +120,12 @@ pub(super) fn put_back(declared: &[&'static Setting], has: &[&'static str], valu
 /// The job under way for the level on screen, if one is: the values and the room it lays out for, and
 /// `H`, what it is polled by. At most one: a change meanwhile waits in the shared values, and starts
 /// when this ends. And the pair that failed for this level, if one did: not asked for again until the
-/// values or the room change, or `r`.
+/// values or the room change, or `r`. And the pair that a file changed on disk was read again for,
+/// before it is laid out.
 pub(super) struct Relayout<H> {
     under_way: Option<(Values, Room, H)>,
     failed: Option<(Values, Room)>,
+    reread: Option<(Values, Room)>,
 }
 
 /// What a job's result comes to once it ends ([`Relayout::ended`]).
@@ -137,7 +139,7 @@ pub(super) enum Ended {
 
 impl<H> Relayout<H> {
     pub(super) const fn new() -> Self {
-        Self { under_way: None, failed: None }
+        Self { under_way: None, failed: None, reread: None }
     }
 
     /// A job for `values`, for `room`, failed: the pair isn't asked for again ([`Relayout::refused`])
@@ -149,6 +151,24 @@ impl<H> Relayout<H> {
     /// Whether `wanted` is the pair that failed, not to be asked for again.
     pub(super) fn refused(&self, wanted: &(Values, Room)) -> bool {
         self.failed.is_some_and(|(values, room)| values == wanted.0 && room.same(&wanted.1))
+    }
+
+    /// Whether a file changed on disk was read again already ([`Relayout::reread`]) before it is laid
+    /// out at `values`, for `room`: once for each pair wanted. The file read then opens at other values,
+    /// so the pair is wanted still, and a file written all the while has changed again: read again each
+    /// time, it would never be laid out.
+    pub(super) fn has_reread(&self, values: Values, room: Room) -> bool {
+        self.reread.is_some_and(|(read, read_room)| read == values && read_room.same(&room))
+    }
+
+    /// The file is being read again, before it is laid out at `values`, for `room`.
+    pub(super) fn reread(&mut self, values: Values, room: Room) {
+        self.reread = Some((values, room));
+    }
+
+    /// No layout is wanted: the next one wanted reads a changed file again.
+    pub(super) fn settled(&mut self) {
+        self.reread = None;
     }
 
     /// The reader asks again (`r`): what failed may be tried again.
@@ -180,8 +200,15 @@ impl<H> Relayout<H> {
     }
 
     /// The level is left: a job under way runs to its end, and its result is nobody's; what failed was
-    /// that level's.
+    /// that level's, and so was the file read again.
     pub(super) fn forget(&mut self) {
+        self.replaced();
+        self.reread = None;
+    }
+
+    /// Another level of the same file took the level's place: as [`Relayout::forget`], but the file read
+    /// again for a pair is the new level's.
+    pub(super) fn replaced(&mut self) {
         self.under_way = None;
         self.failed = None;
     }
@@ -217,6 +244,25 @@ mod tests {
             assert!(values.set("width", Value::Number(width)));
         }
         values
+    }
+
+    /// A file changed on disk is read again once for each layout wanted, whatever level shows what was
+    /// read, and again for another layout, once none is wanted, or in another file.
+    #[test]
+    fn a_changed_file_is_read_again_once_for_each_layout_wanted() {
+        let mut relayout = Relayout::<()>::new();
+        let (narrow, wide) = (values("light", Some(40)), values("light", Some(80)));
+        assert!(!relayout.has_reread(narrow, ROOM));
+        relayout.reread(narrow, ROOM);
+        relayout.replaced();
+        assert!(relayout.has_reread(narrow, ROOM), "read again already");
+        assert!(!relayout.has_reread(wide, ROOM), "other values");
+        assert!(!relayout.has_reread(narrow, OTHER), "another room");
+        relayout.settled();
+        assert!(!relayout.has_reread(narrow, ROOM), "wanted anew");
+        relayout.reread(narrow, ROOM);
+        relayout.forget();
+        assert!(!relayout.has_reread(narrow, ROOM), "another file");
     }
 
     /// A layout is wanted when a relayout setting the document has differs from what it is laid out

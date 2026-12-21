@@ -1072,6 +1072,47 @@ fn a_relayout_of_a_file_changed_on_disk_reloads_it() {
     assert!(view.finish().success());
 }
 
+/// A layout asked for while the file is written again and again shows, from the file as it was
+/// read then: clv doesn't read the file over and over until the writes pause.
+#[cfg(feature = "word")]
+#[test]
+fn a_relayout_shows_while_the_file_is_still_written() {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    if !pty_works() {
+        return;
+    }
+    // Long enough that the file is written again while it is read.
+    let path = crate::view::tmp("relayout-written", "growing.md");
+    let long: String = (1..=3000).map(|n| format!("Paragraph {n}, with words enough in it to fill a line or two of a page.\n\n")).collect();
+    std::fs::write(&path, format!("# Long\n\n{long}")).unwrap();
+    let mut view = Session::start_on(KITTY, &path, &["--pager"], 100, 60);
+    view.wait_until("page 1", |t| t.contains("  page 1/"));
+    let stop = Arc::new(AtomicBool::new(false));
+    let (stopped, file) = (stop.clone(), path.clone());
+    let writer = std::thread::spawn(move || {
+        let mut file = std::fs::OpenOptions::new().append(true).open(file).unwrap();
+        while !stopped.load(Ordering::Relaxed) {
+            file.write_all(b"One more line.\n\n").unwrap();
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    });
+    view.wait_until("the change said", |t| t.contains("changed on disk, r reloads"));
+    let before = view.text().len();
+    view.press("40]");
+    // Less than PATIENCE: a file written for a minute would only show that a machine is slow.
+    let deadline = Instant::now() + Duration::from_secs(15);
+    let shown = |t: &str| bar(t.get(before..).unwrap_or_default()).contains("· width 40 ·");
+    while !shown(&view.text()) && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let landed = shown(&view.text());
+    stop.store(true, Ordering::Relaxed);
+    writer.join().unwrap();
+    assert!(landed, "no layout while the file was written: {}", last_bar(&view.text()));
+    view.press("q");
+    assert!(view.finish().success());
+}
+
 /// A number that the reader is typing stays when a layout asked for before it takes the pages'
 /// place: `g` goes to the page typed, not to the first.
 #[cfg(feature = "word")]

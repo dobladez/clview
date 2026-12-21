@@ -609,7 +609,7 @@ once when a list has more.
 or HTML file, the same page in other files. The status line says `reloading…` until the file is
 read, and the old pages stay until then. With `--pages`, `r` keeps the pages that the file still
 has. A change of the width, the font size, the margin or the window reads a changed file again too,
-before `clv` lays it out.
+before `clv` lays it out. It reads the file once, even when a program is still writing it.
 
 In a list, `r` makes the list again, as it was made: it lists the directory again, and goes
 through the paths given on the command line again, with `-r` if it was given. A new file shows at

@@ -1732,7 +1732,10 @@ alone while every change on screen is one of those (`Pager::failed_before`), and
 Some backends read their file again for a relayout (Markdown and HTML), and some lay out the bytes
 they kept (a PDF's tile). So the stamp can't follow a relayout. Instead, `Pager::relayout` calls
 `Pager::reload` for a changed file before it starts a layout, and waits for the reload. The layout
-then starts from the new source. After a reload fails, `Pager::unreloaded` keeps the file's stamp.
+then starts from the new source. The reload opens the file at the command line's values, so the
+layout is still wanted after it. A file that a program is writing has changed again by then. So
+`Relayout::has_reread` allows one reload for each pair of values and room wanted, and
+`Pager::replace_with` keeps that (`Relayout::replaced`, not `forget`). After a reload fails, `Pager::unreloaded` keeps the file's stamp.
 A relayout doesn't reload that file again until the stamp changes, but `r` still reloads it.
 
 ### Files opened when their tiles are wanted
