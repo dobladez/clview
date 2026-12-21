@@ -4770,6 +4770,8 @@ impl Pager<'_> {
         // The keys' reminder stays as the tile left it: it shows until a key.
         level.nav.hint = opened && self.level.nav.hint;
         level.nav.help = self.level.nav.help;
+        // A number being typed is the reader's, and not the layout's.
+        level.nav.typed = std::mem::take(&mut self.level.nav.typed);
         // What the line said goes on, unless the file now asks for a key where it didn't: then what
         // that key does ([`Nav::allows`]).
         if level.source.consent().is_none() || self.level.source.consent().is_some() {

@@ -44,6 +44,8 @@ works today. A version's section becomes the notes of its
 - When a file that you opened through a link gets a new target, the status line says that the file
   changed, and `r` and auto-reload show the new target. Before this release, clv went on with the
   link's old target. In a list, a tile's link does the same.
+- A page number that you are typing stays when a new layout of the document shows. Before this
+  release, `12` then `g` could go to the first page.
 - A list with more than 16 files on screen that don't open, such as PDFs with a password, is no
   longer drawn over and over.
 - `clv --print-config` writes the external tools that clv ships, commented out, among the tables

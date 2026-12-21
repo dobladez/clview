@@ -1072,6 +1072,35 @@ fn a_relayout_of_a_file_changed_on_disk_reloads_it() {
     assert!(view.finish().success());
 }
 
+/// A number that the reader is typing stays when a layout asked for before it takes the pages'
+/// place: `g` goes to the page typed, not to the first.
+#[cfg(feature = "word")]
+#[test]
+fn a_number_being_typed_stays_when_a_layout_lands() {
+    if !pty_works() {
+        return;
+    }
+    let path = crate::view::tmp("relayout-typed", "long.md");
+    let long: String = (1..=400).map(|n| format!("Paragraph {n}, with words enough in it to fill a line or two of a page.\n\n")).collect();
+    std::fs::write(&path, format!("# Long\n\n{long}")).unwrap();
+    // Room for one page to the screen, before the layout and after it.
+    let mut view = Session::start_on(KITTY, &path, &["--pager"], 60, 60);
+    view.wait_until("page 1", |t| last_bar(t).contains(" page 1/"));
+    view.wait_until("its picture", |t| !pngs(t).is_empty());
+    let first = pngs(&view.text())[0].0;
+    // The number comes with the key that asks for the layout, before it can land.
+    view.press("40]12");
+    view.wait_until("the new layout in place of the old one", |t| t.contains(&format!("{DELETED}{first}\x1b")));
+    let typed = view.text().len();
+    view.press("g");
+    // Page 12 or page 1, and not the number's own reminder, `12: g page`.
+    view.wait_until("a page gone to", |t| last_bar(t.get(typed..).unwrap_or_default()).contains(" page 1"));
+    let said = last_bar(&view.text());
+    assert!(said.contains(" page 12/"), "{said}");
+    view.press("q");
+    assert!(view.finish().success());
+}
+
 /// `?` shows the keys in place of the pages, which come back, unsent, with any key.
 #[test]
 fn question_mark_shows_the_keys_in_place_of_the_pages() {
