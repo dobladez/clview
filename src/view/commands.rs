@@ -73,7 +73,10 @@ pub(super) enum Command {
     CopyLink,
     /// To where what is shown lists its contents, where it says it has such a place.
     Contents,
+    /// Copy the page, or in a list the tile's picture.
     Copy,
+    /// Copy the file's path as text, or in a list the tile's.
+    CopyPath,
     OpenInApp,
     Rerender,
     /// Auto-reload on or off: a file or a list that changes on disk reloaded by itself.
@@ -149,6 +152,7 @@ pub(super) const VIEWER: &[Command] = &[
     Command::CopyLink,
     Command::Contents,
     Command::Copy,
+    Command::CopyPath,
     Command::OpenInApp,
     Command::Rerender,
     Command::ToggleAutoReload,
@@ -211,6 +215,7 @@ impl Command {
             Self::CopyLink => "copy-link",
             Self::Contents => "contents",
             Self::Copy => "copy",
+            Self::CopyPath => "copy-path",
             Self::OpenInApp => "open-in-app",
             Self::Rerender => "rerender",
             Self::ToggleAutoReload => "toggle-auto-reload",
@@ -313,6 +318,7 @@ const PAGES: &[(Command, &[Chord])] = &[
     (Command::CopyLink, &[ch('F')]),
     (Command::Contents, &[ch('T')]),
     (Command::Copy, &[ch('c')]),
+    (Command::CopyPath, &[ch('P')]),
     (Command::OpenInApp, &[ch('o')]),
     (Command::Rerender, &[ch('r'), key(Key::Ctrl('l'))]),
     (Command::ToggleAutoReload, &[ch('R')]),
@@ -342,6 +348,7 @@ const LIST: &[(Command, &[Chord])] = &[
     (Command::MorePerRow, &[ch(',')]),
     (Command::FewerPerRow, &[ch('.')]),
     (Command::Copy, &[ch('c')]),
+    (Command::CopyPath, &[ch('P')]),
     (Command::OpenInApp, &[ch('o')]),
     (Command::Rerender, &[ch('r'), key(Key::Ctrl('l'))]),
     (Command::ToggleAutoReload, &[ch('R')]),
@@ -848,7 +855,7 @@ pub(super) const PAGE_LINES: &[Line] = &[
     line(&[Command::Rerender], "render the pages again, and reload a file changed on disk"),
     line(&[Command::ToggleAutoReload], "auto-reload on or off: reload by itself a file that changes on disk"),
     ALLOW_LINE,
-    line(&[Command::Copy], "copy the page to the clipboard"),
+    line(&[Command::Copy, Command::CopyPath], "copy the page to the clipboard, or with {copy-path} the file's path"),
     line(&[Command::OpenInApp], "open the file in the app the desktop opens it with"),
 ];
 
@@ -887,7 +894,7 @@ pub(super) const LIST_LINES: &[Line] = &[
     line(&[Command::Rerender], "render again, and list again a directory changed on disk"),
     line(&[Command::ToggleAutoReload], "auto-reload on or off: list again by itself a directory that changes"),
     ALLOW_LINE,
-    line(&[Command::Copy], "copy its picture to the clipboard"),
+    line(&[Command::Copy, Command::CopyPath], "copy its picture to the clipboard, or with {copy-path} its path"),
     line(&[Command::OpenInApp], "open it in the desktop's app: a file in its app, a folder in the file manager"),
 ];
 
@@ -1285,7 +1292,7 @@ mod tests {
                 "r  ctrl-l",
                 "R",
                 "A",
-                "c",
+                "c  P",
                 "o"
             ]
         );
@@ -1304,7 +1311,7 @@ mod tests {
                 "r  ctrl-l",
                 "R",
                 "A",
-                "c",
+                "c  P",
                 "o"
             ]
         );

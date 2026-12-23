@@ -108,7 +108,8 @@ the per-backend tests (`tests/it/pdfcraft.rs`, `resvg.rs`, `tar.rs`, `wordcraft.
 | `link.rs` | A link checked before anything is done with it: what a source gives as a page's links, a web address, a path. It opens and launches nothing |
 | `files.rs` | Temporary files for a terminal on this machine, on a thread of their own |
 | `icon.rs` | The icon beside `--help`'s first lines: whether it can show, where it goes, and its escape codes ([The icon in `--help`](#the-icon-in---help-iconrs)) |
-| `clip.rs` | Copying a page to the clipboard (`c`), and a link's address (`F`): the clipboard protocol's escape codes and OSC 52's, the scale a page is copied at, and a copy's way from the pool to the terminal's clipboard or the system's, on threads of its own |
+| `path.rs` | The path that `P` copies: a file's or a folder's as the reader named it, from `$PWD` with its links kept, and a file in an archive by the archive's path and its own in it ([Copying to the clipboard](#copying-to-the-clipboard-cliprs)). No IO but `stat` |
+| `clip.rs` | Copying a page to the clipboard (`c`), a link's address (`F`) and a file's path (`P`): the clipboard protocol's escape codes and OSC 52's, the scale a page is copied at, and a copy's way from the pool to the terminal's clipboard or the system's, on threads of its own |
 
 The viewer is Unix only (macOS, Linux, FreeBSD): it needs `/dev/tty`. Nothing in it is `unsafe`.
 
@@ -2258,11 +2259,23 @@ a second, is no. The pager never waits for any of it:
   it there is there to hand it over. At the end, once the terminal is put back, the pager waits up
   to half a second for the thread to let it go.
 
-- **Text** (`Copier::start_text`, a link's address, at most 4 KiB) goes the same way, as
+- **Text** (`Copier::start_text`, a link's address or a file's path, at most 4 KiB) goes the same way, as
   `text/plain` (`Write::text`), with no render and no PNG. Where the terminal doesn't speak the
   protocol, it goes to the system's clipboard on this machine, which answers; and over SSH, or
   where that fails, through OSC 52 (`osc52`: `OSC 52 ; c ; base64 ST`, in tmux's passthrough like
   the rest), which nothing answers, so the status line says it was sent and no more.
+- **A file's path** (`Pager::copy_path`) starts as the path that the file was opened by
+  (`path::opened_by`): `OnDisk::opened`, or for a file with no file of its own, `Elsewhere::opened`.
+  `OnDisk::of` keeps that path with why there is no file, since an archive's file has its path only
+  in its `Input`. A tile's folder gives `Container::path`. `path::copied` makes the path absolute
+  from `$PWD` where `$PWD` is the working directory, as `pwd` does, since `std::env::current_dir`
+  follows every link. It keeps each link, and takes out a `..` only where the path then leads to the
+  same file ([ADR-0059](adr/0059-a-path-is-copied-as-the-reader-named-it.md)). Where the path isn't
+  on disk, the nearest of its parents that is there is the archive, if that parent is a regular
+  file: `photos.zip:/2024/beach.jpg`. `source::real` refuses a path under `/dev` or `/proc`, so a
+  tar read through `/dev/stdin` gives no path. Nothing that `printable` would change is copied.
+- **The key that copies it again** (`Copying::again`, a `Command`) is the one the status line names
+  when tmux drops part of a copy (`Copier::lost`), from the keymap on screen.
 
 Quitting while an answer is due (the question, or a write's end) waits up to a second for it, so
 it doesn't land on the shell's command line.

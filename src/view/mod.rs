@@ -17,6 +17,7 @@ mod kitty;
 mod launch;
 mod link;
 mod pager;
+mod path;
 mod relayout;
 mod search;
 mod sweep;
@@ -1604,7 +1605,7 @@ impl Shown {
     /// A list of `items`, every tile, its items' names following `name`, read from `directories`.
     pub(super) fn list(items: Vec<Item>, name: String, directories: Watched) -> Self {
         // Never opened in another app as a whole: its tiles each are, as what they are.
-        Self { pages: Pages::all(Rc::new(tiles(&items)), name, Err(String::new())), items, directories, recipe: None }
+        Self { pages: Pages::all(Rc::new(tiles(&items)), name, Err(Elsewhere::default())), items, directories, recipe: None }
     }
 
     /// A file's `pages`.
@@ -1671,10 +1672,13 @@ pub(super) struct OnDisk {
 
 impl OnDisk {
     /// Where `input`, which `backend` opens, is on disk, asked before its bytes are read; or why it
-    /// has no file there.
+    /// has no file there, and the path it was opened by.
     fn of(backend: &dyn Backend, input: &Input) -> Place {
         let opened = std::path::PathBuf::from(&input.path);
-        input.on_disk().map(|path| Self { named: crate::source::named_as(backend, &path), stamp: Stamp::of(&path), path, opened })
+        match input.on_disk() {
+            Ok(path) => Ok(Self { named: crate::source::named_as(backend, &path), stamp: Stamp::of(&path), path, opened }),
+            Err(why) => Err(Elsewhere { why, opened }),
+        }
     }
 
     /// The file that the path it was opened by leads to now, with its stamp: [`OnDisk::path`] until
@@ -1696,7 +1700,23 @@ pub(super) type Placed = Arc<std::sync::OnceLock<Place>>;
 
 /// A file on disk, for another app to open, or why there is none: it is in an archive, it came
 /// through a pipe.
-pub(super) type Place = Result<OnDisk, String>;
+pub(super) type Place = Result<OnDisk, Elsewhere>;
+
+/// Why a file has no file of its own on disk ([`Place`]), and the path it was opened by: the
+/// archive's path and the file's in it (`photos.zip/2024/beach.jpg`), for `P` to copy
+/// ([`path::copied`]).
+#[derive(Clone, Debug, Default)]
+pub(super) struct Elsewhere {
+    pub(super) why: String,
+    pub(super) opened: std::path::PathBuf,
+}
+
+impl std::fmt::Display for Elsewhere {
+    /// Why it has none, as the status line says it.
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.why)
+    }
+}
 
 /// A tile of a list: a file, shown by its first page and opened to its pages, or a container (a
 /// directory), shown as a folder and opened to a list of its own.

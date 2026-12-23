@@ -21,6 +21,9 @@ works today. A version's section becomes the notes of its
 - clv shows LaTeX files as TeX's PDF through `tectonic`, before Weavon's and pandoc's HTML. A
   document can make Tectonic write over your files, so `A` approves `tectonic` for that file alone,
   as for LilyPond. With `pandoc` approved and `tectonic` not, a LaTeX file shows as before.
+- `P` copies the path of the file to the clipboard, as text. In a list, it copies the path of the
+  tile: a file, a folder or an archive. The path names the file as you named it, with its links. A
+  file in an archive has a path such as `/home/me/photos.zip:/2024/beach.jpg`.
 
 ### Changed
 
@@ -33,6 +36,8 @@ works today. A version's section becomes the notes of its
 
 ### Fixed
 
+- When tmux drops part of a copy, the status line names the key that you bound to copy it again.
+  Before this release, it named `c` or `F`, the keys bound by default.
 - A file from a list whose external tool you approved shows its pages when you come to it with `→`,
   `←`, `L` or `H`. Before this release, clv showed the card that asks again, and `A` said that
   nothing asked to be approved. The status line there also names the key that approves the tool.

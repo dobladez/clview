@@ -328,7 +328,10 @@ CodeQL's default setup scans the Rust and the workflows.
   with `enter` bound again, `ctrl-c` with every other way out unbound, and a setting's phrase
   with its key bound again; what can't be bound is refused through a pipe, in `tests/it/view.rs`.
   `--help`'s icon is tested here too, since it depends
-  on stdout being a terminal. Why a file went to its backend (`claimed_…`): said once when the file
+  on stdout being a terminal. `P` (`copy_path_…`): a file's path from `$PWD` through a link to a
+  folder, a link to a file as the link, `..` gone; a list's file, archive and folder; an archive's
+  folder and file, by the archive's path, and the file opened from there; and none through a pipe
+  or `/dev/stdin`, a tar's file too. What it copies is unit-tested in `src/view/path.rs`. Why a file went to its backend (`claimed_…`): said once when the file
   opens, black on yellow and for longer than another notice, where its name says another format, by its path in a zip too, and not said again for a
   layout; nothing more for a file that one backend claims, or that goes where its name says. What
   it says is unit-tested in `src/source.rs`. A PDF's search too: its text read in a worker seen with `ps`, gone

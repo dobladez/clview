@@ -403,9 +403,11 @@ of a file, or for both.
 | `follow`, `copy-link` | pages | label the links on screen, to follow one or to copy its address |
 | `contents` | pages | to the contents, in a file that has a place for them |
 | `copy` | both | copy the page or the tile to the clipboard |
+| `copy-path` | both | copy the path of the file or the tile to the clipboard, as text |
 | `open-in-app` | both | open the file in the app that the desktop opens it with |
 | `rerender` | both | render the pages again; reload the file, or make the list again, if it changed on disk |
 | `toggle-auto-reload` | both | auto-reload on or off: reload by itself what changes on disk |
+| `approve-tool` | both | approve the external tool that the page or the tile asks for, and show it |
 | `back` | both | clear the search or the filter; then back through the links followed; then out of the file or the folder |
 | `leave` | both | clear the search or the filter; then out of the file or the folder, or quit |
 | `next-file`, `previous-file` | pages | in a file opened from a list, the list's next file or its previous one |
@@ -484,6 +486,7 @@ In a file's pages:
 | `R` | auto-reload on or off: reload the file by itself when it changes on disk |
 | `A` | approve the external tool that the page asks for, and show the file; LilyPond for that score alone; or the external tool of a block that stayed code ([External tools](#external-tools)) |
 | `c` | copy the page you are on to the clipboard ([Copying a page](#copying-a-page)) |
+| `P` | copy the path of the file to the clipboard, as text ([Copying a path](#copying-a-path)) |
 | `o` | open the file in the app the desktop opens it with ([Opening in another app](#opening-in-another-app)) |
 | `D` | Markdown, HTML, [books](#books), [Org documents](#org-documents) and Mermaid diagrams light on dark, or dark on light ([Documents](#documents), [Mermaid diagrams](#mermaid-diagrams)); on any other file it says that this format doesn't, and two that do ([The status line](#the-status-line)); with documents or Mermaid diagrams |
 | `[`, `]` | Markdown, HTML, [books](#books) and [Org documents](#org-documents) laid out again, 4 characters a line narrower or wider; a number, then `]` or `[`, to that many, and `0]` back to the window's ([Documents](#documents)); with documents |
@@ -521,6 +524,7 @@ In a list:
 | `R` | auto-reload on or off: make the list again by itself when it changes on disk |
 | `A` | approve the external tool that the tile asks for, and show each tile that asked; not LilyPond or Tectonic, whose card you read first ([External tools](#external-tools)) |
 | `c` | copy the tile's picture to the clipboard: a file's first page (a folder has none) |
+| `P` | copy the tile's path to the clipboard: a file's, a folder's or an archive's ([Copying a path](#copying-a-path)) |
 | `o` | open the tile's file in the app the desktop opens it with, or its folder in the file manager ([Opening in another app](#opening-in-another-app)) |
 | `D` | Markdown, HTML and Mermaid diagrams light on dark, or dark on light; the rest of the list stays as it is |
 | `[`, `]`, `{`, `}`, `s` | nothing: only a document opened from the list is laid out again, and they say so |
@@ -674,6 +678,35 @@ copied. Ghostty and WezTerm have only a clipboard for text, so the page goes to 
 clipboard instead (the macOS pasteboard, X11), when the terminal runs on this machine; over SSH
 it can't reach yours, and the status line says so. On X11 the picture stays on the clipboard only
 while `clv` runs, unless a clipboard manager keeps it.
+
+### Copying a path
+
+`P` copies the path of the file that you are reading to the clipboard, as text. In a list, it
+copies the path of the tile chosen: a file's, a folder's or an archive's. The status line says
+`copying /home/me/report.pdf…`, then `copied /home/me/report.pdf`, or why not.
+
+The path is absolute, and it names the file as you named it, not as the system resolves it
+([ADR-0059](adr/0059-a-path-is-copied-as-the-reader-named-it.md)):
+
+- A link stays a link. `P` on `latest.pdf` copies `latest.pdf`, not the file that it leads to.
+- A relative path starts from your shell's folder as `pwd` shows it (`$PWD`), with its links.
+- clv takes out each `..` with the folder before it where the path then leads to the same file.
+  After a link to a folder, `..` leads up from the folder that the link leads to, so the `..`
+  stays: `/home/me/jump/../report.pdf`.
+- A file that a document's link leads to ([Following links](#following-links)) has its real path,
+  every link followed.
+
+A file or a folder in an archive has the archive's path, `:`, and its path in the archive:
+`/home/me/photos.zip:/2024/beach.jpg`. An archive in the archive is a name in that path:
+`/home/me/photos.zip:/old.zip/beach.jpg`.
+
+clv copies nothing for a file with no path on disk, and the status line says so. Such a file came
+through a pipe or `/dev/stdin`, is in an archive that did, or was deleted after clv opened it. clv
+also copies no path with a character that doesn't show, such as a newline. A shell runs what
+follows a newline that you paste.
+
+The path goes to the clipboard as a link's address does ([Following links](#following-links)),
+over SSH too. Over SSH, the path is the one on the machine that `clv` runs on.
 
 ### Opening in another app
 

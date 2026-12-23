@@ -5911,7 +5911,6 @@ fn copy_link(view: &mut Session, links: usize, label: &str) -> usize {
 }
 
 /// The text clipboard write `id` carried: its `text/plain` packets' data, put together.
-#[cfg(feature = "word")]
 fn copied_text(text: &str, id: u32) -> String {
     use base64::Engine as _;
     let start = format!("\x1b]5522;type=wdata:mime={}:id=clv-{id};", base64::engine::general_purpose::STANDARD.encode("text/plain"));
@@ -5922,6 +5921,97 @@ fn copied_text(text: &str, id: u32) -> String {
         copied.extend(base64::engine::general_purpose::STANDARD.decode(&data[..end]).unwrap());
     }
     String::from_utf8(copied).unwrap()
+}
+
+/// `P` and the wait for the terminal to say it has the text, `copied …`: the text clipboard write
+/// `id` carried.
+fn copy_path(view: &mut Session, keys: &str, id: u32) -> String {
+    let from = view.text().len();
+    view.press(keys);
+    view.wait_until("copied", |t| t.get(from..).is_some_and(|t| t.contains("copied ")));
+    copied_text(&view.text(), id)
+}
+
+/// `P` copies the path of the file shown as the shell names it, as text through the terminal's
+/// clipboard protocol: from `$PWD` through a link to a folder, not from the folder it leads to; a
+/// link to a file as the link, not its target; `..` gone where the file is the same. On macOS, the
+/// temporary directory is itself through a link (`/var`), which stays.
+#[test]
+fn copy_path_copies_the_file_as_the_shell_names_it_its_links_kept() {
+    if !pty_works() {
+        return;
+    }
+    let dir = empty_dir("copy-path");
+    std::fs::create_dir_all(dir.join("deep/inner")).unwrap();
+    std::fs::write(dir.join("deep/inner/report.pdf"), crate::fixtures::letter("Report", 1)).unwrap();
+    std::os::unix::fs::symlink(dir.join("deep/inner"), dir.join("jump")).unwrap();
+    std::os::unix::fs::symlink(dir.join("deep/inner/report.pdf"), dir.join("latest.pdf")).unwrap();
+    let quote = |p: &Path| format!("'{}'", p.display().to_string().replace('\'', r"'\''"));
+    let at = |name: &str| dir.join(name).to_str().unwrap().to_owned();
+    for (command, copied) in [
+        (format!("cd {} && exec '{BIN}' report.pdf --pager", quote(&dir.join("jump"))), at("jump/report.pdf")),
+        (format!("exec '{BIN}' {} --pager", quote(&dir.join("latest.pdf"))), at("latest.pdf")),
+        (format!("cd {} && exec '{BIN}' ../inner/report.pdf --pager", quote(&dir.join("deep/inner"))), at("deep/inner/report.pdf")),
+    ] {
+        let mut view = Session::start_command(Terminal { clipboard: Some(true), ..PLAIN }, &command, 200, 40);
+        view.wait_until("shown", |t| drawn(t, "page 1/1"));
+        assert_eq!(copy_path(&mut view, "P", 1), copied, "{command}");
+        view.press("q");
+        assert!(view.finish().success());
+    }
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+/// In a list, `P` copies the path of the tile chosen: a file, an archive, a folder. In the archive,
+/// its folder and its file are copied as the archive's path, `:`, and theirs in it, and so is the
+/// file opened from there. What came through a pipe or `/dev/stdin` has no path, nor has a file of
+/// an archive read through `/dev/stdin`, and they say so.
+#[cfg(feature = "tar")]
+#[test]
+fn copy_path_in_a_list_copies_the_tiles_and_an_archives_files_by_the_archive() {
+    if !pty_works() {
+        return;
+    }
+    let dir = empty_dir("copy-path-list");
+    std::fs::create_dir_all(dir.join("e")).unwrap();
+    std::fs::write(dir.join("a.pdf"), crate::fixtures::letter("A", 2)).unwrap();
+    let inner = crate::tar::tar(&[("x.pdf", crate::fixtures::letter("X", 1)), ("f/", Vec::new()), ("f/y.pdf", crate::fixtures::letter("Y", 1))]);
+    std::fs::write(dir.join("d.tar"), inner).unwrap();
+    std::fs::write(dir.join("e/z.pdf"), crate::fixtures::letter("Z", 1)).unwrap();
+    let at = |name: &str| dir.join(name).to_str().unwrap().to_owned();
+    let mut view = Session::start_on(Terminal { clipboard: Some(true), ..PLAIN }, &dir, &["--protocol", "kitty"], 100, 60);
+    view.wait_until("the list", |t| drawn(t, "1/3"));
+    assert_eq!(copy_path(&mut view, "P", 1), at("a.pdf"));
+    assert_eq!(copy_path(&mut view, "lP", 2), at("d.tar"));
+    assert_eq!(copy_path(&mut view, "lP", 3), at("e"));
+    let from = view.text().len();
+    view.press("h\r");
+    view.wait_until("in the tar", |t| t.get(from..).is_some_and(|t| bar(t).contains(" d.tar/f/ 1/2 ")));
+    assert_eq!(copy_path(&mut view, "P", 4), format!("{}:/f", at("d.tar")));
+    assert_eq!(copy_path(&mut view, "lP", 5), format!("{}:/x.pdf", at("d.tar")));
+    let from = view.text().len();
+    view.press("\r");
+    view.wait_until("x.pdf", |t| t.get(from..).is_some_and(|t| t.contains("  page 1/")));
+    assert_eq!(copy_path(&mut view, "P", 6), format!("{}:/x.pdf", at("d.tar")));
+    view.press("q");
+    assert!(view.finish().success());
+    let quote = |name: &str| format!("'{}'", at(name).replace('\'', r"'\''"));
+    for (command, shown) in [
+        (format!("cat {} | exec '{BIN}' /dev/stdin --pager", quote("a.pdf")), "page 1/2"),
+        (format!("exec '{BIN}' /dev/stdin --pager < {}", quote("a.pdf")), "page 1/2"),
+        (format!("exec '{BIN}' /dev/stdin --protocol kitty < {}", quote("d.tar")), "1/2"),
+    ] {
+        let mut view = Session::start_command(Terminal { clipboard: Some(true), ..PLAIN }, &command, 100, 60);
+        view.wait_until("shown", |t| drawn(t, shown));
+        let from = view.text().len();
+        view.press("P");
+        said_since(&view, from, ": it has no path on disk to copy");
+        std::thread::sleep(Duration::from_millis(300));
+        assert_eq!(copied_text(&view.text(), 1), "", "{command}");
+        view.press("q");
+        assert!(view.finish().success());
+    }
+    std::fs::remove_dir_all(&dir).unwrap();
 }
 
 /// A link to another file opens it in `clv`, a level of its own, at the place the link names; Backspace

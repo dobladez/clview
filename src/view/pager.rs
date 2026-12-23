@@ -46,6 +46,7 @@ use super::files::{Files, Written};
 use super::fit::{self, Area, Cell, FALLBACK_CELL, Fit, Grid, Layout, Zoom};
 use super::keys::{self, Key};
 use super::kitty::{self, IdColor, Rect};
+use super::path;
 use super::relayout::{self, Ended, Hold, Relayout};
 use super::search::{self, Search, fold};
 use super::tty::{RawMode, Tty, WindowSize};
@@ -378,6 +379,7 @@ pub(super) fn run(
                     Step::File(forward) => pager.go_to_file(forward, false, opener)?,
                     Step::Past(forward) => pager.past(forward, key, stopped, quiet, opener)?,
                     Step::ToClipboard(page) => pager.copy(page)?,
+                    Step::CopyPath(page) => pager.copy_path(page)?,
                     Step::Launch(page) => pager.launch(page),
                     // Its text is read from here on, by the source, and let go of with the search.
                     Step::Search => {
@@ -469,6 +471,8 @@ enum Step {
     Past(bool),
     /// Copy this page of the source to the clipboard: in a list, this tile's picture.
     ToClipboard(usize),
+    /// Copy the path of the file to the clipboard, the reader on this page: in a list, this tile's.
+    CopyPath(usize),
     /// Open the file in another app, the one the desktop opens it with, the reader on this page.
     Launch(usize),
     /// This command again, once the bounds are asked again: it set the pages to a row back to `auto`
@@ -1441,6 +1445,7 @@ impl Nav {
             Command::Back => return self.back_step(),
             Command::GoTo if typing => self.go_typed(),
             Command::Copy => return self.pages.get(self.at).map_or(Step::Continue, |page| Step::ToClipboard(*page)),
+            Command::CopyPath => return self.pages.get(self.at).map_or(Step::Continue, |page| Step::CopyPath(*page)),
             Command::OpenInApp => return self.pages.get(self.at).map_or(Step::Continue, |page| Step::Launch(*page)),
             Command::MorePerRow => self.per_row_key(true),
             Command::FewerPerRow => self.per_row_key(false),
@@ -3357,7 +3362,7 @@ impl Pager<'_> {
             (Target::File { path, .. }, None) => path,
         };
         let mut out = Vec::new();
-        self.level.nav.message = Some(self.copier.start_text(cut(&address, ADDRESS_SHOWN), address, Instant::now(), &mut out));
+        self.level.nav.message = Some(self.copier.start_text(cut(&address, ADDRESS_SHOWN), address, Command::CopyLink, Instant::now(), &mut out));
         self.write_copy(&out)
     }
 
@@ -3375,7 +3380,7 @@ impl Pager<'_> {
             Ok(said) => self.level.nav.message = Some(said),
             Err(why) => {
                 let mut out = Vec::new();
-                let said = self.copier.start_text(shown, address, now, &mut out);
+                let said = self.copier.start_text(shown, address, Command::CopyLink, now, &mut out);
                 self.level.nav.message = Some(format!("not opened ({why}): {said}"));
                 self.write_copy(&out)?;
             }
@@ -5017,6 +5022,30 @@ impl Pager<'_> {
         self.level.nav.message = Some(said);
     }
 
+    /// `P`: the path of the file whose pages these are copied to the clipboard as text, as the
+    /// reader named it; in a list, tile `page`'s, a file's, opened or not, a folder's or an
+    /// archive's. A file or a folder in an archive is copied by the archive's path and its own in
+    /// it ([`path::copied`]). What has no path on disk says so.
+    fn copy_path(&mut self, page: usize) -> Result<(), String> {
+        let (name, opened) = match self.level.items.get(page) {
+            None => (self.level.name.clone(), path::opened_by(&self.level.on_disk).to_path_buf()),
+            Some(Item::Container { name, container }) => (format!("{}{name}", self.level.name), PathBuf::from(container.path())),
+            Some(Item::File(Pages { name, on_disk, .. }) | Item::Later { name, on_disk, .. }) => {
+                (format!("{}{name}", self.level.name), path::opened_by(on_disk).to_path_buf())
+            }
+        };
+        let copied = match path::copied(&opened) {
+            Ok(copied) => copied,
+            Err(why) => {
+                self.level.nav.message = Some(format!("{name}: {why}"));
+                return Ok(());
+            }
+        };
+        let mut out = Vec::new();
+        self.level.nav.message = Some(self.copier.start_text(cut(&copied, ADDRESS_SHOWN), copied, Command::CopyPath, Instant::now(), &mut out));
+        self.write_copy(&out)
+    }
+
     /// Carry the launches on: says whether the status line has news.
     fn launch_on(&mut self) -> bool {
         self.launches.on(Instant::now()).map(|said| self.level.nav.message = Some(said)).is_some()
@@ -5067,7 +5096,7 @@ impl Pager<'_> {
             return false;
         }
         if news.discarded {
-            if let Some(said) = self.copier.lost() {
+            if let Some(said) = self.copier.lost(self.level.nav.keymap()) {
                 self.level.nav.message = Some(said);
             }
             if self.resends >= MAX_RESENDS {
@@ -7588,6 +7617,21 @@ mod tests {
         assert_eq!(press(&mut list(0), &[Key::Char('o')]), Step::Continue);
         press(&mut nav, &[Key::Char('?')]);
         assert_eq!((press(&mut nav, &[Key::Char('o')]), nav.help), (Step::Continue, false));
+    }
+
+    /// `P` copies the path of the file whose pages these are, from whatever page; in a list, of the
+    /// tile chosen. Nothing moves. With the keys on screen, it only goes back.
+    #[test]
+    fn capital_p_copies_the_path_from_the_page_the_reader_is_on_or_the_tile_chosen() {
+        let mut nav = reader(4, 10, 40, 40);
+        assert_eq!(press(&mut nav, &[Key::Char('P')]), Step::CopyPath(4));
+        assert_eq!(page(&nav), 4);
+        let mut chosen = tiles(10, 3, 2);
+        press(&mut chosen, &[Key::Right, Key::Down]);
+        assert_eq!((press(&mut chosen, &[Key::Char('P')]), chosen.at), (Step::CopyPath(4), 4));
+        assert_eq!(press(&mut list(0), &[Key::Char('P')]), Step::Continue);
+        press(&mut nav, &[Key::Char('?')]);
+        assert_eq!((press(&mut nav, &[Key::Char('P')]), nav.help), (Step::Continue, false));
     }
 
     #[test]

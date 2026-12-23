@@ -26,7 +26,8 @@ After you open a file, you can do these things:
 - **Lists.** Two or more files, a directory or an archive open as a list of tiles. A tile shows
   the first page of a file and its name. Use the arrow keys to select a tile. Use `Enter` to open
   it. Use `Esc` or `Backspace` to go back.
-- **Copying.** Use `c` to copy the current page or tile to the clipboard as a picture.
+- **Copying.** Use `c` to copy the current page or tile to the clipboard as a picture. Use `P` to
+  copy the path of the file or the tile.
 - **Searching.** Use `/` to search the text of a document. Type the text and push `Enter`. Use `n`
   and `N` to go to the next and previous match.
 - **Links.** Use `f` to label the links on the screen. Type a label to follow its link: to a place

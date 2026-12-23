@@ -23,6 +23,7 @@ use std::time::{Duration, Instant};
 
 use base64::Engine as _;
 
+use super::commands::{Command, Keymap};
 use super::fit::{MAX_AREA, MAX_PIXELS, Size};
 use super::keys::{CLIP_ID, ClipError, Key};
 use super::kitty::{self, Wrap};
@@ -194,6 +195,8 @@ struct Copying {
     level: u64,
     /// Whether it is text, which has no size to say.
     text: bool,
+    /// The command that copies it again, for the status line to name its key.
+    again: Command,
     /// A picture's own size, when it is copied smaller than that.
     smaller: Option<(u32, u32)>,
     /// Its size in pixels, once rendered.
@@ -276,14 +279,14 @@ impl Copier {
         let said = format!("copying {what}…");
         // The pager puts the page on the paper it is shown on, when it queues this.
         let stage = Stage::Rendering(Request { page, scale, tag, ..Default::default() });
-        self.copy = Some(Copying { what, level, text: false, smaller, size: (0, 0), stage });
+        self.copy = Some(Copying { what, level, text: false, again: Command::Copy, smaller, size: (0, 0), stage });
         said
     }
 
     /// Start copying `text`, called `what` on the status line, unless a copy is under way or it
-    /// is more than [`MAX_TEXT`]. The first time, the question about the clipboard protocol goes
-    /// into `out`. What the status line says.
-    pub(crate) fn start_text(&mut self, what: String, text: String, now: Instant, out: &mut Vec<u8>) -> String {
+    /// is more than [`MAX_TEXT`]. `again` is the command that copies it again. The first time, the
+    /// question about the clipboard protocol goes into `out`. What the status line says.
+    pub(crate) fn start_text(&mut self, what: String, text: String, again: Command, now: Instant, out: &mut Vec<u8>) -> String {
         if let Some(copy) = &self.copy
             && !matches!(copy.stage, Stage::Sent { said: true, .. })
         {
@@ -298,7 +301,7 @@ impl Copier {
         }
         let said = format!("copying {what}…");
         // No level's pool renders it: none left stops it.
-        self.copy = Some(Copying { what, level: u64::MAX, text: true, smaller: None, size: (0, 0), stage: Stage::Text(text) });
+        self.copy = Some(Copying { what, level: u64::MAX, text: true, again, smaller: None, size: (0, 0), stage: Stage::Text(text) });
         said
     }
 
@@ -329,11 +332,15 @@ impl Copier {
         Some(format!("stopped copying {}", copy.what))
     }
 
-    /// tmux threw output away: a write under way, or one just sent, may have lost packets.
-    pub(crate) fn lost(&mut self) -> Option<String> {
+    /// tmux threw output away: a write under way, or one just sent, may have lost packets. What
+    /// the status line says names the key that `keymap` binds to copy it again, if one is bound.
+    pub(crate) fn lost(&mut self, keymap: &Keymap) -> Option<String> {
         let copy = self.copy.take_if(|copy| matches!(copy.stage, Stage::Sending(_) | Stage::Sent { said: false, .. }))?;
-        let key = if copy.text { 'F' } else { 'c' };
-        Some(format!("tmux dropped part of the copy of {}; {key} copies it again", copy.what))
+        let again = match keymap.first(copy.again) {
+            key if key.is_empty() => String::new(),
+            key => format!("; {key} copies it again"),
+        };
+        Some(format!("tmux dropped part of the copy of {}{again}", copy.what))
     }
 
     /// The terminal's answer about the clipboard: whether it speaks the protocol, or how a write
@@ -639,6 +646,7 @@ fn put_text(clipboard: &mut Option<arboard::Clipboard>, text: String) -> Result<
 mod tests {
     use super::*;
     use crate::source::Pixels;
+    use crate::view::commands::{Keymaps, Mode};
 
     /// The packets in `bytes`, as (metadata, decoded data) pairs. Panics on anything else.
     fn packets(bytes: &[u8]) -> Vec<(String, Vec<u8>)> {
@@ -800,9 +808,9 @@ mod tests {
         let now = Instant::now();
         let mut out = Vec::new();
         let address = "https://example.com/a?b=c#d é";
-        assert_eq!(copier.start_text("example.com/a".into(), address.into(), now, &mut out), "copying example.com/a…");
+        assert_eq!(copier.start_text("example.com/a".into(), address.into(), Command::CopyLink, now, &mut out), "copying example.com/a…");
         assert_eq!(out, b"\x1b[?5522$p", "asked the first time");
-        assert_eq!(copier.start_text("other".into(), "other".into(), now, &mut Vec::new()), "still copying example.com/a");
+        assert_eq!(copier.start_text("other".into(), "other".into(), Command::CopyLink, now, &mut Vec::new()), "still copying example.com/a");
         assert_eq!(copier.start("page 4".into(), 1, 3, Some(PAGE), 41, now, &mut Vec::new()), "still copying example.com/a");
         // No level's render is waited for, and leaving one stops nothing.
         assert!(copier.request(0).is_none() && copier.left(0).is_none() && copier.left(u64::MAX).is_none());
@@ -818,16 +826,26 @@ mod tests {
         assert_eq!(copier.answer(Key::Copied(1, Ok(()))).as_deref(), Some("copied example.com/a"));
         // Not asked again; refused by the terminal, in its words.
         let mut out = Vec::new();
-        copier.start_text("a path".into(), "docs/guide.md#usage".into(), now, &mut out);
+        copier.start_text("a path".into(), "docs/guide.md#usage".into(), Command::CopyLink, now, &mut out);
         assert!(out.is_empty());
         until_sent(&mut copier, &mut out);
         assert_eq!(copier.answer(Key::Copied(2, Err(ClipError::Denied))).as_deref(), Some("the terminal didn't copy a path: not allowed (EPERM)"));
         // What tmux dropped is said with the key that copies it again.
-        copier.start_text("a path".into(), "x".into(), now, &mut Vec::new());
+        copier.start_text("a path".into(), "x".into(), Command::CopyLink, now, &mut Vec::new());
         until_sent(&mut copier, &mut Vec::new());
-        assert_eq!(copier.lost().as_deref(), Some("tmux dropped part of the copy of a path; F copies it again"));
+        let keymaps = Keymaps::default();
+        assert_eq!(copier.lost(keymaps.of(Mode::Pages)).as_deref(), Some("tmux dropped part of the copy of a path; F copies it again"));
+        // A path's key, in a list too; and with no key bound to copy it again, none.
+        for keymap in [keymaps.of(Mode::Pages), keymaps.of(Mode::List)] {
+            copier.start_text("/home/a.pdf".into(), "/home/a.pdf".into(), Command::CopyPath, now, &mut Vec::new());
+            until_sent(&mut copier, &mut Vec::new());
+            assert_eq!(copier.lost(keymap).as_deref(), Some("tmux dropped part of the copy of /home/a.pdf; P copies it again"));
+        }
+        copier.start_text("/home/a.pdf".into(), "/home/a.pdf".into(), Command::CopyPath, now, &mut Vec::new());
+        until_sent(&mut copier, &mut Vec::new());
+        assert_eq!(copier.lost(&Keymap::default()).as_deref(), Some("tmux dropped part of the copy of /home/a.pdf"));
         let long = "x".repeat(MAX_TEXT + 1);
-        assert_eq!(copier.start_text("long".into(), long, now, &mut Vec::new()), "can't copy long: it is more than 4 KiB");
+        assert_eq!(copier.start_text("long".into(), long, Command::CopyLink, now, &mut Vec::new()), "can't copy long: it is more than 4 KiB");
         assert!(copier.copy.is_none());
     }
 
@@ -841,7 +859,7 @@ mod tests {
         const SENT: &str = "sent the address to the terminal's clipboard (OSC 52), which doesn't say whether it took it";
         // It says it doesn't speak the protocol.
         let mut copier = Copier::new(false, PngEffort::Fast, Wrap::None);
-        copier.start_text("the address".into(), "mailto:a@example.com".into(), then, &mut Vec::new());
+        copier.start_text("the address".into(), "mailto:a@example.com".into(), Command::CopyLink, then, &mut Vec::new());
         assert!(copier.answer(Key::Clipboard(false)).is_none());
         let mut out = Vec::new();
         assert_eq!(copier.on(then, &mut out).as_deref(), Some(SENT));
@@ -849,14 +867,14 @@ mod tests {
         assert!(copier.copy.is_none() && copier.wait().is_none() && copier.due().is_none());
         // It says nothing: after a second, the same. And inside tmux, in a passthrough.
         let mut copier = Copier::new(false, PngEffort::Fast, Wrap::Tmux);
-        copier.start_text("the address".into(), "mailto:a@example.com".into(), then, &mut Vec::new());
+        copier.start_text("the address".into(), "mailto:a@example.com".into(), Command::CopyLink, then, &mut Vec::new());
         let mut out = Vec::new();
         assert_eq!(copier.on(then + ASK_WAIT / 2, &mut out), None);
         assert_eq!(copier.on(then + ASK_WAIT, &mut out).as_deref(), Some(SENT));
         assert_eq!(out, format!("\x1bPtmux;\x1b\x1b]52;c;{encoded}\x1b\x1b\\\x1b\\").as_bytes());
         // Known by now: the next one goes at once, with no question.
         let mut out = Vec::new();
-        copier.start_text("the address".into(), "mailto:a@example.com".into(), then, &mut out);
+        copier.start_text("the address".into(), "mailto:a@example.com".into(), Command::CopyLink, then, &mut out);
         assert!(out.is_empty());
         assert_eq!(copier.on(then, &mut out).as_deref(), Some(SENT));
         assert!(!out.is_empty());
@@ -913,7 +931,7 @@ mod tests {
         let then = Instant::now();
         copier.start("page 1".into(), 0, 0, Some(PAGE), 1, then, &mut Vec::new());
         copier.answer(Key::Clipboard(true));
-        assert_eq!(copier.lost(), None, "nothing went out yet");
+        assert_eq!(copier.lost(&Keymap::default()), None, "nothing went out yet");
         copier.rendered(frame(Request { page: 0, scale: 2.0, tag: 1, ..Default::default() }, None));
         until_sent(&mut copier, &mut Vec::new());
         let sent = Instant::now();
@@ -929,7 +947,7 @@ mod tests {
         while !matches!(copier.copy.as_ref().map(|c| &c.stage), Some(Stage::Sending(_) | Stage::Sent { .. })) {
             copier.on(Instant::now(), &mut Vec::new());
         }
-        assert_eq!(copier.lost().as_deref(), Some("tmux dropped part of the copy of page 2; c copies it again"));
+        assert_eq!(copier.lost(Keymaps::default().of(Mode::List)).as_deref(), Some("tmux dropped part of the copy of page 2; c copies it again"));
         assert!(copier.copy.is_none());
     }
 }
